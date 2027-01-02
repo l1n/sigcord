@@ -41,6 +41,10 @@ struct Server {
     phone: Device,
     devices: BTreeMap<u32, Device>,
     came: Vec<(u32, i32, Vec<u8>)>,
+    /// How often we asked for the friend's keys.
+    keys_asked: usize,
+    /// What happens here while the next message to the friend is on its way.
+    meanwhile: Option<futures::future::LocalBoxFuture<'static, ()>>,
 }
 
 impl Server {
@@ -50,6 +54,7 @@ impl Server {
                 let r = GetPreKeysRequest::decode(body).unwrap();
                 let one = r.device_id;
                 let ours = r.target_identifier.unwrap().uuid == ME.as_bytes();
+                this.borrow_mut().keys_asked += usize::from(!ours);
                 let all = if ours { [(1, this.borrow().phone.clone())].into() } else { this.borrow().devices.clone() };
                 let asked: Vec<Device> = all.iter().filter(|(d, _)| one.is_none_or(|o| o == **d)).map(|(_, d)| d.clone()).collect();
                 let mut found = AccountPreKeyBundles::default();
@@ -84,6 +89,10 @@ impl Server {
                 use send_message_authenticated_sender_response::Response;
                 let r = SendAuthenticatedSenderMessageRequest::decode(body).unwrap();
                 let sent = r.messages.unwrap().messages;
+                let meanwhile = this.borrow_mut().meanwhile.take();
+                if let Some(meanwhile) = meanwhile {
+                    meanwhile.await;
+                }
                 let mut s = this.borrow_mut();
                 let named: BTreeSet<u32> = sent.keys().copied().collect();
                 let have: BTreeSet<u32> = s.devices.keys().copied().collect();
@@ -205,7 +214,7 @@ impl World {
         Manager::finish_linking(store.clone(), SignalServers::Production, "test".into(), "made up".into(), data, |_| {}).await.unwrap();
         let store = store.aci_protocol_store();
         let friend = Device::new(FRIEND, 1);
-        let server = Rc::new(RefCell::new(Server { phone: Device::new(&ME.to_string(), 1), devices: [(1, friend.clone())].into(), came: vec![] }));
+        let server = Rc::new(RefCell::new(Server { phone: Device::new(&ME.to_string(), 1), devices: [(1, friend.clone())].into(), came: vec![], keys_asked: 0, meanwhile: None }));
         // Nothing here asks Signal: `push` is only for files, and there are none.
         let push = PushService::new(SignalServers::Production, None, "test");
         let mut cfg = ServiceConfiguration::from(SignalServers::Production);
@@ -264,21 +273,7 @@ impl World {
     }
 
     async fn opens(&mut self, d: &Device, m: &CiphertextMessage) -> Result<ContentBody, String> {
-        let kind = match m.message_type() {
-            CiphertextMessageType::PreKey => envelope::Type::PrekeyMessage,
-            _ => envelope::Type::DoubleRatchet,
-        };
-        let e = Envelope {
-            r#type: Some(kind.into()),
-            source_service_id: Some(d.service_id().service_id_string()),
-            source_device_id: Some(d.device()),
-            destination_service_id: Some(ServiceId::Aci(ME.into()).service_id_string()),
-            client_timestamp: Some(1_797_000_000_000),
-            server_timestamp: Some(1_797_000_000_000),
-            content: Some(m.serialize().to_vec()),
-            ..Default::default()
-        };
-        Ok(self.cipher.open_envelope(e, &mut rand::rng()).await.map_err(|e| e.to_string())?.unwrap().body)
+        open(&mut self.cipher, d, m).await
     }
 
     /// We write to the friend.
@@ -355,6 +350,25 @@ impl World {
         }
         panic!("libsignal never set our session aside");
     }
+}
+
+/// What we get when `m` comes from `d`.
+async fn open(cipher: &mut ServiceCipher<Ours>, d: &Device, m: &CiphertextMessage) -> Result<ContentBody, String> {
+    let kind = match m.message_type() {
+        CiphertextMessageType::PreKey => envelope::Type::PrekeyMessage,
+        _ => envelope::Type::DoubleRatchet,
+    };
+    let e = Envelope {
+        r#type: Some(kind.into()),
+        source_service_id: Some(d.service_id().service_id_string()),
+        source_device_id: Some(d.device()),
+        destination_service_id: Some(ServiceId::Aci(ME.into()).service_id_string()),
+        client_timestamp: Some(1_797_000_000_000),
+        server_timestamp: Some(1_797_000_000_000),
+        content: Some(m.serialize().to_vec()),
+        ..Default::default()
+    };
+    Ok(cipher.open_envelope(e, &mut rand::rng()).await.map_err(|e| e.to_string())?.unwrap().body)
 }
 
 /// A test's body, on one thread with what it spawns.
@@ -455,9 +469,94 @@ fn what_a_replaced_or_gone_device_had_sent_still_opens() {
     });
 }
 
+/// A device linked again writes to us while our message to the one before
+/// it is on its way. By the time the server calls that one stale, the
+/// session is the new one's: it's kept, and the message goes again on it.
+///
+/// If the one before never answered, libsignal takes it for two sessions
+/// started at once, and keeps the one with the larger id, by chance ours to
+/// the old device (`tahini.rs`). That one is set aside, a new one is
+/// started, and the message arrives all the same.
+#[test]
+fn a_session_replaced_while_we_sent_isnt_taken_for_the_stale_one() {
+    run(async {
+        for answered in [true, false] {
+            let mut w = World::new(&format!("since-{answered}")).await;
+            let old = w.another(2);
+            assert_eq!(w.we_write("to both").await, Ok(vec![1, 2]));
+            w.they_read().await;
+            if answered {
+                let m = w.they_write(&old, "got it").await;
+                assert_eq!(w.arrives(&old, &m).await, Ok("got it".into()));
+            }
+            let new = old.sibling(2);
+            w.they_start(&new).await;
+            let hello = w.they_write(&new, "linked again").await;
+            let later = w.they_write(&new, "and more").await;
+            let mut cipher = w.cipher.clone();
+            let from = new.clone();
+            {
+                let mut s = w.server.borrow_mut();
+                s.devices.insert(2, new.clone());
+                s.keys_asked = 0;
+                s.meanwhile = Some(Box::pin(async move {
+                    let ContentBody::DataMessage(m) = open(&mut cipher, &from, &hello).await.unwrap() else { panic!("not a message") };
+                    assert_eq!(m.body.as_deref(), Some("linked again"));
+                }));
+            }
+
+            assert_eq!(w.we_write("again").await, Ok(vec![1, 2]), "{answered}");
+            assert_eq!(w.they_read().await, [(1, "again".to_owned()), (2, "again".to_owned())], "{answered}");
+            assert_eq!(w.arrives(&new, &later).await, Ok("and more".into()), "{answered}");
+            let s = w.server.borrow();
+            assert!(s.meanwhile.is_none());
+            if answered {
+                assert_eq!(s.keys_asked, 0, "the new session was set aside");
+            }
+        }
+    });
+}
+
+/// We write as a message comes in, over and over. Loading a session, moving
+/// it on and storing it is one step, libsignal-service's lock sees to that,
+/// with ours around it or not (session_lock.rs): neither loses the other's,
+/// and neither waits for the other for good.
+#[test]
+fn writing_and_reading_at_once_keep_the_session() {
+    run(async {
+        for ours_too in [false, true] {
+            let mut w = World::new(&format!("at-once-{ours_too}")).await;
+            let friend = w.friend.clone();
+            w.they_start(&friend).await;
+            let m = w.they_write(&friend, "first").await;
+            w.arrives(&friend, &m).await.unwrap();
+            w.we_write("heard you").await.unwrap();
+            w.they_read().await;
+            let mut cipher = w.cipher.clone();
+            for i in 0..25 {
+                let m = w.they_write(&friend, &format!("theirs {i}")).await;
+                let text = format!("ours {i}");
+                let sends = async {
+                    let _turn = if ours_too { Some(crate::session_lock::hold().await) } else { None };
+                    w.we_write(&text).await
+                };
+                let opens = async {
+                    let _turn = if ours_too { Some(crate::session_lock::hold().await) } else { None };
+                    open(&mut cipher, &friend, &m).await
+                };
+                let both = tokio::time::timeout(std::time::Duration::from_secs(60), futures::future::join(sends, opens));
+                let (sent, came) = both.await.expect("they wait for each other");
+                assert_eq!(sent, Ok(vec![1]), "{i}, {ours_too}");
+                let Ok(ContentBody::DataMessage(came)) = came else { panic!("{i}, {ours_too}: {came:?}") };
+                assert_eq!(came.body, Some(format!("theirs {i}")));
+                assert_eq!(w.they_read().await, [(1, text)], "{i}, {ours_too}");
+            }
+        }
+    });
+}
+
 /// A damaged session, one libsignal can read but not write with, doesn't
-/// stop a send, now or later: a new one takes its place. That's what
-/// libsignal-service deletes sessions for.
+/// stop a send, now or later: a new one takes its place.
 #[test]
 fn a_damaged_session_is_replaced() {
     run(async {

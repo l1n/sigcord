@@ -20,6 +20,7 @@
     "cancel_reply": "Cancel the reply",
     "go_to_quoted": "Go to the message replied to",
     "show_spoilers": "Show spoilers",
+    "hidden": "spoiler",
     "show_picture": "Show the picture",
     "record": "Record a voice message",
     "record_hint": "start recording",

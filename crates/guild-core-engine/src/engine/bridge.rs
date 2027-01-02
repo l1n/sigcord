@@ -233,7 +233,7 @@ impl Engine {
         let Some(m) = m else { return };
         let Some(name) = self.webhook_of(m, g, msg) else { return };
         let body = match Self::discord_post(m, g, &msg.author, &msg.body, &msg.ranges) {
-            Some(d) => crate::discord::words(&d),
+            Some(d) => crate::discord::covered(&d),
             None => msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(),
         };
         let post = StoredMessage { body, ranges: vec![], ..msg.clone() };

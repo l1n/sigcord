@@ -38,7 +38,8 @@ class TextBlocks extends StatelessWidget {
   Widget build(BuildContext context) {
     final out = <Widget>[];
     for (var i = 0; i < blocks.length;) {
-      // One bar beside all that's quoted in a row.
+      // One bar beside all that's quoted in a row, where the first of it
+      // starts: at the right of one that reads from there.
       var to = i + 1;
       if (_quoted(blocks[i])) {
         while (to < blocks.length && _quoted(blocks[to])) {
@@ -48,13 +49,15 @@ class TextBlocks extends StatelessWidget {
       final part = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         for (var j = i; j < to; j++) _block(context, blocks[j], first: j == 0, last: j == blocks.length - 1),
       ]);
+      final right = rightToLeftOf(blocks[i]).firstOrNull ?? false;
+      final bar = BorderSide(color: Palette.faint, width: 4);
       out.add(!_quoted(blocks[i])
           ? part
           : Container(
               key: ValueKey('quoted-$i'),
               margin: const EdgeInsets.symmetric(vertical: 2),
-              padding: const EdgeInsets.only(left: 10),
-              decoration: BoxDecoration(border: Border(left: BorderSide(color: Palette.faint, width: 4))),
+              padding: EdgeInsets.only(left: right ? 0 : 10, right: right ? 10 : 0),
+              decoration: BoxDecoration(border: right ? Border(right: bar) : Border(left: bar)),
               child: part,
             ));
       i = to;

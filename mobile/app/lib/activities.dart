@@ -4,6 +4,8 @@
 // is in the same session. Here: the card that line shows as, with Join,
 // and the call's activity tray.
 
+import 'dart:math' as math;
+
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
@@ -56,6 +58,10 @@ class ActivityCard extends StatelessWidget {
   }
 }
 
+/// How high a tray over the call's buttons gets before it scrolls: the call
+/// keeps the most of the screen.
+double trayHeight(BuildContext context) => math.min(340, MediaQuery.sizeOf(context).height * 0.4);
+
 /// A call's activity tray: what's running in its chat, and what we may
 /// start there.
 class ActivityTray extends StatelessWidget {
@@ -71,28 +77,28 @@ class ActivityTray extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         margin: const EdgeInsets.symmetric(horizontal: 16),
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-        constraints: const BoxConstraints(maxHeight: 340),
+        constraints: BoxConstraints(maxHeight: trayHeight(context)),
         decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(16)),
         // The tiles' ink paints on this, above the card's colour.
         child: Material(
           type: MaterialType.transparency,
           child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
             if (running.isNotEmpty) ...[
-              Padding(padding: const EdgeInsets.fromLTRB(8, 2, 8, 4), child: Text('IN THIS CHAT', style: _head)),
+              Padding(padding: const EdgeInsets.fromLTRB(8, 2, 8, 4), child: Text(Pure.chat('calls', 'running'), style: _head)),
               for (final r in running.take(3))
                 ListTile(
                   dense: true,
                   leading: Icon(Icons.rocket_launch_rounded, color: _blurple),
                   title: Text(r['name'] as String? ?? '', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
-                  subtitle: Text('Started by ${r['by_name']} · ${r['host']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: FilledButton(onPressed: () => (onJoin ?? openActivity)(r['url'] as String), child: const Text('Join')),
+                  subtitle: Text(Pure.chatLine('started_by', {'name': r['by_name'], 'site': r['host']}), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: FilledButton(onPressed: () => (onJoin ?? openActivity)(r['url'] as String), child: Text(Pure.chat('bots', 'join'))),
                 ),
             ],
-            Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: Text('START AN ACTIVITY', style: _head)),
+            Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: Text(Pure.chat('calls', 'start'), style: _head)),
             if (offered.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                child: Text('No activities here yet. Apps list theirs in Discover → Apps: add one to this server, or install one that works anywhere.',
+                child: Text(Pure.chat('calls', 'no_activities'),
                     style: TextStyle(color: Palette.muted)),
               ),
             for (final a in offered)

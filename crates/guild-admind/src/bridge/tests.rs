@@ -22,12 +22,15 @@ pub(crate) mod signal_files;
 mod cards;
 mod exchange;
 mod files;
+mod guests;
 mod later;
+mod links;
 mod member;
 mod quiet;
 mod reactions;
 mod refused;
 mod roles;
+mod stickers;
 
 fn opts() -> ClientOptions {
     ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(50), group_retry: Duration::from_millis(50), history_spread: Duration::ZERO, ..Default::default() }
@@ -88,8 +91,12 @@ async fn start_with(backend: Arc<dyn Backend>, dir: &std::path::Path, uploads: O
     let b = bridge.clone();
     let events = tokio::spawn(async move { b.events(tap_rx).await });
     let b = bridge.clone();
+    let linked = tokio::spawn(async move { b.watch_linked().await });
+    let b = bridge.clone();
     let later = tokio::spawn(async move { b.upload_later().await });
-    Side { bridge, lines, tasks: vec![fletcher, events, later] }
+    let b = bridge.clone();
+    let swaps = tokio::spawn(async move { b.swaps().await });
+    Side { bridge, lines, tasks: vec![fletcher, events, linked, later, swaps] }
 }
 
 impl Side {
@@ -749,6 +756,9 @@ async fn attaches_to_a_server_its_admins_let_it_into() {
     let begins = async |who: &str| {
         let c = Client::start(Arc::new(net.account(who)), opts()).await;
         owen.invite(&hall, &c.me(), true).await.unwrap();
+        // The Signal groups come before the server: until then a channel is a
+        // group like any other, with nothing to ask for.
+        until("they have the server", || c.manifest(&hall).is_some()).await;
         for (g, above) in [(news_group, Above::Start), (general, Above::More)] {
             until("they're in the channel", || c.group_info(&g).is_some_and(|i| i.members.contains(&c.me()))).await;
             c.open_chat(&g);

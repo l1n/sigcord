@@ -123,8 +123,10 @@ pub fn battery() -> Option<(u8, bool)> {
                     let v: *mut AnyObject = msg_send![d, objectForKey: &*key];
                     v.as_ref().map(|v| msg_send![v, longLongValue])
                 };
+                // Not translated: the system's keys.
                 let (Some(now), Some(max)) = (get("Current Capacity"), get("Max Capacity")) else { continue };
                 if max > 0 {
+                    // Not translated: as those above.
                     out = Some(((now * 100 / max).clamp(0, 100) as u8, get("Is Charging").unwrap_or(0) != 0));
                     break;
                 }

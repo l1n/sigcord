@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'fit_title.dart';
 import 'map_canvas.dart';
 import 'map_draw.dart';
 import 'map_extras.dart';
@@ -21,6 +22,7 @@ import 'map_looks.dart';
 import 'map_names.dart';
 import 'map_slot_more.dart' show MapCredit;
 import 'map_stage.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -286,6 +288,7 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
             bottom: 12,
             child: MapButton(icon: const Icon(Icons.public), tip: view?['world'] as String? ?? '', onTap: () => stage.go(20, stage.camera.lon, zoom: 2)),
           ),
+          // Not translated: whose map it is, by name.
           const Positioned(left: 8, bottom: 6, child: MapCredit('© OpenStreetMap', 'https://www.openstreetmap.org/copyright')),
         ]);
       });
@@ -304,8 +307,8 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
         title: Text(v['forget'] as String),
         content: Text(v['forget_ask'] as String),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Forget', style: TextStyle(color: Palette.danger))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.chat('map', 'forget'), style: TextStyle(color: Palette.danger))),
         ],
       ),
     );
@@ -319,7 +322,7 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
       ? const SizedBox.shrink()
       : ExpansionTile(
           shape: const Border(),
-          title: Text('$title (${names.length})', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
+          title: Text(Pure.chatLine('map_counted', {'heading': title, 'n': names.length}), style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
           children: [
             for (final n in names.cast<Json>())
               ListTile(
@@ -337,7 +340,7 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
     if (v == null) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
     final credit = (v['credit'] as List).cast<String>();
     return Scaffold(
-      appBar: AppBar(title: Text(v['title'] as String)),
+      appBar: AppBar(title: FitTitle(v['title'] as String)),
       body: Column(children: [
         // Out of the list, so a finger on it moves the map alone.
         // Large text needs more of the screen below it.
@@ -369,9 +372,9 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
               ]),
             ),
           ],
-          _places('Countries', v['countries'] as List),
-          _places('Regions', v['regions'] as List),
-          _places('Cities', v['cities'] as List),
+          _places(Pure.chat('map', 'countries'), v['countries'] as List),
+          _places(Pure.chat('map', 'regions'), v['regions'] as List),
+          _places(Pure.chat('map', 'cities'), v['cities'] as List),
         ],
         CompareList(source: src, view: v['compare'] as Json, changed: _reload),
         if (v['empty'] == null)
@@ -524,11 +527,12 @@ class _RecapScreenState extends State<RecapScreen> {
       final image = await box.toImage(pixelRatio: 3);
       final png = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
+      // Not translated: a file's name.
       final path = '${await NativeFiles.tempDir()}/sigcord-${widget.recap['id']}.png';
       await File(path).writeAsBytes(png!.buffer.asUint8List());
       await (widget.share ?? (p) => NativeFiles.share(p, 'image/png'))(path);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Couldn't share the picture")));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Pure.chat('map', 'not_shared'))));
     }
     if (mounted) setState(() => busy = false);
   }
@@ -541,7 +545,7 @@ class _RecapScreenState extends State<RecapScreen> {
     final cells = pairs('shape');
     final stats = (r['stats'] as List).cast<Json>();
     return Scaffold(
-      appBar: AppBar(title: Text(r['title'] as String)),
+      appBar: AppBar(title: FitTitle(r['title'] as String)),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         Center(
           child: ConstrainedBox(

@@ -412,7 +412,8 @@
 ### The sidebar's width (`guild_core::pane_width`, `app/pane_handle.rs`, `app/narrow.rs`)
 
 The channels' edge towards the chat can be dragged on a computer, and so can
-the member list's and a thread's. A double click puts it back.
+the member list's, a thread's and that of what a search found. A double click
+puts it back.
 
 * **Core has how far each goes** and who gets what's there when it isn't
   enough, the app the handle. Pixels are the window's own, so zoom makes
@@ -421,6 +422,7 @@ the member list's and a thread's. A double click puts it back.
   | | least | usual | most |
   |---|---|---|---|
   | the sidebar, the member list | 200 | 240 | 400 |
+  | what a search found | 360 | 420 | 800 |
   | a thread | 360 | 440 | 800 |
 
   At the least, everything to press in it is still whole, in the made-up
@@ -452,5 +454,4 @@ the member list's and a thread's. A double click puts it back.
 * **Which edge** is one function (`at_left`), for when the app is laid out
   from right to left; nothing on the desktop is yet
   ([languages.md](languages.md)).
-* What a search found stays 420 wide. The phones have drawers, as wide as
-  the screen lets them be.
+* The phones have drawers, as wide as the screen lets them be.

@@ -199,7 +199,7 @@ async fn copied_history_reaches_members_in_place() {
     // batch twice (a retry), with a reply in the middle.
     let start = live - 365 * 86_400_000;
     let mut all: Vec<HistoryItem> = (0..250).map(|i| item(start + i * 60_000, if i % 2 == 0 { "Dee" } else { "Eve" }, &format!("old {i}"))).collect();
-    all[100].quote = Some(Quote { author: bot.me(), sent_at: all[99].sent_at, text: all[99].body.clone(), ranges: vec![] });
+    all[100].quote = Some(Quote { author: bot.me(), sent_at: all[99].sent_at, text: all[99].body.clone(), ranges: vec![], group: None });
     let mut added = 0;
     for chunk in all.chunks(100) {
         added += bot.bridge_import(&general, chunk.to_vec()).unwrap();
@@ -365,7 +365,7 @@ async fn a_thread_older_than_its_root_shows_it_all() {
     let began = line - 86_400_000;
     let id = w.bot.bridge_threads(&w.sid, vec![LayoutThread { root: root.clone(), name: "Plans".into(), created_at: began }]).await.unwrap().remove(0);
     let now = w.bot.bridge_post(&w.general, "Dee", "still on?", vec![], Some(&root)).await.unwrap();
-    let quote = Quote { author: w.bot.me(), sent_at: line, text: String::new(), ranges: vec![] };
+    let quote = Quote { author: w.bot.me(), sent_at: line, text: String::new(), ranges: vec![], group: None };
     let old = |i: u64| HistoryItem { quote: Some(quote.clone()), ..item(began + i * 1000, "Eve", &format!("old {i}")) };
     w.bot.bridge_import(&w.general, vec![old(1), old(2)]).unwrap();
     w.bot.announce_history(&w.sid, vec![w.general]).await.unwrap();
@@ -385,7 +385,7 @@ async fn threads_and_pictures() {
     w.bot.set_history_hold(&w.general, Some(guild_core::now_ms()));
     let root = item(t0, "Dee", "thread starter");
     let mut reply = item(t0 + 5_000, "Eve", "in the thread");
-    reply.quote = Some(Quote { author: w.bot.me(), sent_at: t0, text: root.body.clone(), ranges: vec![] });
+    reply.quote = Some(Quote { author: w.bot.me(), sent_at: t0, text: root.body.clone(), ranges: vec![], group: None });
     w.bot.bridge_import(&w.general, vec![root, reply]).unwrap();
     let ids = w
         .bot

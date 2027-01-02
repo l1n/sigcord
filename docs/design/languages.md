@@ -181,8 +181,11 @@ language: all mended, and what each goes by instead is in the lists. Nothing
 new may: a view that's told apart, sorted or kept by something says it in a
 field of its own (a `key`, a flag), beside the words.
 
-An error is written small and without a full stop ("no such channel"), as it
-also goes into a log or after a colon. Where it stands alone it's
+A refusal of core's (`ClientError`) is a whole sentence ("There's no such
+channel."), as the apps mostly show it by itself; those that several calls
+give are written once (`client/refusals.rs`). After a colon English may begin
+it small (`lang::after_colon`). A library's or a system's error comes as it
+is, small and without a full stop: where it stands alone it's
 `lang::sentence(…)`, which knows that Japanese ends with "。" and Thai with
 nothing. It's one function for every app (`Pure.begun` and `Pure.ended` in
 Dart).
@@ -333,7 +336,7 @@ some 430 of theirs):
 | 6 | `guild-core`, `guild-ffi`, `guild-presage` and small ones, **done**. An error people see is `ClientError`'s: `Invalid` holds a `Why` (lang/why.rs), which says it to them and, in English, to the log. guild-presage, which doesn't see `ClientError`, has `lang::Reason` for it. A change to a server that's refused says so in whole sentences, with the permission's name | 1,027 | 122 | sorting more than translating: two of three were errors for us |
 | A | **Servers, roles, invites, discovery, moderation**: desktop and Dart, both at once, **done**. `guild_core::server_words` has a file for each page: its words in one `WORDS`, which the desktop reads and the phone asks for by page (`Pure.serverWords`), and its phrases with a name or a number in them (`Pure.serverLine`) | 870 | 36 | `settings.rs` and `admin.dart` are one screen drawn twice: page by page, with core's `server_pages` |
 | B | **Chats, messages, the composer, search, threads, events**: desktop and Dart, both at once, **done**. `guild_core::chat_pages` has a file for each page, its words in one `WORDS`, which the desktop reads and the phone asks for by page (`Pure.chat`), and its phrases with a name or a number in them (`Pure.chatLine`); what had a module of its own before (`picker.rs`, `inbox_words.rs`, `forum_words.rs` and the like) keeps it | 653 | 96 | mostly small; stickers, GIFs and a plain group's page have the most |
-| C | **Calls, the friend map, stories**: desktop and Dart, both at once | 543 | 65 | what's in `screen_share`, `sound` and `webcam` is mostly for us |
+| C | **Calls, the friend map, stories**: desktop and Dart, both at once, **done**: a page of words each for both (`chat_pages::{calls, map, stories}`), and one for what the phone says before it asks for the location (`chat_pages::location`), whose English Google Play wants as it is. How a trip goes and what's explored come with the map's view, in words | 543 | 65 | what's in `screen_share`, `sound` and `webcam` is mostly for us |
 | D | **The way in, Settings, profile, backups, moving, updates**: desktop and Dart, **done**. A page's words are one struct in core (`backup_words`, `move_words`, `profile_words`, `start_words` and the like), which the phone asks for through guild-ffi's `app_pages.rs` | 768 | 68 | half of it for us: `updates/` but the card, whose reasons are a `Why` (`InstallError`), and the demo's own posts |
 | 10 | Kotlin and Swift | 238 | 46 | half are for us; channels, calls' buttons and the widgets ask core through `Pure` |
 | 11 | Headings in capitals (80), and words kept (the lists) | | 60 | mechanical; last |

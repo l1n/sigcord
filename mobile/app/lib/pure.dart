@@ -10,10 +10,11 @@
 
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:ffi/ffi.dart';
+
+import 'core_library.dart' as core;
 
 typedef _ReqC = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _FreeC = Void Function(Pointer<Utf8>);
@@ -36,20 +37,9 @@ class Pure {
   final _FreeD _free;
 
   static Pure? _loaded;
-  static Pure get _lib => _loaded ??= Pure._(_open());
+  static Pure get _lib => _loaded ??= Pure._(core.coreLibrary());
 
-  /// The host library's path under `flutter test` (the app ships only on
-  /// Android and iOS, so any other platform is a test run).
-  static String get hostLibrary =>
-      Platform.environment['SG_FFI_HOST_LIB'] ??
-      '${Directory.current.path}/../rust/target/debug/libguild_ffi.${Platform.isMacOS ? 'dylib' : 'so'}';
-
-  static DynamicLibrary _open() {
-    if (Platform.isAndroid) return DynamicLibrary.open('libguild_ffi.so');
-    // iOS: linked statically into Runner (see ios/Flutter/*.xcconfig).
-    if (Platform.isIOS) return DynamicLibrary.process();
-    return DynamicLibrary.open(hostLibrary);
-  }
+  static String get hostLibrary => core.hostLibrary;
 
   /// Bytes of decoded pictures to keep that aren't on the screen
   /// (pictures::KEPT_ON_A_PHONE).
@@ -331,6 +321,9 @@ class Pure {
 
   /// The map's words (guild_core::map_stage::look::Words). Asked once.
   static String mapWord(String key) => _once('map_words')[key] as String;
+
+  /// "On my way to Ada"; [name] as core says it.
+  static String mapWayTo(String name) => call('map_way_to', {'name': name}) as String;
 
   /// "Ada, Grace and 3 more".
   static String mapTogether(List<String> names) => _rows[['together', ...names].join('\u0000')] ??= call('map_together', {'names': names}) as String;
@@ -1151,8 +1144,9 @@ class Pure {
   static String chatLine(String line, [Map<String, Object?> parts = const {}]) =>
       _rows[['chat_line', line, ...parts.values].join('\u0000')] ??= call('chat_line', {...parts, 'line': line}) as String;
 
-  /// "Replying to Ada", as spans: [{text, bold}].
-  static List<Map<String, dynamic>> replying(String name) => _spans({'line': 'replying', 'name': name});
+  /// "Replying to Ada: owls?", as spans: [{text, bold}]. [text] is what
+  /// stands for her message (reply_bar.dart's `inALine`).
+  static List<Map<String, dynamic>> replying(String name, String text) => _spans({'line': 'replying', 'name': name, 'text': text});
 
   /// The option of a bot's command being filled in: "city text — Where", its
   /// name bold.
@@ -1228,6 +1222,10 @@ class Pure {
 
   /// Names for what shows only a picture (guild_core::spoken::Words).
   static String spoken(String key) => _once('spoken_words')[key] as String;
+
+  /// [line] as it's said: a spoiler's cover (guild_core::rich::COVER) isn't
+  /// four squares (guild_core::spoken::aloud).
+  static String aloud(String line) => line.contains('■■■■') ? line.replaceAll('■■■■', spoken('hidden')) : line;
 
   /// "React with 👍", "Profile of Ada": what a button or a reader's action
   /// does ([what]: guild_core::spoken::Does) to one thing.

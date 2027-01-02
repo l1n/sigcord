@@ -126,6 +126,7 @@ class DrawList {
   /// RRGGBBAA, as Rust writes it, to a Flutter colour.
   static Color _color(int rgba) => Color(((rgba & 0xFF) << 24) | (rgba >> 8));
 
+  // Not translated: for the log.
   /// Throws [FormatException] on anything malformed.
   static DrawList decode(Uint8List bytes) {
     final b = ByteData.sublistView(bytes);

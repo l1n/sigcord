@@ -231,7 +231,7 @@ impl GuildApp {
         let draft = Draft {
             text: if once { String::new() } else { text.clone() },
             files: files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect(),
-            reply_to: reply.as_ref().map(|r| r.target.clone()).or_else(|| thread_reply.as_ref().map(|r| r.0.clone())),
+            reply_to: reply.as_ref().map(|r| r.target.clone()).or_else(|| thread_reply.as_ref().map(|r| r.target.clone())),
             thread: thread.clone(),
             view_once: once,
             photos: downloads::picked_quality(&files),
@@ -306,7 +306,7 @@ impl GuildApp {
         let m = &v.message;
         let text = self.render_text(m, cx);
         let files = (!m.attachments.is_empty()).then(|| guild_core::inbox_words::preview(m)).flatten();
-        let quote = m.quote.as_ref().map(|q| composer::replying_to(&q.author_name, &q.text));
+        let quote = m.quote.as_ref().map(|q| composer::replying(&q.author_name, &q.text).plain());
         let faint = |icon: &'static str, s: String| {
             div().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon(icon, px(14.)).text_color(t::faint())).child(tw::line(&s, px(14.)))
         };

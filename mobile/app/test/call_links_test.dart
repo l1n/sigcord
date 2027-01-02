@@ -218,7 +218,7 @@ void main() {
     final c = store.calls;
     await c.joinLink('https://signal.link/call/#key=x', title: 'Chess club');
     service.send({'event': 'group', 'group': room1, 'phase': 'waiting'});
-    expect(c.waitingWords, 'Waiting to be let in…');
+    expect(c.groupStatus, 'Waiting to be let in…');
     service.send({'event': 'group', 'group': room1, 'phase': 'joined'});
     expect(c.canRemove, isFalse, reason: 'not our link, that we know');
     service.send({'event': 'join_requests', 'group': room1, 'who': ['ada', 'bo']});

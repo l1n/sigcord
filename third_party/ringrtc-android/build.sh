@@ -5,7 +5,7 @@
 #
 #   third_party/ringrtc-android/build.sh
 #
-# Sources: src/ is RingRTC v2.78.1 as released (never edited). The build runs
+# Sources: src/ is RingRTC v2.78.2 as released (never edited). The build runs
 # in out/tree, a copy of src/ with the Rust crates (src/rust, mrp, protobuf)
 # and any Java API changes (src/android) taken from third_party/ringrtc when
 # that exists: our patched copy, which the desktop builds too. So one patch
@@ -19,7 +19,7 @@
 #                              as released (src/ only); 1: require the patch
 #   RINGRTC_ARCHS="arm64"      GN arch names to build: arm64 (phone, emulator),
 #                              x64, arm, x86. Each needs its rustup target.
-#   RINGRTC_VERSION=2.78.1-sigcord   the Maven version to publish
+#   RINGRTC_VERSION=2.78.2-sigcord   the Maven version to publish
 #   RINGRTC_RUST_TOOLCHAIN     default: the one RingRTC pins (rust-toolchain)
 #   RINGRTC_JAVA_HOME          a JDK >= 21 (libwebrtc.jar is Java 21 bytecode);
 #                              default: the repo flake's ringrtc-jdk (jdk25)
@@ -46,7 +46,7 @@ GRADLE_HOME="$OUT/gradle-home"
 
 USE_PATCHED="${RINGRTC_USE_PATCHED:-auto}"
 ARCHS="${RINGRTC_ARCHS:-arm64}"
-VERSION="${RINGRTC_VERSION:-2.78.1-sigcord}"
+VERSION="${RINGRTC_VERSION:-2.78.2-sigcord}"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 XCODE=/Applications/Xcode.app/Contents/Developer
 PYTHON="${PYTHON:-$(command -v python3)}"

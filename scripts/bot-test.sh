@@ -286,6 +286,7 @@ mkdir -p "$FAKE_MAC_DIR"
 cat >"$t/fake-mac-publish.sh" <<'EOF'
 #!/usr/bin/env bash
 # Stands in for apps/desktop/publish-update.sh: its output, for a zip it made.
+[ "${1:-}" != --published ] || { echo "$2" >>"$FAKE_MAC_DIR/posted"; exit 0; }
 zip="$FAKE_MAC_DIR/sigcord-mac-0.1.1-$FAKE_MAC_BUILD.zip"
 echo "not really a zip" >"$zip"
 cat <<OUT
@@ -316,6 +317,26 @@ FAKE_MAC_BUILD=20261216.1000 FAKE_MAC_KEY=ANOTHERKEY bot "$h" publish --mac --ye
 check "Mac: another update key is refused" eval '[ $rc != 0 ] && has "another update key"'
 FAKE_MAC_BUILD=20261216.1000 bot "$h" publish --mac --yes
 check "Mac: a newer build with the same key goes" eval '[ $rc = 0 ] && [ "$(jq -r .mac.build "$h/published.json")" = 20261216.1000 ]'
+check "Mac: only what was posted makes its older zips go" eval '[ "$(cat "$FAKE_MAC_DIR/posted")" = "$FAKE_MAC_DIR/sigcord-mac-0.1.1-20261216.0900.zip"$'"'\n'"'"$FAKE_MAC_DIR/sigcord-mac-0.1.1-20261216.1000.zip" ]'
+
+# Which zips go once one is posted: the real script, which needs no signer
+# for that.
+z="$t/zips"
+mkdir -p "$z/sigcord.app/Contents" "$t/elsewhere"
+for n in 0.1.0-20261214.0900 0.2.0-20261215.0900 0.1.0-20261215.1000 0.1.9-20261216.0900 0.1.1-20261217.0900; do echo zip >"$z/sigcord-mac-$n.zip"; done
+touch -t 202001010000 "$z/sigcord-mac-0.1.9-20261216.0900.zip"
+echo app >"$z/sigcord.app/Contents/Info.plist"
+echo mine >"$z/sigcord-mac-notes.zip"; echo mine >"$z/holiday.zip"; echo apk >"$z/sigcord-mac-0.1.0-20261201.0900.apk"
+echo far >"$t/elsewhere/sigcord-mac-0.1.0-20261201.0900.zip"
+ln -s "$t/elsewhere/sigcord-mac-0.1.0-20261201.0900.zip" "$z/sigcord-mac-0.1.0-20261201.0900.zip"
+before="$(ls "$z")"
+tidy() { SIGCORD_UPDATE_OUT="$z" bash "$root/apps/desktop/publish-update.sh" --published "$1" >/dev/null 2>&1; }
+tidy "$t/elsewhere/sigcord-mac-0.1.0-20261201.0900.zip"
+check "zips: one posted from another folder takes none" eval '[ "$(ls "$z")" = "$before" ]'
+tidy "$z/sigcord-mac-0.1.0-20261214.0900.zip"
+check "zips: nor does the oldest, though four are newer" eval '[ "$(ls "$z")" = "$before" ]'
+tidy "$z/sigcord-mac-0.1.1-20261217.0900.zip"
+check "zips: the newest three by build stay, with the app and everything else" eval '[ "$(ls "$z")" = "$(grep -v -e 20261214 -e 20261215.0900 <<<"$before")" ] && [ -f "$z/sigcord.app/Contents/Info.plist" ] && [ -f "$t/elsewhere/sigcord-mac-0.1.0-20261201.0900.zip" ]'
 
 # The real apps/desktop/publish-update.sh, as ./dev publish --mac --yes runs
 # it after a merge: unattended (no terminal), on a stand-in sigcord.app,

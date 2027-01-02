@@ -13,6 +13,7 @@ pub(super) struct EmojiPopup {
     query: String,
     pub list: Vec<Suggestion>,
     pub selected: usize,
+    pub scroll: ScrollHandle,
 }
 
 impl GuildApp {
@@ -28,7 +29,7 @@ impl GuildApp {
             Some(old) if old.start == start && old.query == query => Some(old),
             _ => {
                 let list = self.client.emoji_suggestions(&g, &query, SUGGESTIONS);
-                (!list.is_empty()).then_some(EmojiPopup { start, query, list, selected: 0 })
+                (!list.is_empty()).then_some(EmojiPopup { start, query, list, selected: 0, scroll: ScrollHandle::new() })
             }
         });
         cx.notify();
@@ -37,6 +38,7 @@ impl GuildApp {
     pub(super) fn move_emoji(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(p) = self.emoji_popup.as_mut() {
             p.selected = (p.selected as isize + delta).rem_euclid(p.list.len() as isize) as usize;
+            p.scroll.scroll_to_item(p.selected);
         }
         cx.notify();
     }
@@ -56,12 +58,13 @@ impl GuildApp {
     /// The list above the composer.
     pub(super) fn render_emoji_popup(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.emoji_popup.as_ref()?;
-        let (title, rows, selected) = (header(&p.query), p.list.clone(), p.selected);
-        let mut list = div().flex().flex_col().p_1();
+        let (title, rows, selected, scroll) = (header(&p.query), p.list.clone(), p.selected, p.scroll.clone());
+        let mut list = self.list_over_box(&scroll);
         for (i, e) in rows.into_iter().enumerate() {
             list = list.child(
                 div()
                     .id(("emoji-suggestion", i))
+                    .flex_none()
                     .debug_selector(move || format!("emoji-suggestion-{i}"))
                     .h(px(32.))
                     .px_2()

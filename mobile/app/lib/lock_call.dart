@@ -81,7 +81,7 @@ class LockCall {
     final r = store.calls.groupRing;
     if (r == null) return;
     final place = store.callPlace(r.group).$1;
-    await store.calls.join(r.group, title: place.isEmpty ? 'Group call' : place);
+    await store.calls.join(r.group, title: Pure.callPlaceLabel(place));
   }
 
   /// The account's closing: nothing to show.

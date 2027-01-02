@@ -17,3 +17,4 @@
 -keep class org.jni_zero.** { *; }
 # JniZeroJni isn't packaged in libwebrtc.jar, it is never invoked.
 -dontwarn org.jni_zero.JniZeroJni
+-dontwarn org.jni_zero.CommonApisJni

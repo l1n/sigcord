@@ -38,14 +38,14 @@ impl GuildApp {
                     .rounded(px(10.))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .when(here, |d| d.text_color(t::green()).child("In call"))
+                    .when(here, |d| d.text_color(t::green()).child(guild_core::chat_pages::calls::WORDS.here.text()))
                     .when(!here, |d| {
                         d.bg(rgb(0x248046))
                             .text_color(t::on_fill())
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0x1a6334)))
-                            .child("Join")
-                            .says("Join")
+                            .child(guild_core::chat_pages::message::WORDS.join_call.text())
+                            .says(guild_core::chat_pages::message::WORDS.join_call.text())
                             .on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx)))
                     });
                 Some(join.into_any_element())

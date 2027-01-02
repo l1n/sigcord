@@ -206,30 +206,30 @@ impl FriendMap {
     /// that friend's alone). Returns its id.
     pub fn place_sticker(&mut self, at: At, art: Art, to: BTreeSet<Aci>, size: u16, now: u64) -> Result<(u32, Vec<Out>), String> {
         if !self.state.enabled {
-            return Err(tr!("turn the map on first").into());
+            return Err(tr!("Turn the map on first.").into());
         }
         let (p, by, to) = match at {
-            At::Spot(lat, lon) if !geo::valid(lat, lon) => return Err(tr!("that isn't a place on Earth").into()),
+            At::Spot(lat, lon) if !geo::valid(lat, lon) => return Err(tr!("That isn't a place on Earth.").into()),
             At::Spot(lat, lon) => (Some((lat, lon)), None, to),
             At::Friend(f) => (None, Some(f.clone()), BTreeSet::from([f])),
         };
         if to.is_empty() {
-            return Err(tr!("choose who sees it", in "a sticker on the map").into());
+            return Err(tr!("Choose who sees it.", in "a sticker on the map").into());
         }
         if to.len() > MAX_TO {
-            return Err(tr_n!(n = MAX_TO, "a sticker can be for {n} friends at most"));
+            return Err(tr_n!(n = MAX_TO, "A sticker can be for {n} friends at most."));
         }
         if to.iter().any(|f| !self.is_friend(f, now)) {
-            return Err(tr!("stickers are for friends on your map").into());
+            return Err(tr!("Stickers are for friends on your map.").into());
         }
         if let Some(p) = p {
             self.may_show_spot(p, &to)?;
         }
         if self.state.stickers.mine.iter().filter(|m| !m.gone).count() >= MAX_UP {
-            return Err(tr_n!(n = MAX_UP, "you have {n} stickers up: take one down first", in "on the map"));
+            return Err(tr_n!(n = MAX_UP, "You have {n} stickers up: take one down first.", in "on the map"));
         }
         if last_hour(&mut self.sticker_memory.placed, now) >= PER_HOUR {
-            return Err(tr!("that's a lot of stickers: try again later").into());
+            return Err(tr!("That's a lot of stickers: try again later.").into());
         }
         let (e, k) = match art {
             Art::Emoji(e) => (e, None),
@@ -239,7 +239,7 @@ impl FriendMap {
         let mut b = [0; 4];
         getrandom::fill(&mut b).map_err(|e| e.to_string())?;
         let id = u32::from_le_bytes(b);
-        let s = Wire { id, v: 1, at: now, p, z: size, e, k }.checked().ok_or(tr!("that can't be a sticker"))?;
+        let s = Wire { id, v: 1, at: now, p, z: size, e, k }.checked().ok_or(tr!("That can't be a sticker."))?;
         self.sticker_memory.placed.push_back(now);
         self.state.stickers.mine.push(Mine { s, owed: to.clone(), to, by, gone: false, owed_own: true, sent: 0 });
         let mut out = vec![];
@@ -249,7 +249,7 @@ impl FriendMap {
     }
 
     fn change_sticker(&mut self, id: u32, now: u64, f: impl FnOnce(&mut Mine) -> Result<(), String>) -> Result<Vec<Out>, String> {
-        let m = self.state.stickers.mine.iter_mut().find(|m| m.s.id == id && !m.gone).ok_or(tr!("that sticker isn't up any more", in "on the map"))?;
+        let m = self.state.stickers.mine.iter_mut().find(|m| m.s.id == id && !m.gone).ok_or(tr!("That sticker isn't up any more.", in "on the map"))?;
         let before = m.clone();
         f(m)?;
         if *m == before {
@@ -267,14 +267,14 @@ impl FriendMap {
     /// Move one of ours at a spot to another.
     pub fn move_sticker(&mut self, id: u32, lat: f64, lon: f64, now: u64) -> Result<Vec<Out>, String> {
         if !geo::valid(lat, lon) {
-            return Err(tr!("that isn't a place on Earth").into());
+            return Err(tr!("That isn't a place on Earth.").into());
         }
         if let Some(m) = self.state.stickers.mine.iter().find(|m| m.s.id == id) {
             self.may_show_spot(spot(lat, lon), &m.to)?;
         }
         self.change_sticker(id, now, |m| {
             if m.by.is_some() {
-                return Err(tr!("it stays by their pin", in "why a sticker on the map can't be moved").into());
+                return Err(tr!("It stays by their pin.", in "why a sticker on the map can't be moved").into());
             }
             m.s.p = Some(spot(lat, lon));
             Ok(())

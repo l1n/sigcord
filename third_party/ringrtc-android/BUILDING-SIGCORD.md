@@ -5,12 +5,12 @@ prebuilt `org.signal:ringrtc-android` AAR, so we can patch it: it has real
 Deafen, from the same patch as the desktop's (`third_party/ringrtc`, see its
 `SIGCORD-PATCH.md`).
 
-- `src/` is Signal's RingRTC **v2.78.1** as released: tag `v2.78.1`, commit
-  `d58429cacea3707714a996cb540d783a2ffa8bd3` from
+- `src/` is Signal's RingRTC **v2.78.2** as released: tag `v2.78.2`, commit
+  `ad6559b730e8ddea2a4efd46e825c332a4e056e3` from
   https://github.com/signalapp/ringrtc, copied without `.git` and never
   edited. AGPL-3.0-only (`src/LICENSE`, `src/acknowledgments/`).
 - `build.sh` builds the AAR (arm64-v8a only) and publishes it as
-  `org.signal:ringrtc-android:2.78.1-sigcord` into `out/maven`, a local Maven
+  `org.signal:ringrtc-android:2.78.2-sigcord` into `out/maven`, a local Maven
   repo the app reads.
 - `out/` is all build output and downloads (git-ignored). Deleting it is safe;
   `build.sh` redoes everything.
@@ -145,7 +145,7 @@ No Signal server is contacted.
 sigcord.ringrtc.local=true
 ```
 
-- `true`: the app depends on `org.signal:ringrtc-android:2.78.1-sigcord` from
+- `true`: the app depends on `org.signal:ringrtc-android:2.78.2-sigcord` from
   `third_party/ringrtc-android/out/maven` (and doesn't list Signal's Maven at
   all). If it isn't built yet, Gradle stops and says to run `build.sh`.
 - `false`: back to `org.signal:ringrtc-android:2.78.0` from Signal's Maven.
@@ -156,16 +156,17 @@ The AAR's POM brings the same dependencies as Signal's (`androidx.annotation`
 1.10.0, `kotlin-stdlib` 2.2.x); the app still excludes both, as before (see
 `mobile/app/android/app/build.gradle`).
 
-2.78.0 to 2.78.1 changed only CI ("install unzip for windows"); both use
-WebRTC 8127b. Compared with Signal's published 2.78.0 AAR, ours has:
+From 2.78.0 on, 2.78.1 changed only CI ("install unzip for windows") and
+2.78.2 only a ProGuard rule (one more `-dontwarn`, for `org.jni_zero`); all
+three use WebRTC 8127b. Compared with Signal's published 2.78.0 AAR, ours has:
 
 - the same public Java API (`javap -public` on all 57 classes) but for the
   patch's two methods, `CallManager.setDeafened(boolean)` and
   `GroupCall.setDeafened(boolean)`. Built as released
   (`RINGRTC_USE_PATCHED=0`), it was identical; the only bytecode difference
   was one private lambda's name, from a newer javac;
-- the same `libwebrtc.jar`, `libringrtc_rffi.so`, `proguard.txt`,
-  `AndroidManifest.xml`, `aar-metadata.properties`, assets and POM
+- the same `libwebrtc.jar`, `libringrtc_rffi.so`, `proguard.txt` (less
+  2.78.2's line), `AndroidManifest.xml`, `aar-metadata.properties`, assets and POM
   dependencies;
 - the same 68 JNI exports in `libringrtc.so`, plus the patch's two
   (`Java_org_signal_ringrtc_CallManager_ringrtcSetDeafened`,
@@ -184,10 +185,10 @@ WebRTC 8127b. Compared with Signal's published 2.78.0 AAR, ours has:
    .../third_party/ringrtc (patched: src/rust src/android mrp protobuf)`).
    The rebuild takes about 20 s; the WebRTC archive, crates and Gradle are
    already in `out/`.
-3. Build the app. The version stays `2.78.1-sigcord`: Gradle doesn't cache
+3. Build the app. The version stays `2.78.2-sigcord`: Gradle doesn't cache
    artifacts from a local file repository, so it reads the new AAR. If a
    build ever seems to keep the old one, publish under a new version
-   (`RINGRTC_VERSION=2.78.1-sigcord.2 build.sh`) and use it in
+   (`RINGRTC_VERSION=2.78.2-sigcord.2 build.sh`) and use it in
    `mobile/app/android/app/build.gradle`.
 
 `build.sh` copies sources by content, so files that changed get new times and

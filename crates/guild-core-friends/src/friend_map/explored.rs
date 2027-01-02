@@ -476,7 +476,7 @@ pub struct Cells {
     pub coarse: Vec<(u32, u32)>,
 }
 
-fn km2(v: f64) -> String {
+pub(super) fn km2(v: f64) -> String {
     if v < 10.0 {
         tr!("{n} km²", in "an area of the map somebody has been to", n = lang::tenths((v * 10.0).round() as u128))
     } else {
@@ -708,7 +708,7 @@ impl FriendMap {
 }
 
 /// "3%", "0.4%", "less than 0.1%".
-fn percent(n: u32, all: u32) -> String {
+pub(super) fn percent(n: u32, all: u32) -> String {
     let p = f64::from(n) * 100.0 / f64::from(all.max(1));
     if p < 0.1 {
         tr!("less than {percent}", in "how much of the map somebody has been to: less than 0.1%", percent = words::percent(lang::tenths(1)))

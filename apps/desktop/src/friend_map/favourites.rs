@@ -54,7 +54,7 @@ impl MapScreen {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(what)
-                    .says(rules.quick.get(i).map_or("Add".to_string(), |a| guild_core::spoken::sticker(&a.emoji)))
+                    .says(rules.quick.get(i).map_or_else(|| P.add.to_string(), |a| guild_core::spoken::sticker(&a.emoji)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.slot = if s.slot == Some(i) { None } else { Some(i) };
                         s.load_shelves(cx);

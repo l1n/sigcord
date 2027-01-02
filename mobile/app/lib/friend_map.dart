@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter/services.dart';
 
+import 'fit_title.dart';
 import 'in_common.dart';
 import 'location_disclosure.dart';
 import 'map_canvas.dart';
@@ -327,6 +328,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
         final ada = friends.where((f) => f.name == 'Ada').firstOrNull;
         if (ada != null) select(ada.aci);
       case 'friend-map-share':
+        // Not translated: somebody in the demo.
         final grace = (await _pick('Grace')).firstOrNull;
         if (grace != null && mounted) shareWith(grace);
       case 'friend-map-sticker':
@@ -444,7 +446,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
             Navigator.pop(sheet);
             buzz(share!['aci'] as String);
           },
-          child: const Text('Buzz'),
+          child: Text(Pure.mapWord('buzz')),
         );
 
   // ---------------------------------------------------------------- the map
@@ -549,9 +551,9 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
   @override
   Widget build(BuildContext context) {
     final v = _view;
-    if (v == null) return Scaffold(appBar: AppBar(title: Text(Pure.mapWord('title'))), body: const Center(child: CircularProgressIndicator()));
+    if (v == null) return Scaffold(appBar: AppBar(title: FitTitle(Pure.mapWord('title'))), body: const Center(child: CircularProgressIndicator()));
     if (v['enabled'] != true || showOnboarding) {
-      return Scaffold(appBar: AppBar(title: Text(Pure.mapWord('title'))), body: SafeArea(child: _onboarding(v['enabled'] == true)));
+      return Scaffold(appBar: AppBar(title: FitTitle(Pure.mapWord('title'))), body: SafeArea(child: _onboarding(v['enabled'] == true)));
     }
     final dark = _looks.now.dark, bar = Palette.current.dark ? Brightness.light : Brightness.dark;
     return PopScope(
@@ -604,22 +606,15 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
           ]),
         );
     final words = ListView(padding: const EdgeInsets.all(20), children: [
-      Text('See where your friends are', style: TextStyle(color: Palette.header, fontSize: 22, fontWeight: FontWeight.bold)),
+      Text(Pure.chat('map', 'see'), style: TextStyle(color: Palette.header, fontSize: 22, fontWeight: FontWeight.bold)),
       const SizedBox(height: 8),
-      Text(
-          'A map of the friends who choose to share with you, and you with them. It’s off until you turn it on, and even then nobody sees anything until you pick them, one at a time.',
-          style: TextStyle(color: Palette.muted)),
+      Text(Pure.chat('map', 'see_about'), style: TextStyle(color: Palette.muted)),
       const SizedBox(height: 8),
-      point(Icons.group_outlined, 'Only the friends you pick',
-          'Share with each friend separately: precisely, roughly (a few kilometres), frozen in one place, or as a ghost who’s on the map but nowhere. For an hour, until tomorrow, or until you stop.'),
-      point(Icons.lock_outline, 'End-to-end encrypted through Signal',
-          'Locations travel inside Signal messages only your friend’s devices can open. Signal’s own apps receive them silently and show nothing; no other server is involved.'),
-      point(Icons.place_outlined, 'What a friend sees',
-          'Where you are (as you chose), how accurate, when, your battery, speed and heading; the weather and your place’s name only if you turn those on for them. Frozen, only the spot and since when; as a ghost, only that you’re on the map.'),
-      point(Icons.phone_android, 'What stays on this phone',
-          'Your places, the visits worked out from them, and your footprint (the streets you’ve explored) are never sent.'),
-      point(Icons.public, 'Map tiles and weather',
-          'Once it’s on, map tiles come from OpenFreeMap, which sees your IP address and the area you look at, as with any web map. Weather, if you share it, comes from Open-Meteo for a spot rounded to about 10 km.'),
+      point(Icons.group_outlined, Pure.chat('map', 'pick'), Pure.chat('map', 'pick_about')),
+      point(Icons.lock_outline, Pure.chat('map', 'sealed'), Pure.chat('map', 'sealed_about')),
+      point(Icons.place_outlined, Pure.chat('map', 'sees'), Pure.chat('map', 'sees_about')),
+      point(Icons.phone_android, Pure.chat('map', 'stays'), Pure.chat('map', 'stays_about')),
+      point(Icons.public, Pure.chat('map', 'tiles'), Pure.chat('map', 'tiles_about')),
       for (final l in rowsOf(view['intro']))
         point(const {'pick': Icons.group_outlined, 'looking': Icons.visibility_outlined, 'story': Icons.auto_stories_outlined, 'stop': Icons.pan_tool_outlined}[l['icon']] ?? Icons.info_outline,
             l['title'] as String, l['text'] as String),
@@ -636,7 +631,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
             setState(() => showOnboarding = false);
             _openShare();
           },
-          child: Text(enabled ? 'Continue' : 'Turn on the friend map', textAlign: TextAlign.center),
+          child: Text(Pure.chat('map', enabled ? 'go_on' : 'turn_on'), textAlign: TextAlign.center),
         ),
       ),
     ]);
@@ -779,23 +774,10 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
       Expanded(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(height: 6),
-          if (trip != null)
-            pill(Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.navigation, color: Palette.link, size: 18),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  'On my way to ${trip['name']}'
-                  '${trip['distance_m'] != null ? ' · ${Pure.mapDistance(trip['distance_m'] as num)} as the crow flies' : ''}'
-                  '${trip['eta_s'] != null ? ' · ${Pure.mapEta(trip['eta_s'] as int)}' : ''}',
-                  style: TextStyle(color: Palette.header, fontSize: 13),
-                ),
-              ),
-              TextButton(onPressed: () => run('map_end_trip'), child: const Text('End')),
-            ])),
+          if (trip != null) pill(_trip(trip)),
           if (v['looking'] case final String looking) pill(LookingLine(line: looking, who: rowsOf(v['watchers']), face: face)),
           // White on green, as on every fill.
-          if (v['capture'] == 'live') pill(words('Live: sharing every few seconds', color: Colors.white), color: Palette.green),
+          if (v['capture'] == 'live') pill(words(Pure.chat('map', 'live'), color: Colors.white), color: Palette.green),
           if (trouble != null) pill(words(trouble!)),
           if (banner != null) pill(words(banner!)),
           if (size.width >= _wide) MapIncoming(host: this),
@@ -804,6 +786,20 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
       // As wide as Back, so what's between is in the middle.
       const SizedBox(width: 56),
     ]);
+  }
+
+  /// On my way: where to, how far it still is, and its end, under it in
+  /// large letters, which leave no room beside it.
+  Widget _trip(Json trip) {
+    final end = TextButton(onPressed: () => run('map_end_trip'), child: Text(Pure.chat('map', 'end_trip')));
+    final large = MediaQuery.textScalerOf(context).scale(13) > 18;
+    final line = Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.navigation, color: Palette.link, size: 18),
+      const SizedBox(width: 8),
+      Flexible(child: Text(trip['line'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 13))),
+      if (!large) end,
+    ]);
+    return large ? Column(mainAxisSize: MainAxisSize.min, children: [line, end]) : line;
   }
 
   /// The round buttons in the corner, from the top (North's, while the map's
@@ -993,12 +989,14 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
     final places = ((view['places'] as List?) ?? []).cast<Json>();
     final name = _placeName;
     Future<void> save(String kind) async {
+      // Not translated: kept in English, as friends get it, and read as
+      // core says it.
       final n = kind == 'home'
           ? 'Home'
           : kind == 'work'
               ? 'Work'
               : name.text.trim();
-      if (n.isEmpty) return say('Give the place a name first.');
+      if (n.isEmpty) return say(Pure.chat('map', 'needs_name'));
       await run('map_add_place', {'name': n, 'kind': kind, 'lat': lat, 'lon': lon});
       name.clear();
       setState(() => picked = null);
@@ -1012,10 +1010,11 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
             FilledButton.icon(
               onPressed: () {
                 setState(() => picked = null);
-                trip({'kind': 'place', 'name': 'a spot on the map', 'lat': lat, 'lon': lon}, 'a spot on the map', {});
+                // Not translated: sent in English, as core keeps it.
+                trip({'kind': 'place', 'name': 'a spot on the map', 'lat': lat, 'lon': lon}, Pure.chat('map', 'a_spot'), {});
               },
               icon: const Icon(Icons.navigation_outlined, size: 18),
-              label: const Text('On my way here'),
+              label: Text(Pure.chat('map', 'way_here')),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -1027,12 +1026,12 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
               label: Text(_stickerWords['here'] as String? ?? ''),
             ),
             const SizedBox(height: 8),
-            TextField(controller: name, decoration: const InputDecoration(hintText: 'Name this place', isDense: true)),
+            TextField(controller: name, decoration: InputDecoration(hintText: Pure.chat('map', 'name_place'), isDense: true)),
             const SizedBox(height: 8),
             Wrap(spacing: 8, children: [
-              OutlinedButton(onPressed: () => save('custom'), child: const Text('Save')),
-              if (!places.any((p) => p['kind'] == 'home')) TextButton(onPressed: () => save('home'), child: const Text('Home')),
-              if (!places.any((p) => p['kind'] == 'work')) TextButton(onPressed: () => save('work'), child: const Text('Work')),
+              OutlinedButton(onPressed: () => save('custom'), child: Text(Pure.chat('map', 'save'))),
+              if (!places.any((p) => p['kind'] == 'home')) TextButton(onPressed: () => save('home'), child: Text(Pure.chat('map', 'home'))),
+              if (!places.any((p) => p['kind'] == 'work')) TextButton(onPressed: () => save('work'), child: Text(Pure.chat('map', 'work'))),
             ]),
           ]),
         );
@@ -1058,17 +1057,16 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
             child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(16), children: [
               Text(words['section'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
-              Text('Each friend separately. Turning the map off stops all of it and tells their maps.', style: TextStyle(color: Palette.muted, fontSize: 12)),
+              Text(Pure.sentences([Pure.chat('map', 'each'), Pure.chat('map', 'off_note')]), style: TextStyle(color: Palette.muted, fontSize: 12)),
               if (!here) ...[
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(color: Palette.chip, borderRadius: BorderRadius.circular(8)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Shared from another of your devices', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
+                    Text(Pure.chat('map', 'elsewhere'), style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
-                    Text(
-                        'Another device of yours sends your location, and who sees it is chosen there. This phone sends nothing and doesn’t look up where it is.',
+                    Text(Pure.chat('map', 'elsewhere_about'),
                         style: TextStyle(color: Palette.muted, fontSize: 12)),
                     const SizedBox(height: 8),
                     FilledButton(
@@ -1081,7 +1079,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                         }
                         set(() {});
                       },
-                      child: const Text('Share my location from this phone'),
+                      child: Text(Pure.chat('map', 'share_phone'), textAlign: TextAlign.center),
                     ),
                   ]),
                 ),
@@ -1144,14 +1142,14 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                     await run('map_source', {'on': false});
                     set(() {});
                   },
-                  child: Text('Stop sending my location from this phone', style: TextStyle(color: Palette.muted)),
+                  child: Text(Pure.chat('map', 'stop_phone'), textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                 ),
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
                   await run('map_enable', {'on': false});
                 },
-                child: Text('Turn off the friend map', style: TextStyle(color: Palette.danger)),
+                child: Text(Pure.chat('map', 'turn_off'), textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
               ),
             ]),
           ),
@@ -1199,9 +1197,9 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
             // Above the keyboard.
             padding: EdgeInsets.only(top: 16, bottom: 16 + MediaQuery.viewInsetsOf(ctx).bottom),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              pad(Text('On my way to $name', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold))),
+              pad(Text(Pure.mapWayTo(name), style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold))),
               const SizedBox(height: 4),
-              pad(Text('Who should know? They’ll see you precisely until you arrive or stop.', style: TextStyle(color: Palette.muted, fontSize: 12))),
+              pad(Text(Pure.chat('map', 'who_knows'), style: TextStyle(color: Palette.muted, fontSize: 12))),
               const SizedBox(height: 8),
               _ticks('trip', to, () => set(() {})),
               const SizedBox(height: 8),
@@ -1217,7 +1215,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                         if (open == null) return;
                         await run('map_start_trip', {'dest': dest, 'to': to.toList(), if (open) 'open': true});
                       },
-                child: const Text('Start'),
+                child: Text(Pure.chat('map', 'start')),
               )),
             ]),
           ),
@@ -1236,12 +1234,21 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
         builder: (ctx, snap) {
           final places = ((view['places'] as List?) ?? []).cast<Json>();
           final visits = ((snap.data as List?) ?? []).cast<Json>();
+          Widget go(Json p) => TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  trip({'kind': 'place', 'name': p['name'], 'lat': p['lat'], 'lon': p['lon']}, p['said'] as String, {});
+                },
+                child: Text(Pure.chat('map', 'on_my_way')),
+              );
+          // Large letters leave a place's name no room beside it.
+          final large = MediaQuery.textScalerOf(ctx).scale(14) > 20;
           return SafeArea(
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
               child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(16), children: [
-                Text('Your places', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
-                Text('Long-press the map to save one. Friends see a place’s name only if you allow it for them.',
+                Text(Pure.mapWord('places'), style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+                Text(Pure.chat('map', 'places_press'),
                     style: TextStyle(color: Palette.muted, fontSize: 12)),
                 for (final p in places)
                   ListTile(
@@ -1254,20 +1261,15 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                                 : Icons.place_outlined,
                         color: Palette.muted),
                     title: Text(p['said'] as String, style: TextStyle(color: Palette.header)),
+                    subtitle: large ? Align(alignment: AlignmentDirectional.centerStart, child: go(p)) : null,
                     onTap: () {
                       Navigator.pop(ctx);
                       stage.go((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble());
                     },
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      TextButton(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          trip({'kind': 'place', 'name': p['name'], 'lat': p['lat'], 'lon': p['lon']}, p['said'] as String, {});
-                        },
-                        child: const Text('On my way'),
-                      ),
+                      if (!large) go(p),
                       IconButton(
-                        tooltip: 'Remove',
+                        tooltip: Pure.chat('map', 'remove'),
                         icon: const Icon(Icons.close, size: 18),
                         onPressed: () {
                           Navigator.pop(ctx);
@@ -1277,18 +1279,19 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                     ]),
                   ),
                 const SizedBox(height: 12),
-                Text('Recent visits', style: TextStyle(color: Palette.header, fontWeight: FontWeight.bold)),
-                Text('Worked out on this phone from where you stay ten minutes or more. Never sent.', style: TextStyle(color: Palette.muted, fontSize: 12)),
-                if (visits.isEmpty) Text('None yet.', style: TextStyle(color: Palette.muted)),
+                Text(Pure.chat('map', 'visits'), style: TextStyle(color: Palette.header, fontWeight: FontWeight.bold)),
+                Text(Pure.chat('map', 'visits_about'), style: TextStyle(color: Palette.muted, fontSize: 12)),
+                if (visits.isEmpty) Text(Pure.chat('map', 'no_visits'), style: TextStyle(color: Palette.muted)),
                 for (final v in visits)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    title: Text(v['place'] as String? ?? 'Unnamed spot', style: TextStyle(color: Palette.text)),
+                    title: Text(v['place'] as String? ?? Pure.chat('map', 'unnamed'), style: TextStyle(color: Palette.text)),
                     subtitle: Text(
-                        v['end'] == null
-                            ? 'Since ${Pure.mapAgo(v['start'] as int)}'
-                            : '${Pure.mapAgo(v['start'] as int)} · ${((v['end'] as int) - (v['start'] as int)) ~/ 60000} min',
+                        Pure.chatLine('map_visit', {
+                          'when': Pure.mapAgo(v['start'] as int),
+                          'minutes': v['end'] == null ? null : ((v['end'] as int) - (v['start'] as int)) ~/ 60000,
+                        }),
                         style: TextStyle(color: Palette.muted, fontSize: 12)),
                   ),
                 TextButton(
@@ -1296,7 +1299,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                     Navigator.pop(ctx);
                     run('map_clear_visits');
                   },
-                  child: const Text('Clear visits'),
+                  child: Text(Pure.chat('map', 'clear_visits')),
                 ),
               ]),
             ),
@@ -1309,15 +1312,14 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
   @override
   void footprint() {
     final f = (view['footprint'] as Json?) ?? {};
-    final e = f['around_explored'] as int?, t = f['around_total'] as int?;
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Footprint', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
-            Text('The streets you’ve been to, kept on this phone only. Never sent.', style: TextStyle(color: Palette.muted, fontSize: 12)),
+            Text(Pure.mapWord('footprint'), style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(Pure.chat('map', 'footprint_about'), style: TextStyle(color: Palette.muted, fontSize: 12)),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(Pure.mapWord('footprint_show'), style: TextStyle(color: Palette.text, fontSize: 14)),
@@ -1329,20 +1331,17 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
               },
             ),
             const SizedBox(height: 12),
-            Text('${((f['km2'] as num?) ?? 0).toStringAsFixed(2)} km²', style: TextStyle(color: Palette.header, fontSize: 28, fontWeight: FontWeight.bold)),
-            Text('${f['cells'] ?? 0} squares of about 1 ha explored', style: TextStyle(color: Palette.muted, fontSize: 12)),
-            if (e != null && t != null && t > 0)
-              Text('${(e * 100 / t).toStringAsFixed(1)}% of the area around you explored', style: TextStyle(color: Palette.green)),
+            Text(f['area'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 28, fontWeight: FontWeight.bold)),
+            Text(f['squares'] as String? ?? '', style: TextStyle(color: Palette.muted, fontSize: 12)),
+            if (f['around'] case final String around) Text(around, style: TextStyle(color: Palette.green)),
             const SizedBox(height: 8),
-            Row(children: [
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  run('map_clear_footprint');
-                },
-                child: const Text('Clear footprint'),
-              ),
-            ]),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                run('map_clear_footprint');
+              },
+              child: Text(Pure.chat('map', 'clear_footprint')),
+            ),
           ]),
         ),
       )),

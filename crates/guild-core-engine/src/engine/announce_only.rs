@@ -62,6 +62,7 @@ mod tests {
             disappearing_timer: None,
             access: Default::default(),
             avatar: String::new(),
+            ended: false,
         }
     }
 
@@ -106,7 +107,7 @@ mod tests {
         let (ch, cmds) = e.handle(msg(2, 10, "hi all"));
         assert!(ch.is_empty() && cmds.is_empty(), "{ch:?}");
         let poll = PollSpec { question: "pizza?".into(), options: vec!["yes".into(), "no".into()], allow_multiple: false };
-        let quote = Quote { author: aci(1), sent_at: 1, text: String::new(), ranges: vec![] };
+        let quote = Quote { author: aci(1), sent_at: 1, text: String::new(), ranges: vec![], group: None };
         for ev in [
             with(msg(2, 11, ""), |_, _, _, m| m.poll = Some(poll)),
             with(msg(2, 12, ""), |q, _, _, _| *q = Some(quote)),

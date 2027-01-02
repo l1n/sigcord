@@ -227,6 +227,7 @@ impl Watcher {
                     Phase::Idle | Phase::Downloading => {}
                 }
             }
+            // Not translated: the app is closing.
             rx.changed().await.map_err(|_| "updates stopped".to_string())?;
         }
     }

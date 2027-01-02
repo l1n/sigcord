@@ -43,18 +43,32 @@ fn ok(h: u64, req: &Value) -> Value {
     out["ok"].clone()
 }
 
-/// The contract: a JSON object with exactly one key, "ok" (any value) or
-/// "err" (a string).
+/// What an "err" can have beside it: core's words for the person, and what
+/// the app needs to act on it (src/refusal.rs).
+const BESIDE_ERR: &[&str] = &["text", "code", "until", "wait", "reason"];
+
+/// The contract: a JSON object with "ok" (any value) and nothing else, or
+/// "err" (a string) with what belongs to it.
 fn assert_well_formed(out: &str) -> Value {
     let v: Value = serde_json::from_str(out).unwrap_or_else(|e| panic!("not JSON ({e}): {out:.200}"));
     let obj = v.as_object().unwrap_or_else(|| panic!("not an object: {out:.200}"));
-    assert_eq!(obj.len(), 1, "expected exactly one key: {out:.200}");
-    match obj.keys().next().map(String::as_str) {
-        Some("ok") => {}
-        Some("err") => assert!(obj["err"].is_string(), "err must be a string: {out:.200}"),
-        other => panic!("unexpected key {other:?}: {out:.200}"),
+    if obj.contains_key("ok") {
+        assert_eq!(obj.len(), 1, "expected nothing beside ok: {out:.200}");
+    } else {
+        assert!(obj.get("err").is_some_and(Value::is_string), "neither ok nor an err that's a string: {out:.200}");
+        let other = obj.keys().find(|k| *k != "err" && !BESIDE_ERR.contains(&k.as_str()));
+        assert!(other.is_none(), "unexpected key {other:?}: {out:.200}");
+        assert!(obj.get("text").is_none_or(Value::is_string), "text must be a string: {out:.200}");
     }
     v
+}
+
+/// The random requests below get one of these only now and then.
+#[test]
+fn a_refusal_brings_its_words() {
+    let (h, _) = session();
+    let v = assert_well_formed(&call(h, &json!({"method": "delete_server", "server": "nope"}).to_string()));
+    assert!(v["err"].is_string() && v["text"].is_string(), "{v}");
 }
 
 const METHODS: &[&str] = &[

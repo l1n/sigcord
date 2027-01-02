@@ -53,7 +53,7 @@ fn the_way_in() {
     check(900, || {
         use At::*;
         let mut all = vec![json!([linking::SCAN, linking::SETTING_UP]), json!(entry::arrived())];
-        for at in [Welcome, Which, ComputerSend, ComputerPoint, PhotoTake, PhotoPoint, OtherPhone, Only, NoSignal, Window, Hello, Help, NotValid, Lost, RanOut, NoRoom, Offline, Full, NotOpen, Failed] {
+        for at in [Welcome, Which, ComputerSend, ComputerPoint, PhotoTake, PhotoPoint, OtherPhone, Only, NoSignal, Window, Hello, Help, NotValid, Lost, RanOut, NoRoom, NoNumber, Offline, Full, NotOpen, Failed] {
             for on in [On::Android, On::Ios, On::Computer] {
                 let f = Facts { on, signal: true, tablet: false, demo: true, way: Some(ComputerPoint), name: Some(N.into()), history: true, old: None, stand_in: true };
                 all.push(json!(entry::screen(at, &f)));

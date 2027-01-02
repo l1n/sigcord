@@ -25,7 +25,7 @@ UPDATE envelope that brings (none if quiet: added while we were away);
 fakeReceive {envelopes, files} delivers envelopes, with files (base64 by
 attachment id) for getAttachment; fakeSent answers every group send so far
 as {"to", "message", "at", and if any "files" (base64), "names", "card",
-"quote", "voice", "edit"}, and fakeDeleted when those deleted were sent; fakeFail
+"quote", "voice", "edit", "sticker"}, and fakeDeleted when those deleted were sent; fakeFail
 {method, n, error, files} makes the next n calls of a method fail (only those
 with files), as signal-cli answers when it can't; fakeRoom {files, each}
 has Signal take so many uploads now and one more each `each` seconds, and
@@ -279,6 +279,10 @@ def handle(method, p):
         for name, of in (("quote", "quoteTimestamp"), ("edit", "editTimestamp")):
             if of in p:
                 sent[-1][name] = p[of]
+        if p.get("sticker"):
+            pack, n = p["sticker"].split(":")
+            packs[pack][int(n)]
+            sent[-1]["sticker"] = p["sticker"]
         if as_list(p, "attachment"):
             sent[-1]["files"] = [base64.b64encode(open(a, "rb").read()).decode() for a in as_list(p, "attachment")]
             sent[-1]["names"] = [os.path.basename(a) for a in as_list(p, "attachment")]

@@ -564,7 +564,7 @@ made-up friends, and never contacts Signal or anything else. Then:
 |---|---|---|
 | 0:00 | First screen | Tap **Just look around, no account needed** |
 | 0:03 | The demo server | Open the menu (top left), tap **Friend Map** (the green location pin): Ada, Grace, and your blue dot by the lagoon |
-| 0:06 | The map | Long-press a street about half a kilometre up and right of your dot, **On my way here**, tick Ada, **Start** |
+| 0:06 | The map | Long-press a street about half a kilometre up and right of your dot, **On My Way Here**, tick Ada, **Start** |
 | 0:09 | "Your location, while you use the app" | **Continue**; Android asks: **While using the app** |
 | 0:13 | **Location in the background** (the disclosure) | Hold two seconds on the sentence, then **Continue** |
 | 0:17 | Android's location settings for sigcord | **Allow all the time**, then back: the map shows the trip |
@@ -592,7 +592,7 @@ map's "together", not part of this feature.
 **Tested** (2026-12-19, the play release APK, `./dev apk release play`,
 on a read-only instance of `sg_pixel`, API 34, freshly installed, the
 demo): the first screen showed the demo under linking; Friend
-Map › long-press › On my way here › Start brings, in order, "Your
+Map › long-press › On My Way Here › Start brings, in order, "Your
 location, while you use the app", Android's prompt (While using the app),
 the disclosure, Android's location settings (Allow all the time chosen:
 `ACCESS_BACKGROUND_LOCATION` granted). The trip started from the

@@ -269,10 +269,14 @@ class _MapStoryScreenState extends State<MapStoryScreen> with SingleTickerProvid
                       Expanded(
                         child: Center(child: Text(s['empty'] as String? ?? '', textAlign: TextAlign.center, style: TextStyle(color: Palette.text, fontSize: 17))),
                       )
-                    else ...[
-                      const Spacer(),
-                      IgnorePointer(child: _words(it)),
-                    ],
+                    else
+                      Expanded(
+                        // Large letters on a small phone: as large as there's room for.
+                        child: IgnorePointer(
+                          child: FittedBox(
+                              fit: BoxFit.scaleDown, alignment: AlignmentDirectional.bottomStart, child: SizedBox(width: size.width - 28, child: _words(it))),
+                        ),
+                      ),
                     const SizedBox(height: 14),
                     if (_said case final said?)
                       Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(said, textAlign: TextAlign.center, style: TextStyle(color: ink, fontWeight: FontWeight.w700))),

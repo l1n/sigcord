@@ -136,3 +136,47 @@ async fn a_picture_for_its_stand_in_is_no_news() {
     until("another", || has().len() == 2).await;
     assert!(told().contains(&Reacted::New));
 }
+
+/// What Signal's own apps show from the bridge is one emoji. It changes only
+/// when what that stands for is gone, also with an emoji that the server has
+/// no more.
+#[tokio::test]
+async fn signals_apps_hear_of_no_swap() {
+    let w = world().await;
+    bring(&w).await;
+    let on = MessageRef { group: w.general, author: w.bot.me(), sent_at: w.bot.bridge_post(&w.general, "Dee", "swim?", vec![], None).await.unwrap() };
+    // All that Linus was sent up to a post made now.
+    let heard = async || {
+        let at = w.bot.bridge_post(&w.general, "Dee", "next", vec![], None).await.unwrap();
+        let all = std::cell::RefCell::new(vec![]);
+        until("Linus has the post", || {
+            all.borrow_mut().extend(w.linus.drain());
+            all.borrow().iter().any(|e| matches!(e, BackendEvent::Message { sent_at, .. } if *sent_at == at))
+        })
+        .await;
+        all.into_inner().into_iter().filter_map(|e| if let BackendEvent::Reaction { emoji, remove, .. } = e { Some((emoji, remove)) } else { None }).collect::<Vec<_>>()
+    };
+    let has = || w.bot.messages(&w.general, 10, None).into_iter().find(|m| m.sent_at == on.sent_at).unwrap().reactions.into_iter().map(|r| r.label).collect::<Vec<_>>();
+    let (wave, party, splash) = (ReactionEmoji::Unicode("🌊".into()), ReactionEmoji::Unicode("🎉".into()), ReactionEmoji::Custom("splash".into()));
+    w.bot.react(&on, wave.clone(), true).await.unwrap();
+    assert_eq!(heard().await, [("🌊".to_string(), false)]);
+    w.bot.bridge_swap_reaction(&on, Some(splash.clone()), Some(wave.clone())).await.unwrap();
+    assert_eq!(has(), [":splash:"]);
+    assert_eq!(heard().await, [], "the same emoji there");
+
+    // Another is the last one: that stays what they show.
+    w.bot.react(&on, wave.clone(), true).await.unwrap();
+    w.bot.react(&on, party.clone(), true).await.unwrap();
+    assert_eq!(heard().await.last(), Some(&("🎉".to_string(), false)));
+    w.bot.bridge_swap_reaction(&on, None, Some(wave)).await.unwrap();
+    assert_eq!(heard().await, []);
+    w.bot.react(&on, party, false).await.unwrap();
+    assert_eq!(heard().await.last(), Some(&("🌊".to_string(), false)), "what's left");
+
+    w.bot.remove_emoji(&w.sid, "splash").await.unwrap();
+    w.bot.react(&on, splash.clone(), true).await.unwrap_err();
+    w.bot.react(&on, splash.clone(), false).await.unwrap();
+    assert_eq!(heard().await, [("🌊".to_string(), true)], "taken back");
+    assert!(has().is_empty());
+    w.bot.react(&on, splash, false).await.unwrap_err();
+}

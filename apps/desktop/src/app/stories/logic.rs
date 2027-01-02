@@ -120,15 +120,6 @@ pub fn bar_fill(i: usize, current: usize, frac: f32) -> f32 {
     }
 }
 
-/// "1 reply", "3 replies"; none for none.
-pub fn replies_label(n: u32) -> Option<String> {
-    match n {
-        0 => None,
-        1 => Some("1 reply".into()),
-        n => Some(format!("{n} replies")),
-    }
-}
-
 /// A caption longer than this is cut, with "...Read more" (Signal's 200).
 pub const CAPTION_CUT: usize = 200;
 
@@ -307,9 +298,6 @@ mod tests {
         assert_eq!(bar_fill(1, 1, 0.5), 0.5);
         assert_eq!(bar_fill(1, 1, 3.), 1.);
         assert_eq!(bar_fill(2, 1, 0.5), 0.);
-        assert_eq!(replies_label(0), None);
-        assert_eq!(replies_label(1).as_deref(), Some("1 reply"));
-        assert_eq!(replies_label(4).as_deref(), Some("4 replies"));
     }
 
     #[test]

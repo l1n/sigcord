@@ -4,7 +4,10 @@
 import os
 import re
 import sys
+import tempfile
+import types
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -86,6 +89,23 @@ class ChangedTest(unittest.TestCase):
             self.assertIn(test, r["core"].split(" + "))
         self.assertIn("(package(=guild-ffi) & test(/^at_rest::/))", r["mobile"])
         self.assertNotIn("guild-presage", r["mobile"])
+
+    def test_what_only_a_mac_tests_wherever_it_is(self):
+        """None is in a tests/ today: the first isn't to be missed."""
+        files = {"src/lib.rs": "", "src/main.rs": "MAC", "src/a/mod.rs": "MAC", "src/a/b.rs": "MAC", "src/c.rs": "no",
+                 "tests/stages.rs": "MAC", "tests/it/main.rs": "MAC", "tests/it/x.rs": "MAC", "tests/it/y/z.rs": "MAC", "tests/plain.rs": "no"}
+        with tempfile.TemporaryDirectory() as root:
+            for name, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(root, "one", name)), exist_ok=True)
+                with open(os.path.join(root, "one", name), "w", encoding="utf-8") as f:
+                    f.write(text.replace("MAC", '#[cfg(target_os = "macos")]'))
+            tree = types.SimpleNamespace(root=root, dir={"one": "one"})
+            with unittest.mock.patch.object(changed, "GROUPS", {"core": ["one"]}):
+                line, = changed.on_a_mac(tree)
+        self.assertEqual(set(line.split("\t")[1].split(" + ")), {
+            "(package(=one))", "(package(=one) & test(/^a::/))", "(package(=one) & test(/^a::b::/))",
+            "(package(=one) & binary(=stages))", "(package(=one) & binary(=it))",
+            "(package(=one) & binary(=it) & test(/^x::/))", "(package(=one) & binary(=it) & test(/^y::z::/))"})
 
     def test_what_nobody_tests_and_what_nobody_knows(self):
         self.assertEqual(reached("docs/design/build-disk.md", "scripts/emu.sh"), {})

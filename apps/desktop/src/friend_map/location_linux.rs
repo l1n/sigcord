@@ -9,6 +9,8 @@
 //! ours the desktop's own location switch decides, which its agent holds.
 //! Every way it says no is one of core's reasons, in core's words
 //! (guild_core::friend_map::no_location).
+//!
+//! Not translated: what GeoClue calls things.
 
 use guild_core::friend_map::no_location::NoLocation;
 use guild_core::friend_map::{Capture, Fix};

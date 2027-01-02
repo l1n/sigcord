@@ -81,7 +81,7 @@ async fn what_only_signal_sends_shows_notifies_quotes_and_searches() {
     // A reply to the card quotes no text (Signal sends none): its line.
     let reply = OutgoingMessage {
         body: "that's her".into(),
-        quote: Some(Quote { author: grace.me(), sent_at: at, text: String::new(), ranges: vec![] }),
+        quote: Some(Quote { author: grace.me(), sent_at: at, text: String::new(), ranges: vec![], group: None }),
         ..Default::default()
     };
     grace.send(&to_you, reply).await.unwrap();

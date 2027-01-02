@@ -31,7 +31,7 @@ impl Client {
     pub async fn answer_challenge(&self, token: &str, captcha: &str) -> CResult<usize> {
         let answer = parse_captcha(captcha).ok_or_else(|| ClientError::Invalid("that isn't the check's answer: it's the signalcaptcha:// link the page opens at the end".into()))?;
         if token.trim().is_empty() {
-            return Err(ClientError::Invalid(word!("Signal isn't asking for a check", in "Signal checks sometimes that a person is there, not a program").into()));
+            return Err(ClientError::Invalid(word!("Signal isn't asking for a check.", in "Signal checks sometimes that a person is there, not a program").into()));
         }
         if let Err(e) = self.inner.backend.answer_challenge(token, &answer).await {
             tracing::warn!("the spam check wasn't accepted: {e}");

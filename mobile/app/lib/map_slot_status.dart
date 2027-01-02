@@ -48,7 +48,7 @@ class MapStatus extends StatelessWidget {
         final lines = MediaQuery.textScalerOf(context).scale(15) > 19 ? 12 : 4;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           if (status != null) StatusLine(status, size: 15, aside: true, lines: lines, doing: rowsOf(look['doing'])),
-          if (near.isNotEmpty) line(near, TextStyle(color: Palette.muted, fontSize: 13)),
+          if (near.isNotEmpty) Text(near, maxLines: lines, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontSize: 13)),
           LookingLine(line: friend.json['looking'] as String?),
         ]);
     }

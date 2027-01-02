@@ -112,23 +112,23 @@ impl FriendMap {
     /// caller has checked that we've a 1:1 chat.
     pub fn may_ask(&self, who: &Aci, kind: AskKind, now: u64) -> Result<(), String> {
         if !self.state.enabled {
-            return Err(tr!("turn the map on first").into());
+            return Err(tr!("Turn the map on first.").into());
         }
         match kind {
-            AskKind::Location if self.state.heard.contains_key(who) => return Err(tr!("they share with you already").into()),
-            AskKind::Hang if !self.is_friend(who, now) => return Err(tr!("that's for friends on your map").into()),
+            AskKind::Location if self.state.heard.contains_key(who) => return Err(tr!("They share with you already.").into()),
+            AskKind::Hang if !self.is_friend(who, now) => return Err(tr!("That's for friends on your map.").into()),
             _ => {}
         }
         let mine = || self.state.asks.iter().filter(|a| a.mine && a.kind == kind);
         if mine().any(|a| &a.who == who && now.saturating_sub(a.at) < again(kind)) {
             return Err(match kind {
-                AskKind::Location => tr!("you've asked them lately: once a week is plenty"),
-                AskKind::Hang => tr!("you've asked them lately: give it three hours"),
+                AskKind::Location => tr!("You've asked them lately: once a week is plenty."),
+                AskKind::Hang => tr!("You've asked them lately: give it three hours."),
             }
             .into());
         }
         if kind == AskKind::Location && mine().filter(|a| now.saturating_sub(a.at) < 24 * HOUR).count() >= A_DAY {
-            return Err(tr!("that's enough asking for today").into());
+            return Err(tr!("That's enough asking for today.").into());
         }
         Ok(())
     }
@@ -136,7 +136,7 @@ impl FriendMap {
     pub fn ask(&mut self, who: &Aci, kind: AskKind, now: u64) -> Result<Vec<Out>, String> {
         self.may_ask(who, kind, now)?;
         if !self.limiter.allow_act(now, &self.timings.caps) {
-            return Err(tr!("too many updates to your friends just now: try again in a minute").into());
+            return Err(tr!("Too many updates to your friends just now: try again in a minute.").into());
         }
         self.state.next_id = self.state.next_id.wrapping_add(1);
         let id = self.state.next_id;
@@ -164,13 +164,13 @@ impl FriendMap {
     /// Answer theirs. A yes to a location only opens the editor.
     pub fn answer(&mut self, who: &Aci, kind: AskKind, answer: Answer, name: &str, now: u64) -> Result<(Answered, Vec<Out>), String> {
         let mut out = vec![];
-        let i = self.state.asks.iter().position(|a| !a.mine && &a.who == who && a.kind == kind && a.answer.is_none() && a.shown(now)).ok_or(tr!("that ask is over"))?;
+        let i = self.state.asks.iter().position(|a| !a.mine && &a.who == who && a.kind == kind && a.answer.is_none() && a.shown(now)).ok_or(tr!("That ask is over."))?;
         if kind == AskKind::Location && answer == Answer::Yes {
             return Ok((Answered { open_share: true, said: None }, out));
         }
         if answer == Answer::Never {
             if kind != AskKind::Location {
-                return Err(tr!("that's for asks for your location").into());
+                return Err(tr!("That's for asks for your location.").into());
             }
             self.state.refused.insert(who.clone());
         }

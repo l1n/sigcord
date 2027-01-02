@@ -81,6 +81,9 @@ pub enum Trouble {
     Offline,
     /// The account has as many devices as Signal allows.
     NoRoom,
+    /// The account has no phone number, which Signal allows. We can't link
+    /// one yet (docs/design/linking.md).
+    NoNumber,
     /// sigcord couldn't write its files: this device's storage is full.
     Full,
     /// Signal has this device linked, but the account didn't open here.
@@ -114,6 +117,7 @@ impl std::fmt::Display for Trouble {
             Trouble::RanOut => "the code ran out",
             Trouble::Offline => "can't reach Signal",
             Trouble::NoRoom => "too many devices are linked to this account",
+            Trouble::NoNumber => "the account has no phone number",
             Trouble::Full => "no room for sigcord's files",
             Trouble::NotOpen => "linked, but the account didn't open",
             Trouble::Other => "something else went wrong",

@@ -101,6 +101,9 @@ pub struct DeviceCapabilities {
     pub profiles_v2: bool,
     #[serde(default)]
     pub username_change_sync_message: bool,
+    // sigcord:
+    #[serde(default)]
+    pub reply_privately: bool,
 }
 
 impl Default for DeviceCapabilities {
@@ -112,19 +115,8 @@ impl Default for DeviceCapabilities {
             spqr: true,
             profiles_v2: false,
             username_change_sync_message: false,
+            reply_privately: false,
         }
-    }
-}
-
-#[cfg(test)]
-mod test {
-    #[test]
-    fn device_capabilities_serialization_weird_casing() {
-        let capabilities = super::DeviceCapabilities::default();
-        let json = serde_json::to_string(&capabilities)
-            .expect("Serialize capabilities");
-        assert!(json.contains("usernameChangeSyncMessage"));
-        assert!(json.contains("profiles_v2"));
     }
 }
 
@@ -260,19 +252,17 @@ impl SignalWebSocket<websocket::Identified> {
         Ok(())
     }
 
-    /// Unregister and delete the account from Signal servers.
-    ///
-    /// This permanently deletes the account and all associated data (groups, contacts, messages).
-    /// After calling this, the phone number can be re-registered with a fresh account.
-    ///
-    /// CAUTION: This is irreversible. All account data will be lost.
-    pub async fn unregister_account(&mut self) -> Result<(), ServiceError> {
-        self.http_request(Method::DELETE, "/v1/accounts/me")?
-            .send()
-            .await?
-            .service_error_for_status()
-            .await?;
+    // sigcord: no `unregister_account` (`DELETE /v1/accounts/me`) either.
+}
 
-        Ok(())
+#[cfg(test)]
+mod test {
+    #[test]
+    fn device_capabilities_serialization_weird_casing() {
+        let capabilities = super::DeviceCapabilities::default();
+        let json = serde_json::to_string(&capabilities)
+            .expect("Serialize capabilities");
+        assert!(json.contains("usernameChangeSyncMessage"));
+        assert!(json.contains("profiles_v2"));
     }
 }

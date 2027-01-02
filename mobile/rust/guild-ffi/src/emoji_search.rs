@@ -18,7 +18,7 @@ use serde_json::{to_value, Value};
 pub(crate) fn handle(c: &Client, req: Req) -> anyhow::Result<Value> {
     Ok(match req {
         Req::EmojiSearch { query, server, limit } => {
-            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
+            anyhow::ensure!(query.len() <= 200, no(word!("Search for something shorter.")));
             let custom = match server.filter(|s| !s.is_empty() && s != HOME) {
                 Some(s) => c.emoji(&s),
                 None => vec![],

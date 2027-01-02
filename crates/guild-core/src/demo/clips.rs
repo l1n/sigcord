@@ -79,7 +79,7 @@ pub async fn share_post(from: &MockBackend, group: &GroupId, gif: bool, dir: &Pa
     std::fs::create_dir_all(dir)?;
     let file = dir.join(crate::card_video::file_name(&url, "x", "owl_cam"));
     std::fs::write(&file, crate::clean_media::clean(clip.to_vec()).map_err(|e| anyhow::anyhow!("{e}"))?)?;
-    let quote = Quote { author: from.me(), sent_at: at, text: body, ranges: vec![] };
+    let quote = Quote { author: from.me(), sent_at: at, text: body, ranges: vec![], group: None };
     let sent_at = Some(crate::card_video::video_at(at));
     let r = from.send(group, OutgoingMessage { quote: Some(quote), attachments: vec![file.to_string_lossy().into_owned()], gif, sent_at, ..Default::default() }).await;
     let _ = std::fs::remove_file(&file);

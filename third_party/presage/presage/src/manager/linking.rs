@@ -127,7 +127,7 @@ impl<S: Store> Manager<S, Linking> {
             device_id: Some(device_id.into()),
             registration_id,
             pni_registration_id: Some(pni_registration_id),
-            profile_key,
+            profile_key: profile_key.into(),
             ephemeral_backup_key,
         };
         on_registered(&registration_data);

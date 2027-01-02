@@ -382,6 +382,9 @@ pub struct LinkWords {
     pub none: Word,
     pub name: Word,
     pub create: Word,
+    /// The computer's button, under a heading that says it whole.
+    pub make: Word,
+    pub making: Word,
     pub join_with: Word,
     pub open: Word,
     pub not_a_link: Word,
@@ -411,6 +414,8 @@ pub const WORDS: LinkWords = LinkWords {
     none: word!("Links you make show up here.", in "in place of the list of your call links"),
     name: word!("Call name (optional)", in "in an empty box"),
     create: word!("Create a call link", in "a button"),
+    make: word!("Create", in "a button: a call link, beside a box for its name"),
+    making: word!("Creating…", in "on a button: a call link"),
     join_with: word!("Join with a link", in "a heading over a box for somebody else's call link"),
     open: word!("Open the link", in "a button: looks up the call link typed"),
     not_a_link: NOT_A_LINK,

@@ -5,6 +5,10 @@
 # the same group".
 #
 #   apps/desktop/publish-update.sh [path/to/sigcord.app]
+#   apps/desktop/publish-update.sh --published ZIP
+#                                  that one has been posted (./dev publish
+#                                  says so): of the zips beside it, the
+#                                  newest three stay
 #
 # With no app given, it builds one as `./dev install` does (presage, debug
 # build, bundle.sh), but into apps/desktop/target-signal/update/ rather
@@ -33,6 +37,26 @@ out="${SIGCORD_UPDATE_OUT:-$here/target-signal/update}"
 signer="${SIGCORD_UPDATE_SIGNER:-$here/target-signal/debug/sigcord-update-sign}"
 ID=org.signalguilds.desktop
 die() { echo "$*" >&2; exit 1; }
+
+# tidy ZIP: now that ZIP is posted, the zips made here before it go, but for
+# the newest three, by their build numbers. Only files named as this script
+# names them, in its own folder; never one newer than ZIP, nor the app.
+tidy() {
+  local posted="${1##*/}" file build n=0
+  local named='^sigcord-mac-[0-9A-Za-z][0-9A-Za-z._+-]*-([0-9]{1,12}(\.[0-9]{1,12}){0,2})\.zip$'
+  [[ "$posted" =~ $named ]] || return 0
+  [ -f "$out/$posted" ] && [ "$(cd "$(dirname "$1")" && pwd -P)" = "$(cd "$out" && pwd -P)" ] || return 0
+  while read -r build file; do
+    n=$((n + 1))
+    if [ "$file" = "$posted" ]; then posted=""; continue; fi
+    # (Empty: ZIP was further up, so this one is older.)
+    if [ "$n" -gt 3 ] && [ -z "$posted" ]; then rm -f "$out/$file" && echo "  deleted $file, an older one"; fi
+  done < <(for file in "$out"/sigcord-mac-*.zip; do
+    file="${file##*/}"
+    if [[ "$file" =~ $named ]] && [ -f "$out/$file" ] && [ ! -L "$out/$file" ]; then echo "${BASH_REMATCH[1]} $file"; fi
+  done | sort -t. -k1,1nr -k2,2nr -k3,3nr)
+}
+if [ "${1:-}" = --published ]; then tidy "${2:?--published needs the zip}"; exit 0; fi
 
 if [ $# -ge 1 ]; then
   app="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"

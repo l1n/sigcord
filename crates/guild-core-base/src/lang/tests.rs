@@ -228,6 +228,7 @@ fn what_went_wrong_as_a_sentence() {
     // English only: a name keeps its capital, and another language its own.
     assert_eq!(after_colon("You've left the group."), "you've left the group.");
     assert_eq!(after_colon("AutoMod flagged it."), "AutoMod flagged it.");
+    assert_eq!(after_colon("GIF search is off."), "GIF search is off.");
     assert_eq!(with(MADE_UP, || after_colon("You've left the group.")), "You've left the group.");
 }
 

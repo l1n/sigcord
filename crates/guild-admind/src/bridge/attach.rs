@@ -233,9 +233,9 @@ pub struct Codes {
 }
 
 /// Letters and digits nobody misreads.
-const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTVWXYZ23456789";
+pub(super) const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTVWXYZ23456789";
 
-fn new_code() -> String {
+pub(super) fn new_code() -> String {
     let mut n = uuid::Uuid::new_v4().as_u128();
     let mut out = String::new();
     for i in 0..8 {
@@ -249,7 +249,7 @@ fn new_code() -> String {
 }
 
 /// Only its letters and digits, upper case: how a code is compared.
-fn squash(s: &str) -> String {
+pub(super) fn squash(s: &str) -> String {
     s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
 }
 
@@ -362,6 +362,7 @@ mod tests {
             disappearing_timer: None,
             access: Default::default(),
             avatar: String::new(),
+            ended: false,
         }
     }
 

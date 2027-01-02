@@ -2,7 +2,8 @@
 //! with someone…" on the map, and many groups in common.
 
 use super::*;
-use guild_core::friend_map::Share;
+use guild_core::friend_map::{Share, ShareMode};
+use guild_core::lang;
 use guild_core::Backend as _;
 
 const BUZZ: &str = "menu-item-Buzz";
@@ -94,6 +95,41 @@ fn a_persons_menu_buzzes_and_shares(cx: &mut TestAppContext) {
     s.open(Scene::General);
     s.update(|a, _, cx| a.show_user(ada.0.clone(), point(px(400.), px(200.)), cx));
     assert!(s.sees("person-buzz") && s.sees("person-share-location"));
+}
+
+/// In a longer language: "Sharing Location: Precise…" takes a second line in
+/// the member panel, which it ran out of, and a saved place's buttons go
+/// under its name on the map.
+#[gpui_kit::test]
+fn long_words_stay_in_their_panels(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let ada = s.aci("Ada");
+    s.runtime.block_on(s.demo.you.map_share(&ada, Share { mode: Some(ShareMode::Precise), ..Default::default() })).unwrap();
+    let at = |s: &Sweep, selector: &'static str| {
+        assert!(s.sees(selector), "{selector} is drawn");
+        s.vcx().debug_bounds(selector).unwrap()
+    };
+    let inside = |s: &Sweep, selector: &'static str, whole: &'static str| {
+        let (a, b) = (at(s, selector), at(s, whole));
+        assert!(a.left() >= b.left() && a.right() <= b.right() && a.bottom() <= b.bottom(), "{selector} {a:?} in {whole} {b:?}");
+    };
+    lang::with(lang::MADE_UP, || {
+        s.update(|a, _, cx| {
+            a.selected_member = Some(ada.0.clone());
+            cx.notify();
+        });
+        let (buzz, share) = (at(&s, "person-buzz-words"), at(&s, "person-share-location-words"));
+        assert!(share.size.height > buzz.size.height * 1.5, "on two lines: {share:?}, {buzz:?}");
+        inside(&s, "person-share-location-words", "person-share-location");
+        inside(&s, "person-share-location", "member-list");
+        let app = s.app();
+        s.vcx().update(|w, cx| crate::friend_map::open(app, w, cx).update(cx, |m, cx| m.debug_tab(crate::friend_map::Tab::Places, false, cx)));
+        for (does, place) in [("map-place-does-0", "map-place-0"), ("map-place-does-1", "map-place-1")] {
+            inside(&s, does, place);
+            inside(&s, place, "map-panel");
+        }
+    });
 }
 
 /// The map's off: Share Location leads to turning it on, and turns nothing

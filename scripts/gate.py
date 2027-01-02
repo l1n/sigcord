@@ -23,7 +23,8 @@ together until 5.6 GB was left. So each build is let in against a budget
 2. The CPU. At most MAX_BUILDS builds of any kind run at once
    (SG_BUILD_MAX), and at most N big ones (--slots N), so a small one gets
    in beside the big. Main's own go first, the releases': while one waits,
-   no other checkout's build takes the place or the slot it needs.
+   no other checkout's build takes the place or the slot it needs. One
+   that nobody waits for (--last, ./dev warm) goes in when none waits.
 3. A holder process outlives this one. It keeps the slot, measures the
    build's growth now and then (its checkout's private bytes, disk.py
    measure), and when the ./dev process (--pid) ends it records that
@@ -64,6 +65,7 @@ EXPECT = {
     "test-all": 12, "test-changed": 6, "apk": 6, "aab": 6, "listing": 4, "ios-sim": 6, "ios-adhoc": 6, "ios-store": 6, "mac-store": 4,
     "itest": 6, "release": 12, "mobile-run": 4, "signal": 5, "install": 5, "mac-build": 5,
     "fuzz": 2, "load": 2, "test": 3, "quick": 3, "ui": 3, "shot": 3, "shots": 3, "check": 4,
+    "warm-core": 6, "warm-desktop": 12, "warm-app": 3, "warm-mobile": 6,
 }
 # Outside the checkout: Gradle's caches, the emulator's disk, pub's cache.
 OUTSIDE = {"apk": 1, "aab": 1, "listing": 1, "itest": 1, "release": 2, "mobile-run": 1}
@@ -86,6 +88,9 @@ SESSIONS = {"mobile-run"}
 HARDER = (6, "old", 3, 1)
 HARD_UNIT_HOURS = 1
 HARD_PROFILE_DAYS = 1
+# What --last adds to a build's ticket: it came after everybody, and older
+# gates, which know only tickets, never wait behind it.
+LAST = 1e9
 
 
 def say(msg):
@@ -296,6 +301,8 @@ class Gate:
         n = sum(what not in SESSIONS for what in running.values())
         if n >= self.max:
             return f"one of {n} running builds to end (at most {self.max} at once)"
+        if self.a.last and self.ahead(recs, me):
+            return "the builds that wait too: they go first"
         first = [r for r in self.ahead(recs, me) if r.get("first") and not me.get("first")]
         if first and (n + 1 >= self.max or self.a.slots > 0):
             return f"main's {first[0]['what']}, which goes first"
@@ -316,6 +323,11 @@ class Gate:
         """The one checkout its sweeps keep to (SG_SWEEP_SCOPE=self), or None."""
         return self.a.checkout if os.environ.get("SG_SWEEP_SCOPE") == "self" else None
 
+    def why(self):
+        """What the log of sweeps says, and the next build in a checkout
+        that lost something (disk.lost())."""
+        return f"./dev {self.a.what} in {disk.name_of(self.a.checkout, self.a.main)} didn't fit on the disk"
+
     def harder_steps(self):
         """[(what it deletes, how)], cheapest loss first (HARDER)."""
         main, scope = self.a.main, self.scope()
@@ -326,10 +338,10 @@ class Gate:
                               f" profiles unused for {count(HARD_PROFILE_DAYS, 'day')}"
                               + (" in this checkout" if scope else ""),
                               lambda: disk.sweep(main, only=scope, quiet=True,
-                                                 unit_hours=HARD_UNIT_HOURS, profile_days=HARD_PROFILE_DAYS)))
+                                                 unit_hours=HARD_UNIT_HOURS, profile_days=HARD_PROFILE_DAYS, why=self.why())))
             elif scope is None and h < disk.IDLE_HOURS:
                 steps.append((f"the caches of worktrees idle {count(h, 'hour')} or more",
-                              lambda h=h: disk.sweep_idle_all(main, h)))
+                              lambda h=h: disk.sweep_idle_all(main, h, why=self.why())))
         return steps
 
     def give_up(self, me, free, room):
@@ -387,11 +399,14 @@ class Gate:
         deadline = time.time() + a.wait_min * 60
         # "harder": this gate sweeps harder when alone (older ones don't).
         me = {"pid": a.pid, "what": a.what, "checkout": a.checkout, "state": "waiting",
-              "ticket": time.time(), "since": time.time(), "grown": 0,
-              "expect": self.expected(a.what, a.checkout), "harder": True, "first": a.checkout == a.main}
+              "ticket": time.time() + (LAST if a.last else 0), "since": time.time(), "grown": 0,
+              "expect": self.expected(a.what, a.checkout), "harder": True, "first": a.checkout == a.main and not a.last}
         told = swept = 0.0
         harder = 0  # steps of the harder sweep taken since the last ordinary one
         waited_space = False
+        gone = disk.lost(a.checkout, a.main)
+        if gone:
+            say(gone)
         while True:
             slot = None
             with locked(self.lock):
@@ -431,7 +446,7 @@ class Gate:
                     return None, None
                 if now - swept > 600:
                     say(f"{free / GB:.0f} GB free isn't enough yet: sweeping old build caches")
-                    disk.sweep(a.main, only=self.scope(), idle_hours=disk.IDLE_HOURS, quiet=True)
+                    disk.sweep(a.main, only=self.scope(), idle_hours=disk.IDLE_HOURS, quiet=True, why=self.why())
                     swept = time.time()
                     # Done in vain with an older gate's build waiting ahead:
                     # again later. Never midway, or slow steps would loop.
@@ -500,29 +515,7 @@ def hold(gate, me, slot):
             os.close(slot)
         gate.record_growth(me["what"], checkout, max(0.0, peak))
         gate.touch_last(checkout)
-        # Its own checkout, at most every ten minutes (the edit loop builds
-        # often, and an "all" worktree takes seconds to go through).
-        swept = os.path.join(gate.dir, "swept", disk.record_name(checkout))
-        os.makedirs(os.path.dirname(swept), exist_ok=True)
-        try:
-            recent = time.time() - os.lstat(swept).st_mtime < 600
-        except OSError:
-            recent = False
-        if not recent:
-            with open(swept, "a"):
-                os.utime(swept)
-            disk.sweep(gate.a.main, only=checkout, quiet=True)
-        # Worktrees nobody has built in for SG_IDLE_HOURS: at most hourly.
-        stamp = os.path.join(gate.dir, "idle-swept")
-        if os.environ.get("SG_SWEEP_SCOPE") != "self":
-            try:
-                last = os.lstat(stamp).st_mtime
-            except OSError:
-                last = 0
-            if time.time() - last > 3600:
-                with open(stamp, "a"):
-                    os.utime(stamp)
-                disk.sweep_idle_all(gate.a.main, disk.IDLE_HOURS)
+        disk.after_build(gate.a.main, checkout)
     finally:
         os._exit(0)
 
@@ -537,6 +530,7 @@ def main():
     ap.add_argument("--wait-min", type=float, default=float(os.environ.get("SG_GATE_WAIT_MIN", 240)))
     # Older ./dev scripts pass it; the floor and the budget replace it.
     ap.add_argument("--min-gb", type=float, default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--last", action="store_true", help="behind every build that waits, whenever it came")
     ap.add_argument("--done", action="store_true", help="--pid's build is over, though it goes on running")
     ap.add_argument("--room", nargs="+", metavar="WHAT", help="only say whether these commands all fit, one after another")
     a = ap.parse_args()

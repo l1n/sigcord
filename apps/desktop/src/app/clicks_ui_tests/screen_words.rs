@@ -51,6 +51,27 @@ fn a_group_chats_call_button_says_cores_words(cx: &mut TestAppContext) {
     assert!(s.vcx().debug_bounds("call-button-Start call").is_none(), "not the desktop's own");
 }
 
+/// Its admin ends it while it's open: core's line takes the box's place,
+/// and there's no call to start.
+#[gpui_kit::test]
+fn an_ended_groups_chat_is_closed(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::PlainGroup);
+    s.draw();
+    let call = sel(format!("call-button-{}", stage_words::call_button("group", "Family", false, 0, false).label));
+    let closed = sel(format!("composer-closed-{}", guild_core::ClientError::GroupEnded { server: false }.user_text(0)));
+    assert!(s.vcx().debug_bounds(call).is_some());
+    assert!(s.vcx().debug_bounds(closed).is_none());
+
+    let app = s.app();
+    let family = s.cx.read(|cx| app.read(cx).selected_gid()).expect("the group");
+    s.demo.network.end_group(&family);
+    s.until("the end", |a| a.current_channel().is_some_and(|c| c.ended));
+    s.draw();
+    assert!(s.vcx().debug_bounds(closed).is_some(), "core's words, the phone's too");
+    assert!(s.vcx().debug_bounds(call).is_none(), "nobody could join it");
+}
+
 /// The made-up network never says it's Signal, and its line fits: a
 /// longer one is cut off at the user panel's buttons.
 #[gpui_kit::test]

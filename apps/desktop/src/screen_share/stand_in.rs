@@ -3,6 +3,8 @@
 //! compositor's stream on it (stand-ins/compositor.c), and a portal on a
 //! D-Bus of the caller's that says yes, says no or waits, as a person
 //! before its dialog would. Nothing of this computer's screen is read.
+//!
+//! Not translated: for the tests.
 
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};

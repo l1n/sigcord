@@ -90,6 +90,7 @@ impl Bridge {
             st.left.retain(|_, g| g.server != sid);
             self.save(st)?;
         }
+        self.with_links(|all| all.retain(|_, g| g.server.as_ref() != Some(&sid)))?;
         {
             let mut ok = self.attach_ok.lock().unwrap();
             let before = ok.len();

@@ -27,9 +27,10 @@ enum Req {
     MapTogether { names: Vec<String> },
     MapSpot { names: Vec<String>, friends: Vec<(String, String)> },
     MapMessageWords { name: String },
+    MapWayTo { name: String },
 }
 
-pub(crate) const METHODS: [&str; 6] = ["map_opening", "map_frame", "map_words", "map_together", "map_spot", "map_message_words"];
+pub(crate) const METHODS: [&str; 7] = ["map_opening", "map_frame", "map_words", "map_together", "map_spot", "map_message_words", "map_way_to"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
@@ -45,6 +46,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
             json!(look::spot(&names, &friends.iter().map(|(n, l)| (n.as_str(), l.as_str())).collect::<Vec<_>>()))
         }
         Req::MapMessageWords { name } => json!({"hint": look::message_hint(&name), "sent": look::messaged(&name)}),
+        Req::MapWayTo { name } => json!(guild_core::friend_map::words::way_to(&name)),
     })
 }
 
@@ -82,5 +84,6 @@ mod tests {
         assert_eq!(ask(json!({"method": "map_words"}))["on_my_way"], "On My Way");
         assert_eq!(ask(json!({"method": "map_together", "names": ["Ada", "Bea", "Cal", "Dan"]})), "Ada, Bea and 2 more");
         assert_eq!(ask(json!({"method": "map_message_words", "name": "Ada"})), json!({"hint": "Message Ada", "sent": "Sent to Ada"}));
+        assert_eq!(ask(json!({"method": "map_way_to", "name": "Ada"})), "On my way to Ada");
     }
 }

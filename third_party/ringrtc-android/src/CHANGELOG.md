@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.78.2
+
+- Android: Update proguard rules for webrtc 158
+
 ## v2.78.1
 
 - ci: install unzip for windows

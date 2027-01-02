@@ -40,7 +40,7 @@ impl Challenge {
         if self.captcha() {
             tr!("Signal wants to check you're human", in "why a message wasn't sent")
         } else {
-            tr!("Signal is limiting how fast this device sends. Try again in a while", in "why a message wasn't sent")
+            tr!("Signal is limiting how fast this device sends. Try again in a while.", in "why a message wasn't sent")
         }
     }
 }

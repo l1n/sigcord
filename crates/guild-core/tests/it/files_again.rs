@@ -425,6 +425,32 @@ async fn nobody_has_it_until_someone_does() {
     assert_eq!(w.net.phone_asked().len(), 1, "his phone was asked first");
 }
 
+/// Drawn again just as it turns out that nobody has it: that's said all
+/// the same, and it's asked for once.
+#[tokio::test(flavor = "multi_thread")]
+async fn drawn_again_as_the_asking_ends_it_still_ends() {
+    const FILES: u8 = 60;
+    let w = world_with([quick(), quick(), Limits { gather: 1, between: 1, nobody: 1, a_day: FILES.into(), ..quick() }]).await;
+    for i in 0..FILES {
+        let (a, at) = (w.net.put_attachment(vec![i; 64], "image/png"), now_ms());
+        w.net.post_deleted(&w.ada.me(), &w.general, at, "", a.clone());
+        w.file_at(&w.general, at, &[&w.ben]).await;
+        let drawn = [(); 4].map(|()| {
+            let (c, id) = (w.ben.clone(), a.id.clone());
+            tokio::spawn(async move {
+                for _ in 0..20 {
+                    gone(c.attachment(&id).await);
+                }
+            })
+        });
+        for d in drawn {
+            d.await.unwrap();
+        }
+        until("nobody has it", || w.ben.file_again(&a.id).is_some_and(|v| !v.asking)).await;
+    }
+    assert_eq!(w.requests().len(), FILES as usize);
+}
+
 /// Files whose message keeps them here: none is asked for, or given.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_that_keeps_its_files_keeps_them() {

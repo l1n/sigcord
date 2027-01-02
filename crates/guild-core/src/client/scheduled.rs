@@ -393,11 +393,11 @@ impl Client {
     /// unless a message in it was picked.
     fn scheduled_quotes(&self, s: &Scheduled) -> CResult<(Option<Quote>, Option<Quote>)> {
         let Some((t, server)) = s.draft.thread.as_deref().zip(s.server.as_ref()) else {
-            return Ok((s.draft.reply_to.as_ref().map(|r| self.quote_of(r)).transpose()?, None));
+            return Ok((s.draft.reply_to.as_ref().map(|r| self.quote_of(&s.group, r)).transpose()?, None));
         };
-        let (_, target) = self.thread_target(server, t, s.draft.reply_to.as_ref())?;
+        let (g, target) = self.thread_target(server, t, s.draft.reply_to.as_ref())?;
         let (_, root) = self.thread_target(server, t, None)?;
-        Ok((Some(self.quote_of(&target)?), Some(self.quote_of(&root)?)))
+        Ok((Some(self.quote_of(&g, &target)?), Some(self.quote_of(&g, &root)?)))
     }
 
     /// What scheduling (or changing) it refuses.
@@ -412,10 +412,10 @@ impl Client {
             }
         }
         if d.files.len() > MAX_WAITING {
-            return Err(ClientError::said(|| crate::tr_n!(n = MAX_WAITING, "up to {n} files go at once")));
+            return Err(ClientError::said(|| crate::tr_n!(n = MAX_WAITING, "Up to {n} files go at once.")));
         }
         if d.view_once && d.files.iter().any(|f| crate::outbox::view_once_ext(f, "", "").is_none()) {
-            return Err(ClientError::Invalid(word!("view-once is for photos and videos").into()));
+            return Err(ClientError::Invalid(refusals::ONCE_KINDS.into()));
         }
         self.reachable(s)?;
         match self.may_post(g) {
@@ -774,8 +774,9 @@ impl Client {
         let manifest = e.locate(&s.group).map(|(s, _)| &s.manifest);
         let (body, ranges) = crate::rich::compose(&crate::emoji::expand_shortcodes(d.text.trim_end(), manifest));
         let quote = d.reply_to.as_ref().and_then(|r| e.find_message(r)).map(|m| {
-            let (text, ranges) = e.passed(&s.group, m);
-            Quote { author: m.author.clone(), sent_at: m.sent_at, text, ranges }
+            let from = d.reply_to.as_ref().map_or(s.group, |r| r.group);
+            let (text, ranges) = e.passed(&from, m);
+            Quote { author: m.author.clone(), sent_at: m.sent_at, text, ranges, group: (from != s.group).then_some(from) }
         });
         let message = crate::engine::StoredMessage {
             author: e.me().clone(),

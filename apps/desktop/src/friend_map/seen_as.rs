@@ -86,7 +86,7 @@ impl MapScreen {
                 col = col.child(div().flex().items_center().gap_2().child(tw::icon(doing_icon(x.icon), px(14.)).text_color(t::muted())).child(div().min_w_0().text_sm().words(x.full.plain()))).children(x.aside.clone().map(note));
             }
             for x in &p.facts {
-                col = col.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().text_sm().words(x.text.clone())));
+                col = col.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().min_w_0().text_sm().words(x.text.clone())));
             }
         }
         let who = s.aci.clone();

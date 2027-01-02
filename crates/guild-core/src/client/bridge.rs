@@ -5,6 +5,7 @@
 //! Not translated: for whoever runs the bridge.
 
 use super::*;
+use crate::control::ReactionEmoji;
 use crate::history::HistoryItem;
 
 /// A file as the bridge uploads it ([`Client::bridge_file`]).
@@ -109,6 +110,24 @@ impl Client {
         Ok(true)
     }
 
+    /// Say which sticker packs of ours hold emoji of other Discord servers
+    /// (`Bridge::guests`), if it isn't said. Whether it took an edit.
+    pub async fn bridge_guests(&self, server: &ServerId, packs: BTreeSet<String>) -> CResult<bool> {
+        let me = self.me();
+        let m = self.manifest(server).ok_or(ClientError::NoServer)?;
+        if m.bridges.iter().find(|b| b.host == me).is_none_or(|b| b.guests == packs) {
+            return Ok(false);
+        }
+        self.edit(server, move |m| {
+            if let Some(b) = m.bridges.iter_mut().find(|b| b.host == me) {
+                b.guests = packs;
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(true)
+    }
+
     /// Mirror categories and channels in one edit: existing ones take the
     /// given names, topics and places; new ones get Signal groups. Others
     /// are left alone. Returns the categories' and channels' ids, in the
@@ -128,7 +147,7 @@ impl Client {
             let kind = spec.kind;
             let name = channel_name(&spec.name, kind);
             if name.is_empty() {
-                return Err(ClientError::Invalid("channel needs a name".into()));
+                return Err(ClientError::Invalid(refusals::CHANNEL_NAME.into()));
             }
             let mut ch = match spec.id.as_ref().and_then(|id| m.channel(id)) {
                 Some(c) => c.clone(),
@@ -258,13 +277,39 @@ impl Client {
     pub async fn bridge_post_card(&self, group: &GroupId, name: &str, text: &str, files: &BridgeFiles, reply_to: Option<&MessageRef>, card: Option<&BridgeCard>) -> CResult<u64> {
         self.bridged_here(group)?;
         let body = crate::bridge::body(name, text);
-        let quote = reply_to.map(|r| {
-            let (text, ranges) = self.quoted(r).unwrap_or_default();
-            Quote { author: r.author.clone(), sent_at: r.sent_at, text, ranges }
-        });
+        let quote = reply_to.map(|r| self.bridge_quote(r));
         let attachments = files.ready.iter().flat_map(|r| r.paths.clone()).collect();
         let msg = self.with_timer(group, OutgoingMessage { body, quote, attachments, voice: files.voice, ..Default::default() });
         let msg = self.with_card(card, msg).await;
+        self.bridge_say(group, msg).await
+    }
+
+    /// One of a server's stickers as `name`'s, called `called` on Discord.
+    pub async fn bridge_post_sticker(&self, group: &GroupId, name: &str, called: &str, sticker: Sticker, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.bridged_here(group)?;
+        let body = crate::bridge::body(name, &crate::bridge::sticker_words(called));
+        let msg = OutgoingMessage { body, quote: reply_to.map(|r| self.bridge_quote(r)), sticker: Some(sticker), ..Default::default() };
+        self.bridge_say(group, self.with_timer(group, msg)).await
+    }
+
+    /// A picture of ours takes the place of the real emoji that stood for it on
+    /// a message, or joins it there (`old`: None).
+    pub async fn bridge_swap_reaction(&self, target: &MessageRef, new: Option<ReactionEmoji>, old: Option<ReactionEmoji>) -> CResult<()> {
+        self.bridged_here(&target.group)?;
+        let (ch, cmds) = self.inner.engine.lock().unwrap().swap_reaction(target, new, old).map_err(|e| ClientError::Invalid(e.into()))?;
+        self.emit(ch);
+        for cmd in cmds {
+            self.run_one(cmd).await?;
+        }
+        Ok(())
+    }
+
+    fn bridge_quote(&self, r: &MessageRef) -> Quote {
+        let (text, ranges) = self.quoted(r).unwrap_or_default();
+        Quote { author: r.author.clone(), sent_at: r.sent_at, text, ranges, group: None }
+    }
+
+    async fn bridge_say(&self, group: &GroupId, msg: OutgoingMessage) -> CResult<u64> {
         let sent = Self::cards_sent(self.inner.backend.send_full(group, msg.clone()).await?, &msg);
         let at = sent.sent_at;
         let ch = self.inner.engine.lock().unwrap().record_sent_with(*group, &msg, sent);

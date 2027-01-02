@@ -1,3 +1,94 @@
+--- a/src/element.rs
++++ b/src/element.rs
+@@ -463,6 +463,9 @@
+                                     .get(&window.current_view())
+                                     .copied();
+                                 let source_location = self.element.source_location();
++                                let within = window.a11y.within().map(|w| {
++                                    [w.left(), w.top(), w.right(), w.bottom()].map(|l| l.0 * scale)
++                                });
+                                 window.a11y.nodes.record_node_info(
+                                     node_id,
+                                     crate::window::a11y::debug::NodeDebugInfo {
+@@ -470,6 +473,7 @@
+                                         view,
+                                         element_id: global_id.last().map(|id| format!("{id:?}")),
+                                         source_location,
++                                        within,
+                                     },
+                                 );
+                             }
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2474,8 +2474,18 @@
+                 }
+ 
+                 window.with_text_style(style.text_style().cloned(), |window| {
++                    let mask = style.overflow_mask(bounds, window.rem_size());
++                    // sigcord: what it cuts off, for the tree's check.
++                    #[cfg(debug_assertions)]
++                    let cuts = window.a11y.is_active() && mask.is_some();
++                    #[cfg(debug_assertions)]
++                    if let Some(mask) = mask.as_ref().filter(|_| cuts) {
++                        let scrolls = |o: Overflow| o == Overflow::Scroll;
++                        let axes = (scrolls(style.overflow.x), scrolls(style.overflow.y));
++                        window.a11y_push_within(mask.bounds, axes);
++                    }
+                     window.with_content_mask(
+-                        style.overflow_mask(bounds, window.rem_size()),
++                        mask,
+                         |window| {
+                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+                                 Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+@@ -2501,6 +2511,10 @@
+                             let result = window.with_element_opacity(style.opacity, |window| {
+                                 f(&style, scroll_offset, hitbox, window, cx)
+                             });
++                            #[cfg(debug_assertions)]
++                            if cuts {
++                                window.a11y.pop_within();
++                            }
+                             (result, element_state)
+                         },
+                     )
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -1290,9 +1290,14 @@
+                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
+                 item_origin.y -= layout_response.scroll_top.offset_in_item;
+                 for item in &mut layout_response.item_layouts {
++                    // sigcord: what it cuts off, for the tree's check.
++                    #[cfg(debug_assertions)]
++                    window.a11y_push_within(bounds, (false, true));
+                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                         item.element.prepaint_at(item_origin, window, cx);
+                     });
++                    #[cfg(debug_assertions)]
++                    window.a11y.pop_within();
+ 
+                     if let Some(autoscroll_bounds) = window.take_autoscroll()
+                         && autoscroll
+--- a/src/elements/uniform_list.rs
++++ b/src/elements/uniform_list.rs
+@@ -494,6 +494,9 @@
+                     };
+ 
+                     let content_mask = ContentMask { bounds };
++                    // sigcord: what it cuts off, for the tree's check.
++                    #[cfg(debug_assertions)]
++                    window.a11y_push_within(bounds, (can_scroll_horizontally, true));
+                     window.with_content_mask(Some(content_mask), |window| {
+                         for (mut item, ix) in items.into_iter().zip(visible_range.clone()) {
+                             let item_top = item_height_f64 * ix as f64 - scroll_top;
+@@ -535,6 +538,8 @@
+                             frame_state.decorations.push(decoration);
+                         }
+                     });
++                    #[cfg(debug_assertions)]
++                    window.a11y.pop_within();
+                 }
+ 
+                 hitbox
 --- a/src/platform.rs
 +++ b/src/platform.rs
 @@ -45,6 +45,7 @@
@@ -59,13 +150,13 @@
      }
 --- a/src/text_system/both_ways.rs
 +++ b/src/text_system/both_ways.rs
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,211 @@
 +//! sigcord: a text with letters written from right to left (Arabic, Hebrew)
 +//! that takes more than one row. GPUI shapes the whole line and cuts it up
 +//! by where its glyphs are, from the left: the end of an Arabic sentence
 +//! came first. Here it's cut as it's read, and each row is shaped by itself.
 +
-+use super::{FontRun, LineLayout, LineWrapper, ShapedGlyphs, ShapedRun, WrapBoundary};
++use super::{FontRun, LineLayout, LineWrapper, ShapedGlyph, ShapedGlyphs, ShapedRun, WrapBoundary};
 +use crate::{Pixels, PlatformTextSystem, px};
 +use smallvec::SmallVec;
 +
@@ -75,6 +166,25 @@
 +
 +pub(super) fn any(text: &str) -> bool {
 +    text.bytes().any(|b| b >= 0xd6) && text.chars().any(right_to_left)
++}
++
++/// The glyphs of a shaped line as they stand, from the left, which is how
++/// everything that reads them takes them. macOS and Windows give them so;
++/// cosmic-text, which shapes Linux's, lays a line that starts at the right
++/// from there, each glyph left of the one before.
++pub(super) fn from_the_left(layout: &mut LineLayout) {
++    let x = |g: Option<&ShapedGlyph>| g.map(|g| g.position.x);
++    let first = x(layout.runs.first().and_then(|r| r.glyphs.first()));
++    let last = x(layout.runs.last().and_then(|r| r.glyphs.last()));
++    if first <= last {
++        return;
++    }
++    layout.runs.reverse();
++    for run in &mut layout.runs {
++        let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
++        glyphs.reverse();
++        run.glyphs = ShapedGlyphs::from_vec(glyphs);
++    }
 +}
 +
 +/// Whether its first letter says it starts at the right; what's marked as a
@@ -221,7 +331,8 @@
 +        if fonts.is_empty() {
 +            continue;
 +        }
-+        let shaped = system.layout_line(&format!("{before}{row}"), whole.font_size, &fonts);
++        let mut shaped = system.layout_line(&format!("{before}{row}"), whole.font_size, &fonts);
++        from_the_left(&mut shaped);
 +        let first = layout.runs.len();
 +        for run in shaped.runs {
 +            let mut glyphs = run.glyphs.into_vec();
@@ -357,6 +468,15 @@
              let key = Arc::new(CacheKey {
                  text,
                  font_size,
+@@ -912,6 +945,8 @@
+             let mut layout = self
+                 .platform_text_system
+                 .layout_line(&text, font_size, runs);
++            // sigcord: both_ways.rs.
++            both_ways::from_the_left(&mut layout);
+ 
+             if let Some(force_width) = force_width {
+                 apply_force_width_to_layout(&mut layout, force_width);
 --- a/src/text_system.rs
 +++ b/src/text_system.rs
 @@ -1,3 +1,4 @@
@@ -366,7 +486,32 @@
  mod line;
 --- a/src/window/a11y/debug.rs
 +++ b/src/window/a11y/debug.rs
-@@ -211,6 +211,10 @@
+@@ -43,6 +43,8 @@
+     pub element_id: Option<String>,
+     /// Source location where the creating element was constructed.
+     pub source_location: Option<&'static core::panic::Location<'static>>,
++    /// sigcord: what cuts it off, in the display's pixels ([`super::A11y::push_within`]).
++    pub within: Option<[f32; 4]>,
+ }
+ 
+ #[cfg(debug_assertions)]
+@@ -125,6 +127,7 @@
+                     // Only surface synthetic nodes; `false` is the default and
+                     // would just be noise on every real node.
+                     synthetic: info.synthetic.then_some(true),
++                    within: info.within,
+                 })
+                 .unwrap_or_default();
+             #[cfg(not(debug_assertions))]
+@@ -171,6 +174,7 @@
+     view: Option<&'a str>,
+     source_location: Option<String>,
+     synthetic: Option<bool>,
++    within: Option<[f32; 4]>,
+ }
+ 
+ fn node_to_json(
+@@ -211,6 +215,13 @@
      if let Some(synthetic) = provenance.synthetic {
          map.insert("synthetic".into(), json!(synthetic));
      }
@@ -374,9 +519,95 @@
 +    if let Some(at) = node.bounds() {
 +        map.insert("bounds".into(), json!([at.x0, at.y0, at.x1, at.y1]));
 +    }
++    if let Some(within) = provenance.within {
++        map.insert("within".into(), json!(within));
++    }
  
      // Accessibility semantics for this node, grouped together.
      let mut aria = serde_json::Map::new();
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -162,8 +162,15 @@
+     /// Maps a view's [`EntityId`] to its `Render` type name
+     #[cfg(debug_assertions)]
+     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
++    /// sigcord: where what's being laid out can be seen or scrolled to.
++    #[cfg(debug_assertions)]
++    within: Vec<Bounds<Pixels>>,
+ }
+ 
++/// sigcord: no edge, on an axis that scrolls: from `-FAR` to `FAR`.
++#[cfg(debug_assertions)]
++const FAR: Pixels = crate::px(1e6);
++
+ impl A11y {
+     pub(crate) fn new(
+         active_flag: Arc<AtomicBool>,
+@@ -183,9 +190,47 @@
+             debug: debug::A11yDebug::default(),
+             #[cfg(debug_assertions)]
+             view_type_names: FxHashMap::default(),
++            #[cfg(debug_assertions)]
++            within: Vec::new(),
+         }
+     }
+ 
++    /// sigcord: builds the tree from the next frame on, or no longer, as if
++    /// a screen reader had asked: for the check that no control is cut off,
++    /// in a window of the app's own.
++    pub(crate) fn debug_ask(&self, on: bool) {
++        self.active_flag.store(on, Ordering::SeqCst);
++    }
++
++    /// sigcord: what's laid out next is in `mask`, which cuts it off but
++    /// where it scrolls. The window, `room`, cuts off what's in nothing else.
++    #[cfg(debug_assertions)]
++    pub(crate) fn push_within(
++        &mut self,
++        mask: Bounds<Pixels>,
++        scrolls: (bool, bool),
++        room: Bounds<Pixels>,
++    ) {
++        let mask = mask.intersect(self.within.last().unwrap_or(&room));
++        let axis = |from: Pixels, to: Pixels, scrolls: bool| if scrolls { (-FAR, FAR) } else { (from, to) };
++        let (left, right) = axis(mask.left(), mask.right(), scrolls.0);
++        let (top, bottom) = axis(mask.top(), mask.bottom(), scrolls.1);
++        self.within.push(Bounds::from_corners(
++            crate::point(left, top),
++            crate::point(right, bottom),
++        ));
++    }
++
++    #[cfg(debug_assertions)]
++    pub(crate) fn pop_within(&mut self) {
++        self.within.pop();
++    }
++
++    #[cfg(debug_assertions)]
++    pub(crate) fn within(&self) -> Option<Bounds<Pixels>> {
++        self.within.last().copied()
++    }
++
+     /// Logs (once per focus change) that the focused element is not exposed to
+     /// assistive technology because it has no accessibility node. When this
+     /// happens, screen readers fall back to announcing the whole window instead
+@@ -277,6 +322,8 @@
+         self.focus_ids.clear();
+         self.node_bounds.clear();
+         self.action_listeners.clear();
++        #[cfg(debug_assertions)]
++        self.within.clear();
+         self.nodes.begin_frame(self.window_title.as_ref());
+     }
+ 
+@@ -355,6 +402,7 @@
+                     view: self.creator.view,
+                     element_id: self.creator.element_id.clone(),
+                     source_location: self.creator.source_location,
++                    within: None,
+                 },
+             );
+         }
 --- a/src/window/zoom.rs
 +++ b/src/window/zoom.rs
 @@ -0,0 +1,196 @@
@@ -803,3 +1034,23 @@
                  }
                  window.platform_window.set_input_handler(input_handler);
              }
+@@ -7987,6 +8017,19 @@
+         self.a11y.debug_tree_json()
+     }
+ 
++    /// sigcord: builds that tree from the next frame on, or no longer,
++    /// though no screen reader is there.
++    pub fn debug_a11y_ask(&self, on: bool) {
++        self.a11y.debug_ask(on);
++    }
++
++    /// sigcord: what's laid out next is in `mask` ([`A11y::push_within`]).
++    #[cfg(debug_assertions)]
++    pub(crate) fn a11y_push_within(&mut self, mask: Bounds<Pixels>, scrolls: (bool, bool)) {
++        let room = Bounds::new(Point::default(), self.viewport_size);
++        self.a11y.push_within(mask, scrolls, room);
++    }
++
+     /// Register a listener for an accessibility action on a specific node.
+     /// The listener will be called when a screen reader requests the given
+     /// action on the node identified by `node_id`.

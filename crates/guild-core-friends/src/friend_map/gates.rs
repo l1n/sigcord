@@ -537,16 +537,16 @@ impl FriendMap {
         let rules = &self.state.gates.rules;
         let (id, name, lat, lon) = match spot {
             Spot::Area(id) => {
-                let a = rules.areas.get(id).ok_or(tr!("that area is gone", in "a protected one"))?;
+                let a = rules.areas.get(id).ok_or(tr!("That area is gone.", in "a protected one"))?;
                 (Some(id.clone()), a.name.clone(), a.lat, a.lon)
             }
             Spot::Place(p) => {
-                let p = self.state.places.iter().find(|x| &x.id == p).ok_or(tr!("that place is gone", in "one somebody saved on the map"))?;
+                let p = self.state.places.iter().find(|x| &x.id == p).ok_or(tr!("That place is gone.", in "one somebody saved on the map"))?;
                 (area_at(rules, p.lat, p.lon), p.name.clone(), p.lat, p.lon)
             }
             Spot::New { name, lat, lon } => {
                 if !geo::valid(*lat, *lon) {
-                    return Err(tr!("that isn't a place on Earth").into());
+                    return Err(tr!("That isn't a place on Earth.").into());
                 }
                 let name = super::wire::clip(name.trim());
                 (area_at(rules, *lat, *lon), if name.is_empty() { super::places::A_SPOT.into() } else { name }, *lat, *lon)
@@ -554,7 +554,7 @@ impl FriendMap {
         };
         let was = id.as_ref().and_then(|id| rules.areas.get(id));
         if show.is_some() && was.is_none_or(|a| a.show.is_none()) && rules.areas.values().filter(|a| a.show.is_some()).count() >= MAX_AREAS {
-            return Err(tr_n!(n = MAX_AREAS, "you have {n} protected areas: take one away first"));
+            return Err(tr_n!(n = MAX_AREAS, "You have {n} protected areas: take one away first."));
         }
         if was.is_none() && show.is_none() {
             return Ok(vec![]);
@@ -703,7 +703,7 @@ impl FriendMap {
     /// Whether a spot may be shown to all of `to`; why not, if not.
     pub(super) fn may_show_spot(&self, p: (f64, f64), to: &BTreeSet<Aci>) -> Result<(), String> {
         if to.iter().any(|a| self.keeps_from(&self.state.gates.rules, a, p)) {
-            return Err(tr!("that spot is in one of your protected areas: choose another, or only close friends").into());
+            return Err(tr!("That spot is in one of your protected areas: choose another, or only close friends.").into());
         }
         Ok(())
     }

@@ -39,7 +39,7 @@ impl Bridge {
     /// its video goes, so that it never stands alone.
     pub(super) async fn video_goes(&self, id: u64, p: &Placed, keeps: Option<&str>) -> Result<(), String> {
         let Some(had) = self.store.card(id)?.filter(|c| c.video && keeps != Some(c.url.as_str())) else { return Ok(()) };
-        self.client.bridge_delete_video(&p.group, p.sent_at).await.map_err(e2s)?;
+        self.client.bridge_delete_video(&p.group, p.said_at()).await.map_err(e2s)?;
         self.store.set_card(id, Some(&CardKept { video: false, ..had }))
     }
 
@@ -61,7 +61,7 @@ impl Bridge {
         if !self.sending_videos.lock().unwrap().insert(v.id) {
             return skipped("it's on its way");
         }
-        let sent = self.client.bridge_card_video(&p.group, p.sent_at, &v.path, &v.url, v.gif).await;
+        let sent = self.client.bridge_card_video(&p.group, p.said_at(), &v.path, &v.url, v.gif).await;
         // First noted, then looked at: a delete does it the other way round,
         // so one of the two takes it back.
         let noted = match (&sent, of_it()) {
@@ -75,7 +75,7 @@ impl Bridge {
             Err(e) => return skipped(&e.to_string()),
         };
         if !matches!(of_it()?, (Some(_), Some(_))) {
-            self.client.bridge_delete_video(&p.group, p.sent_at).await.map_err(e2s)?;
+            self.client.bridge_delete_video(&p.group, p.said_at()).await.map_err(e2s)?;
             return skipped("its post is gone, or has another card");
         }
         Ok(json!({"sent_at": at}))

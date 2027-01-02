@@ -13,6 +13,9 @@ use crate::player;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::Textarea as TextBox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
+use guild_core::button_words as buttons;
+use guild_core::chat_pages::stories::{self as words, WORDS as W};
+use guild_core::chat_pages::with_key;
 use guild_core::stories::{StoriesView, StoryRef, StoryView};
 
 mod card;
@@ -99,11 +102,6 @@ impl GuildApp {
         if !on {
             return None;
         }
-        let tip = match unviewed {
-            0 => "Stories".to_string(),
-            1 => "Stories · 1 new".to_string(),
-            n => format!("Stories · {n} new"),
-        };
         Some(
             div()
                 .id("stories")
@@ -118,7 +116,7 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|st| st.rounded(px(16.)).bg(t::green()))
                 .child(tw::icon("circle-dashed", px(22.)).text_color(t::green()))
-                .says_tip(tip)
+                .says_tip(words::button(unviewed as usize))
                 .on_click(cx.listener(|this, _, window, cx| this.open_stories(None, window, cx)))
                 .into_any_element(),
         )
@@ -132,11 +130,11 @@ impl GuildApp {
             return;
         }
         if self.stories.open.is_none() {
-            let reply = message_box::new("Reply", window, cx);
+            let reply = message_box::new(W.reply.text(), window, cx);
             // The composer's words are core's (story_compose), the phone's too.
-            let words = guild_core::story_compose::words();
-            let text = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(words.text_hint.clone()).auto_grow(2, 6));
-            let caption = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(words.caption_hint.clone()).auto_grow(1, 4));
+            let compose = guild_core::story_compose::words();
+            let text = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(compose.text_hint.clone()).auto_grow(2, 6));
+            let caption = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(compose.caption_hint.clone()).auto_grow(1, 4));
             let subs = vec![
                 cx.subscribe_in(&reply, window, |this, input, ev: &InputEvent, w, cx| {
                     if let Some(s) = this.stories.open.as_mut() {
@@ -283,7 +281,7 @@ impl GuildApp {
             .id("stories-screen")
             .track_focus(&focus)
             .over()
-            .aria_label("Stories")
+            .aria_label(W.title.text())
             .absolute()
             .top_0()
             .left_0()
@@ -344,7 +342,7 @@ impl GuildApp {
                             .flex()
                             .justify_end()
                             .gap_2()
-                            .child(Button::new("story-confirm-cancel").ghost().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
+                            .child(Button::new("story-confirm-cancel").ghost().label(buttons::CANCEL.text()).on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(s) = this.stories.open.as_mut() {
                                     s.confirm = None;
                                 }
@@ -367,8 +365,8 @@ impl GuildApp {
                 let client = self.client.clone();
                 let h = self.rt.spawn(async move { client.delete_story(sent_at).await });
                 cx.spawn(async move |this, cx| {
-                    let ok = matches!(h.await, Ok(Ok(())));
-                    let _ = this.update(cx, |a, cx| a.story_note(if ok { "Story deleted" } else { "Couldn't delete the story" }, cx));
+                    let note = went(h.await).map_or_else(|why| words::not_deleted(&why), |()| W.deleted.to_string());
+                    let _ = this.update(cx, |a, cx| a.story_note(note, cx));
                 })
                 .detach();
             }
@@ -448,7 +446,7 @@ pub(super) fn settings_section(app: Entity<GuildApp>, cx: &App) -> AnyElement {
         .flex_col()
         .gap_1()
         .pb_4()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("STORIES"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.heading.text()))
         .child(
             div()
                 .flex()
@@ -461,10 +459,10 @@ pub(super) fn settings_section(app: Entity<GuildApp>, cx: &App) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).words("Share & view stories"))
-                        .child(div().text_sm().text_color(t::muted()).words("Signal's stories: photos, videos and text that disappear after 24 hours. Your phone has the same setting.")),
+                        .child(div().text_color(t::text_strong()).words(W.switch.text()))
+                        .child(div().text_sm().text_color(t::muted()).words(W.switch_about.text())),
                 )
-                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("stories-on").accessibility_label("Share & view stories").checked(on).on_click(move |on: &bool, window, cx| {
+                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("stories-on").accessibility_label(W.switch.text()).checked(on).on_click(move |on: &bool, window, cx| {
                     if *on {
                         app.update(cx, |a, cx| a.set_stories(true, cx));
                     } else {
@@ -476,10 +474,19 @@ pub(super) fn settings_section(app: Entity<GuildApp>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// What came of something asked of core, or why it didn't, in words.
+fn went<T, E>(got: Result<Result<T, guild_core::ClientError>, E>) -> Result<T, String>
+where
+    E: std::fmt::Display,
+{
+    got.map_err(|e| e.to_string())?.map_err(|e| e.user_text(guild_core::ids::now_ms()))
+}
+
 /// The text a story is drawn with: Signal's styles, in the Mac's fonts
 /// nearest them (Signal ships Inter, EB Garamond, Parisienne and Barlow
 /// Condensed; we ship none).
 pub(super) fn family(f: &str) -> &'static str {
+    // Not translated: fonts' names.
     match f {
         "serif" => "Georgia",
         "script" => "Snell Roundhand",

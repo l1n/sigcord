@@ -120,7 +120,7 @@ impl Client {
         std::fs::create_dir_all(&folder.0).and_then(|()| std::fs::copy(path, &file)).map_err(|e| ClientError::Io(e.to_string()))?;
         let ready = self.ready_files(&[file.to_string_lossy().into_owned()], None, &SendProgress::none()).await.map_err(BackendError::from)?;
 
-        let quote = self.quote_of(&MessageRef { group: *group, author: self.me(), sent_at })?;
+        let quote = self.quote_of(group, &MessageRef { group: *group, author: self.me(), sent_at })?;
         let msg = OutgoingMessage { quote: Some(quote), attachments: ready.paths.clone(), gif, sent_at: Some(video_at(sent_at)), turn: FilesTurn::Video, ..Default::default() };
         Ok(self.inner.backend.send_full(group, self.with_timer(group, msg)).await?.sent_at)
     }

@@ -282,6 +282,7 @@ abstract class CallService {
   static CallService pick(Guild guild, {required bool demo}) {
     if (demo) return DemoCallService(guild);
     if (Platform.isAndroid || Platform.isIOS) return RingRtcCallService(guild);
+    // Not translated: for us: no other app is made of this.
     return const UnavailableCallService('Calls need the Android or iPhone app.');
   }
 }
@@ -401,6 +402,7 @@ class DemoCallService extends CallService {
   @override
   Future<String> linkRoom(String link) async {
     final info = (await askLink(link))['info'] as Map<String, dynamic>?;
+    // Not translated: the demo's.
     if (info == null) throw const CallError("Couldn't look the link up");
     return info['room'] as String;
   }
@@ -623,7 +625,7 @@ class RingRtcCallService extends CallService {
 
   Future<void> _mic() async {
     if (!await NativeCalls.micPermission()) {
-      throw CallError('Calls need the microphone: allow it for sigcord in ${Platform.isIOS ? 'Settings' : 'Android settings'}.');
+      throw CallError(Pure.chatLine('call_needs_mic', {'ios': Platform.isIOS}));
     }
   }
 
@@ -691,6 +693,7 @@ class RingRtcCallService extends CallService {
     final who = await NativeCalls.invoke<List<Object?>>('peekGroup', {'sfu': a['sfu_url'], 'auth': jsonEncode(a)});
     // Null: the look failed (the call server said no, or didn't answer),
     // which isn't an empty call: the store waits longer before the next.
+    // Not translated: for us: the store only waits longer.
     if (who == null) throw const CallError("Couldn't look into the call");
     return who.cast<String>();
   }
@@ -713,7 +716,7 @@ class RingRtcCallService extends CallService {
   @override
   Future<bool> setVideo(bool on, {bool screen = false}) async {
     if (on && !screen && await NativeCalls.invoke<bool>('cameraPermission') != true) {
-      throw CallError('Video needs the camera: allow it for sigcord in ${Platform.isIOS ? 'Settings' : 'Android settings'}.');
+      throw CallError(Pure.chatLine('call_needs_camera', {'ios': Platform.isIOS}));
     }
     return await NativeCalls.invoke<bool>('video', {'on': on, 'screen': screen, 'fake': false}) ?? false;
   }
@@ -833,6 +836,7 @@ class Soundboard {
     try {
       final wav = base64Decode(await guild.call('sound_wav', {'emoji': emoji}) as String);
       final name = emoji.runes.map((r) => r.toRadixString(16)).join('-');
+      // Not translated: a file's name.
       final f = File('${await NativeFiles.tempDir()}/sound-$name.wav');
       await f.writeAsBytes(wav, flush: true);
       return f.path;
@@ -908,13 +912,13 @@ class CallController extends ChangeNotifier {
         reason: e['reason'] as String?,
         incoming: e['incoming'] == true,
         answered: e['answered'] == true,
-        name: nameOf?.call(e['peer'] as String) ?? title ?? 'They');
+        name: nameOf?.call(e['peer'] as String) ?? title ?? Pure.notice('someone'));
   }
 
   /// How the 1:1 call is going, as both apps say it: "Calling…",
   /// "Incoming voice call", "Connected · 0:42", or why it ended.
   String get directStatus {
-    if (phase == 'ended') return endWords?['text'] as String? ?? 'Call ended';
+    if (phase == 'ended') return endWords?['text'] as String? ?? Pure.chat('calls', 'ended');
     final at = connectedAt;
     return Pure.callStatus(phase, video: video, elapsedMs: at == null ? 0 : now().difference(at).inMilliseconds);
   }
@@ -1024,8 +1028,9 @@ class CallController extends ChangeNotifier {
   /// It's our link's call: we can remove people from it.
   bool get canRemove => _view['requests'] != null;
 
-  /// "Waiting to be let in…" (core's), while we wait.
-  String get waitingWords => _view['status'] as String? ?? '';
+  /// How the group call we're in is going, in a few words: "Waiting to be
+  /// let in…", "Voice connected".
+  String get groupStatus => _view['status'] as String? ?? '';
 
   Future<void> answerRequests(List<String> who, {required bool letIn}) => _input({'input': 'answer_requests', 'who': who, 'let_in': letIn});
 
@@ -1133,7 +1138,7 @@ class CallController extends ChangeNotifier {
     notifyListeners();
     try {
       // Not now (iOS before the call itself is up): try again once it is.
-      if (!await service.setVideo(on) && on) throw const CallError('The camera can start once the call is connected.');
+      if (!await service.setVideo(on) && on) throw CallError(Pure.chat('calls', 'camera_soon'));
     } catch (_) {
       cameraOn = wasCamera;
       screenOn = wasScreen;
@@ -1246,7 +1251,7 @@ class CallController extends ChangeNotifier {
   /// as it was.
   Future<void> toggleDeafen() async {
     if (!active) return;
-    if (!service.canDeafen) throw const CallError('Deafen isn’t available in Signal calls on this phone yet.');
+    if (!service.canDeafen) throw CallError(Pure.chat('calls', 'no_deafen'));
     return _input({'input': 'toggle_deafen'});
   }
 
@@ -1302,7 +1307,7 @@ class CallController extends ChangeNotifier {
     if (joining != null && !awaited) {
       joining.catchError((Object e) {
         _step(input: {'input': 'join_failed', 'group': g});
-        notice?.call('Couldn’t join the call: $e');
+        notice?.call(Pure.chatLine('call_not_joined', {'why': '$e'}));
       });
     }
     for (final w in said.where((_) => !awaited)) {
@@ -1464,7 +1469,7 @@ class CallController extends ChangeNotifier {
   Future<void> videoReact(String emoji) async {
     final hint = videoReactHint;
     if (hint != null) throw CallError(hint);
-    if (!await service.videoReact(emoji)) throw const CallError('That reaction couldn’t be shown.');
+    if (!await service.videoReact(emoji)) throw CallError(Pure.chat('message', 'reaction_failed'));
   }
 
   /// Turn down the group call that's ringing us.

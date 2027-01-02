@@ -63,6 +63,15 @@ fn a_link_says_where_it_goes(cx: &mut TestAppContext) {
     assert_eq!(s.see(|a| a.revealed.len()), 1);
 }
 
+/// A quote's bar is where its words start: at the right of Hebrew. It was at
+/// the left of any, the width of the chat away from them.
+#[gpui_kit::test]
+fn a_quotes_bar_is_where_it_starts(cx: &mut TestAppContext) {
+    let s = Sweep::bridged(cx, &["> שלוש"]);
+    let (bar, words) = (s.shown_at("quote-bar").unwrap(), s.word("שלוש"));
+    assert!(bar.left() > words.right() && bar.left() < words.right() + px(20.), "{words:?}, and the bar at {bar:?}");
+}
+
 /// On a wallpaper's cards a post is as wide as its widest line, where those
 /// from the right start, and not as all of them beside each other.
 #[gpui_kit::test]
@@ -74,7 +83,8 @@ fn a_card_goes_by_the_widest_line(cx: &mut TestAppContext) {
     s.demo.you.set_wallpaper_switch(&place, SwitchId::Dim, false);
     super::data_storage::until_drawn(&s, "message-card", true);
     let widest = s.word("all").right();
-    for w in ["אחת", "שלוש"] {
-        assert!((s.word(w).right() - widest).abs() < px(2.), "{w}: {:?}, {widest:?}", s.word(w).right());
+    // (What's quoted ends at its bar, 4 wide and 10 from it.)
+    for (w, bar) in [("אחת", 0.), ("שלוש", 14.)] {
+        assert!((s.word(w).right() + px(bar) - widest).abs() < px(2.), "{w}: {:?}, {widest:?}", s.word(w).right());
     }
 }

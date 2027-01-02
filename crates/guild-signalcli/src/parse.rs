@@ -154,6 +154,7 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
             sent_at: u(q, "id")?,
             text: s(q, "text").unwrap_or("").into(),
             ranges: ranges(q),
+            group: None,
         })
     });
     let meta = MessageMeta {
@@ -245,6 +246,7 @@ pub fn group(g: &Value) -> Option<GroupInfo> {
         disappearing_timer: u(g, "messageExpirationTime").map(|t| t as u32).filter(|t| *t > 0),
         access: GroupAccess { details: who_may(g, "permissionEditDetails"), members: who_may(g, "permissionAddMember") },
         avatar: String::new(),
+        ended: g.get("isTerminated").and_then(Value::as_bool).unwrap_or(false),
     };
     for m in g.get("members").and_then(Value::as_array).into_iter().flatten() {
         if let Some(uuid) = s(m, "uuid") {
@@ -414,6 +416,9 @@ mod tests {
         assert!(!g.admins.contains(&Aci("b".into())));
         assert!(g.pending.contains(&Aci("c".into())));
         assert!(g.announcement_only);
+        // An older signal-cli doesn't say whether a group has ended.
+        assert!(!g.ended);
+        assert!(group(&json!({"id": G, "name": "x", "members": [], "isTerminated": true})).unwrap().ended);
         assert!(g.requesting.is_empty() && g.invite_link.is_none());
         let g = group(&json!({"id": G, "name": "x", "members": [], "requestingMembers": [{"number": null, "uuid": "d"}],
             "groupInviteLink": "https://signal.group/#CjQK"})).unwrap();

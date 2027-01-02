@@ -310,7 +310,7 @@ class _FavouritesSheetState extends State<FavouritesSheet> {
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        OverflowBar(alignment: MainAxisAlignment.spaceBetween, overflowAlignment: OverflowBarAlignment.end, children: [
+        OverflowBar(alignment: MainAxisAlignment.spaceBetween, children: [
           Text(rules['quick_title'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 18, fontWeight: FontWeight.w800)),
           if (reset != null)
             TextButton(

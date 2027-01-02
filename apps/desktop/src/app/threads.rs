@@ -10,6 +10,12 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 use guild_core::chat_pages::posts;
 
+/// What Create Thread suggests a name from: not "Photo" for one without
+/// words.
+pub(super) fn named_after(m: &MessageView) -> &str {
+    if m.body.trim().is_empty() { "" } else { m.in_a_line() }
+}
+
 pub(super) struct OpenThread {
     pub id: String,
     pub server: ServerId,
@@ -19,7 +25,7 @@ pub(super) struct OpenThread {
     pub messages: rows::Shared,
     pub composer: Entity<MessageBox>,
     /// Replying to a message in the thread (else the root).
-    pub reply: Option<(MessageRef, String)>,
+    pub reply: Option<Reply>,
     pub scroll: rows::Scroll,
     /// The message a jump went to, kept at the top (hold.rs).
     pub hold: hold::Hold,
@@ -54,6 +60,7 @@ impl GuildApp {
             t.scroll.scroll_to_bottom();
         }
         self.note_visit();
+        self.notification_seen(cx);
         cx.notify();
     }
 
@@ -129,7 +136,7 @@ impl GuildApp {
         let files = std::mem::take(&mut t.files);
         t.composer.update(cx, |s, cx| s.set_value("", window, cx));
         let back = t.reply.take();
-        let (server, id, reply) = (t.server.clone(), t.id.clone(), back.as_ref().map(|r| r.0.clone()));
+        let (server, id, reply) = (t.server.clone(), t.id.clone(), back.as_ref().map(|r| r.target.clone()));
         let restore = screening::Restore { input: t.composer.clone(), text: text.clone(), files: files.clone(), reply: None, thread_reply: back };
         let (group, thread) = (t.group.clone(), Some(t.id.clone()));
         if files.is_empty() && guild_core::typed_shortcut::runs(&text, reply.is_some()) {
@@ -188,10 +195,10 @@ impl GuildApp {
     pub(super) fn render_thread_chip(&mut self, ix: usize, tv: &ThreadView, cx: &mut Context<Self>) -> AnyElement {
         let id = tv.id.clone();
         let count = guild_core::thread_words::count_label(tv.count);
-        div()
+        let card = div()
             .id(("thread-chip", ix))
-            .mt_1()
-            .max_w(px(432.))
+            .debug_selector(|| "thread-chip".into())
+            .min_w(px(0.))
             .px_3()
             .py_2()
             .rounded(px(6.))
@@ -228,8 +235,10 @@ impl GuildApp {
                     this.open_thread_menu(&tv, ev.position, cx);
                     cx.stop_propagation();
                 })
-            })
-            .into_any_element()
+            });
+        // No wider than the chat: by itself it took all its words wanted,
+        // and its end was under the thread's panel.
+        div().mt_1().w_full().max_w(px(432.)).flex().child(card).into_any_element()
     }
 
     /// The channel header's Threads button.
@@ -514,7 +523,7 @@ impl GuildApp {
             None
         } else {
             let ch = self.tree.categories.iter().flat_map(|c| c.channels.iter()).find(|c| c.group == view_group).cloned();
-            ch.and_then(|ch| self.render_slowmode_note(&ch)).map(|n| div().pt_1().flex().justify_end().text_xs().text_color(t::muted()).child(n))
+            ch.and_then(|ch| self.render_slowmode_note(&ch))
         };
         let files = self.render_pending_files(paste::Stage::Thread, cx);
         // A voice message recorded or reviewed here takes the box's place (voice_rec.rs).
@@ -572,28 +581,16 @@ impl GuildApp {
             div()
                 .flex()
                 .flex_col()
-                .when_some(reply, |d, (to, who)| {
-                    let tag = self.thread.as_ref().and_then(|t| name_tag::of_target(&t.messages, &to));
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px_3()
-                            .py_1p5()
-                            .rounded_t(px(8.))
-                            .bg(t::sidebar())
-                            .text_xs()
-                            .text_color(t::muted())
-                            .child(div().min_w(px(0.)).flex().items_center().gap_1().children(name_tag::of_replied(tag)).child(div().min_w(px(0.)).words(guild_core::chat_pages::composer::replying(&who).plain())))
-                            .child(div().id("thread-cancel-reply").px_1().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(t::hover_strong())).child(tw::icon("x", px(14.)).text_color(t::muted())).says(guild_core::spoken::words().cancel_reply.text()).on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(t) = this.thread.as_mut() {
-                                    t.reply = None;
-                                }
-                                cx.notify();
-                            }))),
-                    )
-                })
+                .children(reply.map(|r| {
+                    let tag = self.thread.as_ref().and_then(|t| name_tag::of_target(&t.messages, &r.target));
+                    let cancel = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
+                        if let Some(t) = this.thread.as_mut() {
+                            t.reply = None;
+                        }
+                        cx.notify();
+                    });
+                    reply_bar::bar(&r.line(), tag, "thread-cancel-reply", cancel)
+                }))
                 // Pasted files and pictures wait above it, as in the channel.
                 .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().px_2().py_1().child(attach).child(self.with_list_keys(div().flex_1().min_w(px(0.)), ListsIn::Thread, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
                     let me = cx.entity().downgrade();
@@ -616,7 +613,9 @@ impl GuildApp {
                 .children(tags_row)
                 .child(place.list(&scroll, list))
                 .child(hold.after(&scroll))
-                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(picker).children(automod_note).children(scheduled_bar).child(composer_el).children(slow_note))
+                // (The line under the box is as high as the channel's, which has
+                // who's typing there: the two boxes are beside each other.)
+                .child(div().relative().px_3().pb_1().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(picker).children(automod_note).children(scheduled_bar).child(composer_el).child(div().h(px(20.)).flex().items_center().justify_end().text_xs().text_color(t::muted()).children(slow_note)))
                 .into_any_element(),
         )
     }

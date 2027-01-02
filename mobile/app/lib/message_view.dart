@@ -9,10 +9,13 @@ import 'store.dart';
 export 'mark_unread.dart' show markUnreadMessageTile;
 // And its Forward, where `canForward` says.
 export 'forward.dart' show forwardMessageTile;
+// Reply Privately, where `canReplyPrivately` says.
+export 'reply_privately.dart' show openQuotedIn, quotedFrom, replyPrivately, replyPrivatelyTile;
 
 /// The message's `actions`, as flags; none when it has no `actions`.
 typedef MessageActions = ({
   bool canReply,
+  bool canReplyPrivately,
   bool canEdit,
   bool canDelete,
   bool canPin,
@@ -29,6 +32,7 @@ MessageActions messageActions(Json msg) {
   final a = msg['actions'] is Map ? msg['actions'] as Map : const {};
   return (
     canReply: a['can_reply'] == true,
+    canReplyPrivately: a['can_reply_privately'] == true,
     canEdit: a['can_edit'] == true,
     canDelete: a['can_delete'] == true,
     canPin: a['can_pin'] == true,

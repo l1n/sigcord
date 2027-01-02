@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 010ab68f96bf428c0a6f00ecf040e59824be8844933dbd53b7b36910188dc86c # shrinks to at_start = false, after = 4, d = Device { os: Android, sdk: 34 }, steps = [(Set(Change { on: Some(true), after: None, hide: None, incognito: None }), 0), (OutOfSight, 544456), (Able { able: Yes }, 1617), (Answer { id: 1, answer: Yes }, 921), (Look, 1253006)]
+cc cd48ec8b0c6036c29046783eb9174b07ce49bd2c9096b7685e02dc4b48c12413 # shrinks to at_start = false, after = 0, d = Device { os: Android, sdk: 34 }, steps = [(InSight { call: false }, 0), (Unlock, 0), (Answer { id: 2, answer: NotSetUp }, 0), (OutOfSight, 0), (Set(Change { on: None, after: Some(61), hide: None, incognito: None }), 0), (Answer { id: 3, answer: NotSetUp }, 60177), (Look, 823)], unread = true

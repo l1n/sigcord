@@ -8017,6 +8017,19 @@ impl Window {
         self.a11y.debug_tree_json()
     }
 
+    /// sigcord: builds that tree from the next frame on, or no longer,
+    /// though no screen reader is there.
+    pub fn debug_a11y_ask(&self, on: bool) {
+        self.a11y.debug_ask(on);
+    }
+
+    /// sigcord: what's laid out next is in `mask` ([`A11y::push_within`]).
+    #[cfg(debug_assertions)]
+    pub(crate) fn a11y_push_within(&mut self, mask: Bounds<Pixels>, scrolls: (bool, bool)) {
+        let room = Bounds::new(Point::default(), self.viewport_size);
+        self.a11y.push_within(mask, scrolls, room);
+    }
+
     /// Register a listener for an accessibility action on a specific node.
     /// The listener will be called when a screen reader requests the given
     /// action on the node identified by `node_id`.

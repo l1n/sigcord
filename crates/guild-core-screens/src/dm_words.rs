@@ -28,6 +28,8 @@ pub fn block_label(blocked: bool) -> &'static str {
 
 pub const BLOCK: Word = word!("Block", in "a button or a row in a menu: this person can't message or call you any more");
 pub const UNBLOCK: Word = word!("Unblock", in "a button or a row in a menu: this person can message and call you again");
+/// Why nothing can be sent to somebody.
+pub const BLOCKED_THEM: Word = word!("You've blocked them.");
 /// A message request's answers, and the questions they ask (`asks`).
 pub(crate) const BLOCK_AND_DELETE: Word = word!("Block & Delete", in "a button: blocks the person and deletes the chat");
 pub(crate) const REPORT_SPAM: Word = word!("Report Spam", in "a button: tells Signal that somebody sends spam");

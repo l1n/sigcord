@@ -180,6 +180,7 @@ mod tests {
                 disappearing_timer: None,
                 access: Default::default(),
                 avatar: String::new(),
+                ended: false,
             },
         });
         e

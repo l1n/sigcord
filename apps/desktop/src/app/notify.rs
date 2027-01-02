@@ -274,7 +274,7 @@ impl GuildApp {
     /// may be due), folded by core: what's read comes down, the rest is
     /// shown.
     pub(super) fn on_notifications(&mut self, batch: Vec<Notification>, cx: &mut Context<Self>) {
-        let open = if self.chat_in_sight() { self.selected_group.clone() } else { None };
+        let open = self.chat_before_us().cloned();
         self.notify_fold.lock(crate::app_lock::look(cx));
         let folded = notify_fold::fold(&mut self.notify_fold, batch, open.as_deref(), now_ms());
         if let Some(at) = folded.wake_at {
@@ -421,13 +421,16 @@ impl GuildApp {
         }
     }
 
-    /// The open chat is on screen: its notification goes at once, as the
-    /// phone's does (notify.dart, _seen). Read any other way, or elsewhere,
-    /// it goes when core says so (`on_notifications`).
-    pub(super) fn notification_seen(&self, cx: &mut Context<Self>) {
+    /// The open chat is on screen: its notification, the system's or our
+    /// window's, goes at once, as the phone's does (notify.dart, _seen).
+    /// Read any other way, or elsewhere, it goes when core says so
+    /// (`on_notifications`).
+    pub(super) fn notification_seen(&mut self, cx: &mut Context<Self>) {
         // Not where that waits for the newest message: core's word then.
-        if let Some(g) = self.selected_group.as_ref().filter(|_| self.chat_in_sight() && self.system_notify && !self.client.read_at_newest()) {
-            dismiss_chat(g, cx);
+        let Some(g) = self.chat_before_us().filter(|_| !self.client.read_at_newest()).cloned() else { return };
+        self.toasts.retain(|(t, _)| *t.tag != *g);
+        if self.system_notify {
+            dismiss_chat(&g, cx);
         }
     }
 
@@ -505,7 +508,8 @@ impl GuildApp {
                     .gap_3()
                     .cursor_pointer()
                     .hover(|s| s.bg(t::sidebar()))
-                    .child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(if toast.mention { rich::mention_bar() } else { t::accent() }))
+                    // A border, which follows the round corners: a bar stuck out of them.
+                    .child(div().absolute().top_0().bottom_0().left_0().right_0().rounded(px(7.)).border_l_4().border_color(if toast.mention { rich::mention_bar() } else { t::accent() }))
                     .child(div().pt_0p5().child(tw::icon(if toast.event.is_some() { "calendar" } else if toast.mention { "at-sign" } else if toast.request { "user-plus" } else { "message-square" }, px(18.)).text_color(t::muted())))
                     .child(
                         div()

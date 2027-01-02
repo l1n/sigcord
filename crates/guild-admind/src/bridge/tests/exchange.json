@@ -3,6 +3,8 @@
   "data": {
    "aci": "x",
    "cards": true,
+   "guests": true,
+   "links": true,
    "max_file": 102224512,
    "reactions": true,
    "roles": true
@@ -74,6 +76,15 @@
  },
  {
   "data": {
+   "guild": 1
+  },
+  "ok": {
+   "users": []
+  },
+  "op": "links"
+ },
+ {
+  "data": {
    "channels": [
     {
      "everyone": true,
@@ -89,6 +100,7 @@
     }
    ],
    "guild": 1,
+   "people": [],
    "remake": true,
    "roles": [
     {
@@ -118,6 +130,7 @@
    ]
   },
   "ok": {
+   "above": 0,
    "administrator": null,
    "admins": [],
    "changed": true,
@@ -126,6 +139,7 @@
    "hand": [],
    "held": [],
    "leftover": 0,
+   "linked": 0,
    "missing": [],
    "open": [
     "21"
@@ -200,6 +214,15 @@
  },
  {
   "data": {
+   "guild": 1
+  },
+  "ok": {
+   "users": []
+  },
+  "op": "links"
+ },
+ {
+  "data": {
    "channels": [
     {
      "everyone": true,
@@ -215,6 +238,7 @@
     }
    ],
    "guild": 1,
+   "people": [],
    "remake": true,
    "roles": [
     {
@@ -244,6 +268,7 @@
    ]
   },
   "ok": {
+   "above": 0,
    "administrator": null,
    "admins": [],
    "changed": false,
@@ -252,6 +277,7 @@
    "hand": [],
    "held": [],
    "leftover": 0,
+   "linked": 0,
    "missing": [],
    "open": [
     "21"
@@ -427,6 +453,15 @@
  },
  {
   "data": {
+   "guild": 1
+  },
+  "ok": {
+   "users": []
+  },
+  "op": "links"
+ },
+ {
+  "data": {
    "channels": [
     {
      "everyone": true,
@@ -443,6 +478,7 @@
     }
    ],
    "guild": 1,
+   "people": [],
    "remake": false,
    "roles": [
     {
@@ -472,6 +508,7 @@
    ]
   },
   "ok": {
+   "above": 0,
    "administrator": null,
    "admins": [],
    "changed": true,
@@ -480,6 +517,7 @@
    "hand": [],
    "held": [],
    "leftover": 0,
+   "linked": 0,
    "missing": [],
    "open": [
     "21"

@@ -20,7 +20,13 @@ const END: char = '\u{FDD1}';
 
 /// A name to hand to `tr!` for a line that [`Line::marked`] takes apart.
 pub fn bold(name: &str) -> String {
-    format!("{BEGIN}{}{END}", name.replace([BEGIN, END], ""))
+    format!("{BEGIN}{}{END}", not_bold(name))
+}
+
+/// Somebody's text to hand to `tr!` for the same, which makes none of it
+/// bold.
+pub fn not_bold(text: &str) -> String {
+    text.replace([BEGIN, END], "")
 }
 
 impl Line {

@@ -156,6 +156,7 @@ fn history_for_a_group_not_known_yet_waits_for_it() {
         disappearing_timer: None,
         access: Default::default(),
         avatar: String::new(),
+        ended: false,
     };
     e.handle(BackendEvent::GroupUpdated { info });
     let c = chat(&e, &g).expect("listed under Home");

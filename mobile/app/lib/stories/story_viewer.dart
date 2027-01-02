@@ -292,9 +292,9 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
       await model.reply(s, text);
       reply.clear();
       focus.unfocus();
-      _toast('Reply sent');
+      _toast(Pure.chat('stories', 'reply_sent'));
     } catch (e) {
-      _toast('$e');
+      _toast(Pure.chatLine('story_not_replied', {'why': '$e'}));
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -305,9 +305,9 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
     try {
       await model.react(s, emoji);
       focus.unfocus();
-      _toast('Reaction sent');
+      _toast(Pure.chat('stories', 'reaction_sent'));
     } catch (e) {
-      _toast('$e');
+      _toast(Pure.chatLine('story_not_reacted', {'why': '$e'}));
     }
   }
 
@@ -326,17 +326,17 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
           const muted = TextStyle(color: Colors.white70);
           return SafeArea(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
-                child: Text('Views', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: Text(Pure.chat('stories', 'views'), style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
               ),
               if (v['receipts_on'] != true)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
-                  child: Text('Enable view receipts to see who’s viewed your stories.', key: ValueKey('story-views-off'), style: muted),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                  child: Text(Pure.chat('stories', 'views_off'), key: const ValueKey('story-views-off'), style: muted),
                 )
               else if (by.isEmpty)
-                const Padding(padding: EdgeInsets.fromLTRB(20, 8, 20, 24), child: Text('No views yet', key: ValueKey('story-views-none'), style: muted))
+                Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), child: Text(v['label'] as String? ?? '', key: const ValueKey('story-views-none'), style: muted))
               else
                 Flexible(
                   child: ListView(shrinkWrap: true, children: [
@@ -365,7 +365,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
       try {
         await model.delete(s);
       } catch (e) {
-        _toast('$e');
+        _toast(Pure.chatLine('story_not_deleted', {'why': '$e'}));
         return resume('sheet');
       }
       if (!mounted) return;
@@ -439,12 +439,12 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
     return LayoutBuilder(
       builder: (context, c) => Semantics(
         container: true,
-        label: file == null ? null : (s['video'] == true ? 'Video' : Pure.spoken('picture')),
+        label: file == null ? null : (s['video'] == true ? Pure.chat('media', 'video') : Pure.spoken('picture')),
         // Up and down go through them, as the map's stories.
         slider: true,
-        value: '${at + 1}/${list.length}',
-        increasedValue: '${math.min(at + 2, list.length)}/${list.length}',
-        decreasedValue: '${math.max(at, 1)}/${list.length}',
+        value: Pure.chatLine('nth', {'at': at + 1, 'of': list.length}),
+        increasedValue: Pure.chatLine('nth', {'at': math.min(at + 2, list.length), 'of': list.length}),
+        decreasedValue: Pure.chatLine('nth', {'at': math.max(at, 1), 'of': list.length}),
         onIncrease: next,
         onDecrease: previous,
         child: GestureDetector(
@@ -537,14 +537,14 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
               listenable: _video!,
               builder: (context, _) => IconButton(
                 key: const ValueKey('story-mute'),
-                tooltip: _video!.muted ? 'Unmute' : 'Mute',
+                tooltip: Pure.chat('media', _video!.muted ? 'unmute' : 'mute'),
                 icon: Icon(_video!.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white),
                 onPressed: () => _video!.setMuted(!_video!.muted),
               ),
             ),
           IconButton(
             key: const ValueKey('story-close'),
-            tooltip: 'Close',
+            tooltip: Pure.button('close'),
             icon: const Icon(Icons.close_rounded, color: Colors.white),
             onPressed: close,
           ),
@@ -566,7 +566,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
         : Text.rich(
             TextSpan(children: [
               ...emojiSpans(widget.store, widget.store.segmentsOf(cut) ?? pendingSegments(cut), 19),
-              if (more) const TextSpan(text: '...Read more', style: TextStyle(fontWeight: FontWeight.w700)),
+              if (more) TextSpan(text: Pure.chat('stories', 'more_after'), style: const TextStyle(fontWeight: FontWeight.w700)),
             ]),
             key: const ValueKey('story-caption'),
             style: style,
@@ -600,7 +600,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
     if (n <= 0) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Text(n == 1 ? '1 reply' : '$n replies', key: const ValueKey('story-replies'), style: const TextStyle(color: Colors.white70, fontSize: 13)),
+      child: Text(Pure.chatLine('story_replies', {'n': n}), key: const ValueKey('story-replies'), style: const TextStyle(color: Colors.white70, fontSize: 13)),
     );
   }
 
@@ -642,7 +642,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
                   textInputAction: widget.store.enterKey.action,
                   onSubmitted: (_) => _send(),
                   decoration: InputDecoration(
-                    hintText: s['reply_hint'] as String? ?? 'Reply',
+                    hintText: s['reply_hint'] as String? ?? Pure.chat('stories', 'reply'),
                     hintStyle: const TextStyle(color: Colors.white60),
                     filled: true,
                     fillColor: const Color(0x33FFFFFF),
@@ -655,7 +655,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
               if (reply.text.trim().isNotEmpty)
                 IconButton(
                   key: const ValueKey('story-reply-send'),
-                  tooltip: 'Send',
+                  tooltip: Pure.chat('composer', 'send'),
                   icon: sending
                       ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                       : const Icon(Icons.send_rounded, color: Colors.white),
@@ -673,18 +673,22 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
       child: Row(children: [
-        TextButton.icon(
-          key: const ValueKey('story-views'),
-          style: TextButton.styleFrom(foregroundColor: Colors.white),
-          onPressed: _views,
-          icon: const Icon(Icons.visibility_outlined, size: 20),
-          label: Text(v['label'] as String? ?? 'No views yet'),
+        Expanded(
+          // At the two ends, or under each other in large letters.
+          child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            TextButton.icon(
+              key: const ValueKey('story-views'),
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: _views,
+              icon: const Icon(Icons.visibility_outlined, size: 20),
+              label: Text(v['label'] as String? ?? ''),
+            ),
+            _replies(s),
+          ]),
         ),
-        const Spacer(),
-        _replies(s),
         IconButton(
           key: const ValueKey('story-delete'),
-          tooltip: 'Delete',
+          tooltip: Pure.chat('stories', 'delete'),
           icon: const Icon(Icons.delete_outline_rounded, color: Colors.white),
           onPressed: _delete,
         ),
@@ -725,9 +729,9 @@ class _StoryPhotoState extends State<_StoryPhoto> {
   Widget build(BuildContext context) {
     final b = bytes;
     if (b != null) {
-      return Image(image: within(MemoryImage(b), MediaQuery.sizeOf(context), context), key: const ValueKey('story-photo'), fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const _Failed('Couldn’t show this photo'));
+      return Image(image: within(MemoryImage(b), MediaQuery.sizeOf(context), context), key: const ValueKey('story-photo'), fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => _Failed(Pure.chat('stories', 'photo_not_loaded')));
     }
-    return done ? const _Failed('Couldn’t load this photo') : const _Spinner();
+    return done ? _Failed(Pure.chat('stories', 'photo_not_loaded')) : const _Spinner();
   }
 }
 
@@ -775,7 +779,7 @@ class _StoryVideoState extends State<_StoryVideo> {
 
   @override
   Widget build(BuildContext context) {
-    if (failed) return const _Failed('Couldn’t play this video');
+    if (failed) return _Failed(Pure.chat('media', 'not_played'));
     final poster = info?.poster;
     final size = info?.size;
     Widget picture = PlayerView(controller: ctl, poster: poster == null ? null : Image.memory(poster, fit: BoxFit.contain, gaplessPlayback: true));
@@ -786,7 +790,7 @@ class _StoryVideoState extends State<_StoryVideo> {
       if (ctl != null)
         ListenableBuilder(
           listenable: ctl!,
-          builder: (context, _) => ctl!.failed ? const _Failed('Couldn’t play this video') : const SizedBox.shrink(),
+          builder: (context, _) => ctl!.failed ? _Failed(Pure.chat('media', 'not_played')) : const SizedBox.shrink(),
         ),
     ]);
   }
@@ -831,14 +835,14 @@ class StoryQuote extends StatelessWidget {
         onTap: () async {
           final ok = await openStory(context, store, link['author'] as String? ?? '', (link['sent_at'] as num?)?.toInt() ?? 0);
           if (!ok && context.mounted) {
-            ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('This story is no longer available')));
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(Pure.chat('stories', 'gone'))));
           }
         },
         child: Container(
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
           decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(6), border: Border(left: BorderSide(color: Palette.accent, width: 3))),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(link['label'] as String? ?? 'Story', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.header)),
+            Text(link['label'] as String? ?? Pure.chat('stories', 'title'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.header)),
             if (what.isNotEmpty) Text(what, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
           ]),
         ),

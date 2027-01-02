@@ -118,7 +118,7 @@ fn hello_then_in(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_stop_says_why(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
-    for (t, at) in [(Trouble::NoRoom, At::NoRoom), (Trouble::RanOut, At::RanOut), (Trouble::Full, At::Full), (Trouble::Other, At::Failed)] {
+    for (t, at) in [(Trouble::NoRoom, At::NoRoom), (Trouble::NoNumber, At::NoNumber), (Trouble::RanOut, At::RanOut), (Trouble::Full, At::Full), (Trouble::Other, At::Failed)] {
         view.update(cx, |v, cx| v.stopped(t, cx));
         cx.run_until_parked();
         view.read_with(cx, |v, _| assert_eq!(v.at, at));

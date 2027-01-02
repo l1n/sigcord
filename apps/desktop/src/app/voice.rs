@@ -381,8 +381,9 @@ impl GuildApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_voice(key.clone(), path.clone(), ms, readable, of.clone(), cx)))
             });
         div()
+            .debug_selector(|| "box-voice".into())
             .mt_1()
-            .w(px(360.))
+            .w(px(self.in_message(360.)))
             .h(px(56.))
             .px_3()
             .rounded(px(28.))
@@ -471,7 +472,8 @@ impl GuildApp {
     /// picture or video we can't play shows as one.
     pub(super) fn render_gif(&mut self, id: usize, src: AttSrc, cx: &mut Context<Self>) -> AnyElement {
         if let AttSrc::Remote(a) = &src {
-            let played = if src.looks_like_image() { self.render_gif_image(id, a.clone(), cx) } else { self.render_gif_video(id, a.clone(), cx) };
+            let max = self.picture_most(guild_core::media::Kind::Gif);
+            let played = if src.looks_like_image() { self.render_gif_image(id, a.clone(), max, cx) } else { self.render_gif_video(id, a.clone(), max, cx) };
             if let Some(el) = played {
                 return el;
             }

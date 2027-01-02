@@ -1,49 +1,15 @@
 diff -ruN a/protobuf/SignalService.proto b/protobuf/SignalService.proto
 --- a/protobuf/SignalService.proto
 +++ b/protobuf/SignalService.proto
-@@ -325,6 +325,7 @@
-     repeated PostalAddress address = 5;
-     optional Avatar avatar = 6;
-     optional string organization = 7;
-+    optional bytes aciBinary = 8; // sigcord: 16-byte UUID, Signal's own since 2026
+@@ -257,6 +257,8 @@
+     repeated BodyRange bodyRanges = 6;
+     optional Type type = 7;
+     optional bytes authorAciBinary = 8; // 16-byte UUID
++    // sigcord: a private reply's (../SIGCORD-PATCH.md).
++    optional bytes groupId = 9;
    }
  
-   message Sticker {
-@@ -579,10 +580,31 @@
-   }
- 
-   message Blocked {
--    repeated string numbers = 1;
-+    repeated string numbers = 1; // deprecated: this field will be removed in a future release.
-     repeated string acis = 3;
--    repeated bytes groupIds = 2;
--    repeated bytes acisBinary = 4; // 16-byte UUID
-+    repeated bytes groupIds = 2; // deprecated: this field will be removed in a future release.
-+    repeated bytes acisBinary = 4; // deprecated: this field will be removed in a future release.
-+
-+    // sigcord: from here on as in Signal's own file, which has had it since
-+    // late 2026.
-+    message BlockedE164 {
-+      optional string e164 = 1;
-+      optional uint64 timestamp = 2;
-+    }
-+
-+    message BlockedAci {
-+      optional bytes aciBinary = 1; // 16-byte UUID
-+      optional uint64 timestamp = 2;
-+    }
-+
-+    message BlockedGroup {
-+      optional bytes groupId = 1;
-+      optional uint64 timestamp = 2;
-+    }
-+
-+    repeated BlockedE164 blockedE164s = 5;
-+    repeated BlockedAci blockedAcis = 6;
-+    repeated BlockedGroup blockedGroups = 7;
-   }
- 
-   message Request {
+   message Contact {
 diff -ruN a/src/account_manager.rs b/src/account_manager.rs
 --- a/src/account_manager.rs
 +++ b/src/account_manager.rs
@@ -58,7 +24,7 @@ diff -ruN a/src/account_manager.rs b/src/account_manager.rs
  use crate::websocket::registration::CaptchaAttributes;
  use crate::websocket::{self, SignalWebSocket};
  
-@@ -631,16 +629,6 @@
+@@ -632,16 +630,6 @@
              .await?)
      }
  
@@ -130,7 +96,37 @@ diff -ruN a/src/block_list.rs b/src/block_list.rs
 diff -ruN a/src/cipher.rs b/src/cipher.rs
 --- a/src/cipher.rs
 +++ b/src/cipher.rs
-@@ -392,20 +392,10 @@
+@@ -133,12 +133,15 @@
+         .await
+     }
+ 
+-    pub(crate) async fn delete_stale_session(
+-        &self,
++    // sigcord: archived, where upstream deletes it (`delete_stale_session`):
++    // what the device sent before still opens.
++    pub(crate) async fn archive_stale_session(
++        &mut self,
+         address: &ProtocolAddress,
+         sent_to: Option<u32>,
+     ) -> Result<(), SignalProtocolError> {
+-        let _step = self.session_lock.step().await;
++        let session_lock = self.session_lock.clone();
++        let _step = session_lock.step().await;
+         let current = self
+             .protocol_store
+             .load_session(address)
+@@ -150,9 +153,7 @@
+                 return Ok(());
+             }
+         }
+-        self.protocol_store
+-            .delete_service_addr_device_session(address)
+-            .await?;
++        self.protocol_store.archive_session(address).await?;
+         Ok(())
+     }
+ 
+@@ -464,20 +465,10 @@
                  .await?
                  .plaintext;
  
@@ -155,8 +151,8 @@ diff -ruN a/src/cipher.rs b/src/cipher.rs
                  DecryptedPayload {
                      data,
                      sender: source_service_id,
-@@ -457,20 +447,10 @@
-                 .as_slice()
+@@ -528,20 +519,10 @@
+                 .await?
                  .to_vec();
  
 -                let session_record = self
@@ -180,7 +176,7 @@ diff -ruN a/src/cipher.rs b/src/cipher.rs
                  DecryptedPayload {
                      data,
                      sender: source_service_id,
-@@ -547,7 +527,9 @@
+@@ -618,7 +599,9 @@
              },
          };
  
@@ -191,7 +187,7 @@ diff -ruN a/src/cipher.rs b/src/cipher.rs
          let pni_verified = if let Some(msg) = &message.pni_signature_message {
              self.verify_pni_signature(parts.sender, parts.sender_device, msg)
                  .await
-@@ -696,23 +678,6 @@
+@@ -763,23 +746,6 @@
      }
  }
  
@@ -299,7 +295,7 @@ diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
  #[derive(derive_more::Debug)]
  pub struct NewDeviceRegistration {
      pub phone_number: libsignal_core::E164,
-@@ -173,19 +166,17 @@
+@@ -173,19 +166,25 @@
      pub read_receipts: Option<bool>,
  }
  
@@ -312,6 +308,14 @@ diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
 -    pni_store: &mut Pni,
 +/// sigcord: what the phone sent on scanning a code, for [`link_device`].
 +pub struct Scanned(ProvisioningStep);
++
++impl Scanned {
++    /// sigcord: for a test to say what the phone sent.
++    #[doc(hidden)]
++    pub fn made_up(message: ProvisionMessage) -> Self {
++        Self(ProvisioningStep::Message(message))
++    }
++}
 +
 +/// sigcord: the first half of [`link_device`], on its own so several codes
 +/// can wait at once (see SIGCORD-PATCH.md). Gets a code from Signal, hands
@@ -328,7 +332,7 @@ diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
      // open a websocket without authentication, to receive a tsurl://
      let ws = push_service
          .ws(
-@@ -196,9 +187,6 @@
+@@ -196,9 +195,6 @@
          )
          .await?;
  
@@ -338,7 +342,7 @@ diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
      let provisioning_pipe = ProvisioningPipe::from_socket(ws, csprng);
      let provision_stream = provisioning_pipe.stream();
      pin_mut!(provision_stream);
-@@ -208,19 +196,39 @@
+@@ -208,19 +204,43 @@
          .await
          .ok_or(ProvisioningError::MissingUrl)??
      {
@@ -383,10 +387,14 @@ diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
 +    let pni_registration_id = generate_registration_id(csprng);
 +
 +    if let ProvisioningStep::Message(message) = scanned.0 {
++        // sigcord: first, as without one the keys below are missing too.
++        if message.number.is_none() {
++            return Err(ProvisioningError::MissingPhoneNumber);
++        }
          let aci_public_key = PublicKey::deserialize(
              &message
                  .aci_identity_key_public
-@@ -385,28 +393,22 @@
+@@ -385,28 +405,22 @@
              )
              .await?;
  
@@ -535,7 +543,7 @@ diff -ruN a/src/push_service/mod.rs b/src/push_service/mod.rs
 diff -ruN a/src/sender.rs b/src/sender.rs
 --- a/src/sender.rs
 +++ b/src/sender.rs
-@@ -238,37 +238,14 @@
+@@ -240,37 +240,14 @@
              crate::attachment_cipher::encrypt_in_place(iv, key, &mut contents)
          });
  
@@ -575,7 +583,7 @@ diff -ruN a/src/sender.rs b/src/sender.rs
              file_name: spec.file_name,
              flags: Some(
                  if spec.voice_note == Some(true) {
-@@ -291,14 +268,52 @@
+@@ -293,14 +270,52 @@
                      .expect("unix epoch in the past")
                      .as_millis() as u64,
              ),
@@ -632,7 +640,7 @@ diff -ruN a/src/sender.rs b/src/sender.rs
      /// Upload contact details to the CDN
      ///
      /// Returns attachment ID and the attachment digest
-@@ -681,13 +696,15 @@
+@@ -692,14 +707,16 @@
                  },
                  Err(ServiceError::MismatchedDevicesException(ref m)) => {
                      tracing::debug!("{:?}", m);
@@ -644,13 +652,14 @@ diff -ruN a/src/sender.rs b/src/sender.rs
 +                            "archiving session with device {}",
                              extra_device_id
                          );
+                         let _step = session_lock.step().await;
                          self.protocol_store
 -                            .delete_service_addr_device_session(
 +                            .archive_session(
                                  &recipient
                                      .to_protocol_address(*extra_device_id)?,
                              )
-@@ -731,11 +748,11 @@
+@@ -733,11 +750,11 @@
                      tracing::debug!("{:?}", m);
                      for extra_device_id in &m.stale_devices {
                          tracing::debug!(
@@ -658,13 +667,13 @@ diff -ruN a/src/sender.rs b/src/sender.rs
 +                            "archiving session with device {}",
                              extra_device_id
                          );
-                         self.protocol_store
--                            .delete_service_addr_device_session(
-+                            .archive_session(
+                         self.cipher
+-                            .delete_stale_session(
++                            .archive_stale_session(
                                  &recipient
                                      .to_protocol_address(*extra_device_id)?,
-                             )
-@@ -937,9 +954,10 @@
+                                 registration_ids.get(extra_device_id).copied(),
+@@ -940,9 +957,10 @@
      ) -> Result<Option<EncryptedMessages>, MessageSenderError> {
          let mut messages = vec![];
  
@@ -676,23 +685,32 @@ diff -ruN a/src/sender.rs b/src/sender.rs
              .await?
              .into_iter()
              .collect();
-@@ -1056,11 +1074,13 @@
+diff -ruN a/src/session_lock.rs b/src/session_lock.rs
+--- a/src/session_lock.rs
++++ b/src/session_lock.rs
+@@ -437,16 +437,17 @@
+     }
  
-         // establish a session with the recipient/device if necessary
-         // no need to establish a session with ourselves (and our own current device)
--        if self
-+        // sigcord: or if none in its record is active. The new one goes beside
-+        // those archived, which still open what's on its way; the caller
-+        // deleted them all to make room for it.
-+        if !self
-             .protocol_store
--            .load_session(&recipient_protocol_address)
-+            .has_usable_session(&recipient_protocol_address)
-             .await?
--            .is_none()
-         {
-             info!(
-                 "establishing new session with {}",
+     #[tokio::test]
+-    async fn only_the_registration_sent_to_is_deleted_as_stale() {
+-        let (store, cipher, ..) = alice_and_bob().await;
++    // sigcord: archived, not deleted.
++    async fn only_the_registration_sent_to_is_archived_as_stale() {
++        let (store, mut cipher, ..) = alice_and_bob().await;
+         let bob = address(BOB);
+         for (sent_to, kept) in [(BOB + 1, true), (BOB, false)] {
+             cipher
+-                .delete_stale_session(&bob, Some(sent_to))
++                .archive_stale_session(&bob, Some(sent_to))
+                 .await
+                 .unwrap();
+-            let session = store.load_session(&bob).await.unwrap();
+-            assert_eq!(session.is_some(), kept);
++            assert!(store.load_session(&bob).await.unwrap().is_some());
++            assert_eq!(cipher.has_usable_session(&bob).await.unwrap(), kept);
+         }
+     }
+ }
 diff -ruN a/src/session_store.rs b/src/session_store.rs
 --- a/src/session_store.rs
 +++ b/src/session_store.rs
@@ -768,7 +786,25 @@ diff -ruN a/src/session_store.rs b/src/session_store.rs
 diff -ruN a/src/websocket/account.rs b/src/websocket/account.rs
 --- a/src/websocket/account.rs
 +++ b/src/websocket/account.rs
-@@ -241,23 +241,12 @@
+@@ -101,6 +101,9 @@
+     pub profiles_v2: bool,
+     #[serde(default)]
+     pub username_change_sync_message: bool,
++    // sigcord:
++    #[serde(default)]
++    pub reply_privately: bool,
+ }
+ 
+ impl Default for DeviceCapabilities {
+@@ -112,6 +115,7 @@
+             spqr: true,
+             profiles_v2: false,
+             username_change_sync_message: false,
++            reply_privately: false,
+         }
+     }
+ }
+@@ -229,23 +233,12 @@
          }
      }
  
@@ -796,3 +832,26 @@ diff -ruN a/src/websocket/account.rs b/src/websocket/account.rs
      pub async fn set_device_capabilities(
          &mut self,
          capabilities: &DeviceCapabilities,
+@@ -259,21 +252,7 @@
+         Ok(())
+     }
+ 
+-    /// Unregister and delete the account from Signal servers.
+-    ///
+-    /// This permanently deletes the account and all associated data (groups, contacts, messages).
+-    /// After calling this, the phone number can be re-registered with a fresh account.
+-    ///
+-    /// CAUTION: This is irreversible. All account data will be lost.
+-    pub async fn unregister_account(&mut self) -> Result<(), ServiceError> {
+-        self.http_request(Method::DELETE, "/v1/accounts/me")?
+-            .send()
+-            .await?
+-            .service_error_for_status()
+-            .await?;
+-
+-        Ok(())
+-    }
++    // sigcord: no `unregister_account` (`DELETE /v1/accounts/me`) either.
+ }
+ 
+ #[cfg(test)]

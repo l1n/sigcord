@@ -3,7 +3,7 @@
 //! by where its glyphs are, from the left: the end of an Arabic sentence
 //! came first. Here it's cut as it's read, and each row is shaped by itself.
 
-use super::{FontRun, LineLayout, LineWrapper, ShapedGlyphs, ShapedRun, WrapBoundary};
+use super::{FontRun, LineLayout, LineWrapper, ShapedGlyph, ShapedGlyphs, ShapedRun, WrapBoundary};
 use crate::{Pixels, PlatformTextSystem, px};
 use smallvec::SmallVec;
 
@@ -13,6 +13,25 @@ fn right_to_left(c: char) -> bool {
 
 pub(super) fn any(text: &str) -> bool {
     text.bytes().any(|b| b >= 0xd6) && text.chars().any(right_to_left)
+}
+
+/// The glyphs of a shaped line as they stand, from the left, which is how
+/// everything that reads them takes them. macOS and Windows give them so;
+/// cosmic-text, which shapes Linux's, lays a line that starts at the right
+/// from there, each glyph left of the one before.
+pub(super) fn from_the_left(layout: &mut LineLayout) {
+    let x = |g: Option<&ShapedGlyph>| g.map(|g| g.position.x);
+    let first = x(layout.runs.first().and_then(|r| r.glyphs.first()));
+    let last = x(layout.runs.last().and_then(|r| r.glyphs.last()));
+    if first <= last {
+        return;
+    }
+    layout.runs.reverse();
+    for run in &mut layout.runs {
+        let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
+        glyphs.reverse();
+        run.glyphs = ShapedGlyphs::from_vec(glyphs);
+    }
 }
 
 /// Whether its first letter says it starts at the right; what's marked as a
@@ -159,7 +178,8 @@ pub(super) fn rows(
         if fonts.is_empty() {
             continue;
         }
-        let shaped = system.layout_line(&format!("{before}{row}"), whole.font_size, &fonts);
+        let mut shaped = system.layout_line(&format!("{before}{row}"), whole.font_size, &fonts);
+        from_the_left(&mut shaped);
         let first = layout.runs.len();
         for run in shaped.runs {
             let mut glyphs = run.glyphs.into_vec();

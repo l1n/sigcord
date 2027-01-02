@@ -54,21 +54,63 @@ that's building is skipped):
    ones, `target-signal/debug` and `target-ffi`'s release profiles, which
    `./dev install` and `./dev apk` keep current and which are slow to
    rebuild; `target-signal` and `target-ffi` are never deleted whole.
-3. **Old incremental caches and Flutter configurations**, past the newest,
-   and published Mac zips past the newest three (49 had piled up, 3.6 GB).
+3. **Old incremental caches and Flutter configurations**, past the newest.
 4. **Idle worktrees**: where nothing was built or committed for
    `SG_IDLE_HOURS` (24), their caches go, but for `target-signal` and
-   `target-ffi`, which get only 1 to 3. Never main's. A worktree with a
+   `target-ffi`, which get only 1 to 3. A finished one's go after half an
+   hour: it has commits, main has them all, and nothing in it is
+   uncommitted. Never main's. A worktree with a
    build running or waiting, or a process working in it, isn't idle.
+5. **All of it together** stays under `SG_CACHES_GB` (150), a block that
+   clones share counted once. Not a number of worktrees: a clone costs
+   nothing until its worktree builds, and then 10 to 40 GB in a day, so
+   six worktrees can be 20 GB or 200. Past the limit, superseded copies go
+   after an hour instead of two days, those of the checkout that holds
+   most first; then the caches of the worktree idle longest, an hour at
+   least, and so on until it fits. What's in use stays, so the limit can
+   be passed while many work at once; the gate's floor still holds then.
+   With less than `SG_ROOM_GB` (40) free on the disk, whoever took it, the
+   limit is lower by what's missing.
+
+A worktree that's kept for later is left alone by all of these: `git
+worktree lock --reason paused ../sg-wt/NAME`, and `unlock` to go on with it.
+So is any with a build or a shell in it, or a program of its own running.
+
+Whatever a rule says, `Sweep.delete` only takes what's in a cache folder of
+one of our checkouts, by its real path, so not through a link that leads
+elsewhere. Nothing in `build/` (the APKs) or `target-signal/update/` (the
+Mac app and its zips) ever goes, nor a folder that holds them. The zips,
+86 MB each, have a rule where they're made: once `./dev publish` has posted
+one, `publish-update.sh --published` deletes all but the newest three.
 
 Ages come from build times. This volume sets a file's access time only on
 the first read after a write, so there's no cheap record of last use;
 deleting something still wanted costs a rebuild, hence the margins.
 
-It runs by itself: after every build, on that build's checkout; when a
-build can't fit, on everything, and harder when nothing else will make
-room (The gate); and at most hourly after a build, rule 4 on every
-worktree. `./dev worktree rm` runs it too.
+**A build only ever sweeps its own checkout** (`disk.py after-build`): the
+last build's objects at once, since looking for them takes a second and
+they're what an edit loop leaves most of, and rules 1 to 3 at most every
+ten minutes. Rules 4 and 5 over everything are `./dev prune --whole-disk`,
+which is asked for in one place, by what queues the agents' builds, with
+`--if-due`: hourly, or every ten minutes while the disk is short. On
+2027-01-01 five agents' builds took 15 GB in a quarter of an hour. Only
+main's copy of the script does it for real. The first draft ran after any
+build in any worktree, and so an uncommitted one, in one worktree, swept
+everybody's.
+
+When a build can't fit, the gate sweeps everything by rules 1 to 4, and
+harder when nothing else will make room (The gate). `./dev prune` and
+`./dev worktree rm` sweep by 1 to 4 too. With `--dry-run` it says what would
+go from each checkout, and with `--whole-disk` also why the others stay.
+
+What goes is written down before it's deleted, with the time, the command
+that asked, the folder and how much: `~/.config/sigcord/notes/sweeps.log`
+(or `SG_SWEEP_LOG`), or main's `build/gate/sweeps.log` without that folder.
+If it can't be written, nothing goes. The newest 300 KB are kept. What
+went for others' sake, because a build didn't fit or all caches together
+were too many, has that reason in its line, and the next build in the
+checkout that lost it prints it once: otherwise nobody there would know why
+it compiles everything again.
 
 ### The gate (`scripts/gate.py`)
 
@@ -138,7 +180,32 @@ process.
   used to compile all of our own crates and test binaries again, and store
   them again: 5 to 8 GB and most of the time of a first `test-all`. Now a
   file that's the same as in the checkouts its caches came from gets their
-  time; one that differs keeps the new one, and what uses it rebuilds.
+  time; one that differs keeps the new one, and what uses it rebuilds. A
+  folder with the same names in it gets its time too: `guild-core-base`'s
+  build script watches `words/`, and everything stands on that crate.
+* **A cloned build goes by its own worktree's files.** Cargo notes the files
+  a crate was built from, and those outside the crate's folder (`#[path =
+  "../…"]`, an asset in `include_bytes!`) with their whole path: the other
+  checkout's. An edit to this one's went unseen. They're rewritten to this
+  worktree's, and a crate with the other's path compiled into it
+  (`env!("CARGO_MANIFEST_DIR")`, in tests that read their own sources) is
+  built again.
+* **main builds after a merge** (`./dev warm`). A clone is as good as what
+  it's cloned from. Since GitHub runs the tests, nothing built in main any
+  more, so each new worktree began with everything merged since main's last
+  build, 12 minutes of it. `warm` builds what `test-all` and `./dev shot`
+  run and runs none of it, one group after the other and not on battery.
+  Nobody waits for it, so it goes last (`gate.py --last`): behind every
+  build that waits, whenever that one came, and it asks again for each step
+  (core, the desktop's tests, the app, mobile). It held a place for 23
+  minutes on 2027-01-02 while four builds waited.
+  It isn't enough by itself. Measured 2027-01-01, `warm core desktop` as a
+  new worktree's first build, before folders kept their times: cloned from a
+  warm checkout 42 crates in 20.8 min (load 122 falling to 25), from main as
+  it was 94 crates in 20.6 min (load 50 falling to 7). What takes the time is
+  GPUI and our own crates, and both built those: to the desktop's workspace
+  they're outside its folder, so their ids in cargo go by the whole path, and
+  a clone in another folder finds none of them.
 * `rm` frees everything the worktree held alone, then sweeps.
 
 ### The edit loop

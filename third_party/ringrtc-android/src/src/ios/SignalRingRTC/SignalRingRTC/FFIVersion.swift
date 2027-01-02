@@ -18,5 +18,5 @@ internal import RingRTCFfi
 // this function gets inlined into setUpRingRTCLogging, so the reference shows up in Logging.o, not
 // FFIVersion.o.
 func checkFFIVersion() {
-    ringrtcVersion_2_78_1()
+    ringrtcVersion_2_78_2()
 }

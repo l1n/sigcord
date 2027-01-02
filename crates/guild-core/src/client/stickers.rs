@@ -234,12 +234,12 @@ impl Client {
         let id = pack_id.to_string();
         self.edit(server, move |m| {
             if m.emoji.iter().any(|e| e.pack.pack_id == id) {
-                return Err(ClientError::Invalid(word!("that pack holds this server's emoji: remove them instead").into()));
+                return Err(ClientError::Invalid(word!("That pack holds this server's emoji: remove them instead.").into()));
             }
             let before = m.sticker_packs.len();
             m.sticker_packs.retain(|p| p.pack.pack_id != id);
             if m.sticker_packs.len() == before {
-                return Err(ClientError::Invalid(word!("that pack isn't in this server's stickers").into()));
+                return Err(ClientError::Invalid(refusals::NOT_OUR_PACK.into()));
             }
             Ok(())
         })
@@ -251,7 +251,7 @@ impl Client {
     pub async fn move_sticker_pack(&self, server: &ServerId, pack_id: &str, to: usize) -> CResult<()> {
         let id = pack_id.to_string();
         self.edit(server, move |m| {
-            let from = m.sticker_packs.iter().position(|p| p.pack.pack_id == id).ok_or_else(|| ClientError::Invalid(word!("that pack isn't in this server's stickers").into()))?;
+            let from = m.sticker_packs.iter().position(|p| p.pack.pack_id == id).ok_or_else(|| ClientError::Invalid(refusals::NOT_OUR_PACK.into()))?;
             let p = m.sticker_packs.remove(from);
             let to = to.min(m.sticker_packs.len());
             m.sticker_packs.insert(to, p);

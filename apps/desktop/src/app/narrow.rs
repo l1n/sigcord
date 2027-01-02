@@ -1,19 +1,18 @@
 //! A window narrower than its parts, zoomed in or just small
 //! (docs/design/zoom.md, A narrow window). A chat keeps the width its
-//! header, pictures and cards need, and what doesn't fit beside it gives
-//! way: first a thread, which takes the chat's place, and what a search
-//! found, over it; then the member list, put away till its button (or
-//! Ctrl/⌘+U) brings it over the chat; then the channels, which take turns
-//! with the chat, as on a phone: a button in its header, or the server in
-//! the rail, brings them. Before any of them gives way it's as narrow as it
-//! can be made by hand (pane_handle.rs).
+//! header needs, and what doesn't fit beside it gives way: first a thread,
+//! which takes the chat's place, and what a search found, over it; then the
+//! member list, put away till its button (or Ctrl/⌘+U) brings it over the
+//! chat; then the channels, which take turns with the chat, as on a phone: a
+//! button in its header, or the server in the rail, brings them. Before any
+//! of them gives way it's as narrow as it can be made by hand
+//! (pane_handle.rs). What's in a message is made to fit (`in_message`).
 
 use super::*;
+use guild_core::media::Kind;
 use guild_core::pane_width::{share, Pane, Picked};
 
 const RAIL: f32 = 72.;
-/// What a search found.
-const FOUND: f32 = 420.;
 /// The chat's, at least, with anything beside it.
 const CHAT: f32 = 440.;
 /// What a chat's header needs for its buttons and the search box. The
@@ -21,6 +20,12 @@ const CHAT: f32 = 440.;
 const HEADER: f32 = 560.;
 /// And for a word or two of the topic beside them.
 const TOPIC: f32 = 640.;
+/// What a message has beside what's in it: whose it is, and its edges.
+const BESIDE: f32 = 80.;
+/// And a card's own (chat_style/cards.rs).
+const ON_CARD: f32 = 24.;
+/// A GIF's star, beside it (gifs.rs).
+const STAR: f32 = 32.;
 
 /// What stands at the right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,12 +36,11 @@ pub(super) enum Side {
 }
 
 impl Side {
-    /// With a handle to change how wide it is.
-    fn pane(self) -> Option<Pane> {
+    fn pane(self) -> Pane {
         match self {
-            Side::Members => Some(Pane::Members),
-            Side::Search => None,
-            Side::Thread => Some(Pane::Thread),
+            Side::Members => Pane::Members,
+            Side::Search => Pane::Search,
+            Side::Thread => Pane::Thread,
         }
     }
 }
@@ -87,7 +91,7 @@ impl GuildApp {
     /// none if there isn't room for them.
     fn widths(&self, side: Option<Side>, picked: Picked) -> Option<[f32; 2]> {
         let of = |p: Pane| (p.least(), picked.of(p));
-        let side = side.map_or((0., 0.), |s| s.pane().map_or((FOUND, FOUND), of));
+        let side = side.map_or((0., 0.), |s| of(s.pane()));
         share(self.window_width() - RAIL - CHAT, [of(Pane::Channels), side])
     }
 
@@ -117,7 +121,7 @@ impl GuildApp {
         px(match (self.widths(Some(side), picked), side) {
             (Some([_, wide]), _) => wide,
             (None, Side::Thread) => room(),
-            (None, _) => side.pane().map_or(FOUND, |p| picked.of(p)).min(room()),
+            (None, _) => picked.of(side.pane()).min(room()),
         })
     }
 
@@ -209,6 +213,9 @@ impl GuildApp {
     pub(super) fn show_channels(&mut self, on: bool, cx: &mut Context<Self>) {
         self.nav.narrow.put_away();
         self.nav.narrow.channels = (on && !self.beside(None)).then(|| self.here());
+        if !on {
+            self.notification_seen(cx);
+        }
         cx.notify();
     }
 
@@ -232,7 +239,7 @@ impl GuildApp {
 
     /// What changes how wide `side` is, where it's beside the chat.
     pub(super) fn side_handle(&self, side: Side, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        side.pane().filter(|_| self.beside(Some(side))).map(|p| self.pane_handle(p, window, cx))
+        self.beside(Some(side)).then(|| self.pane_handle(side.pane(), window, cx))
     }
 
     /// The chat header's way back to them.
@@ -249,6 +256,32 @@ impl GuildApp {
     /// How wide what's in the chat's place is drawn.
     pub(super) fn width_there(&self) -> f32 {
         self.nav.narrow.chat.unwrap_or_else(|| self.room())
+    }
+
+    /// How wide a box in the message being drawn is: `wide`, or what a
+    /// narrow chat or thread has for it. In pixels, not `max_w_full`: a
+    /// picture's height follows its width.
+    pub(super) fn in_message(&self, wide: f32) -> f32 {
+        let (pane, more) = match self.in_thread {
+            // (1: the line at its left.)
+            Some(_) => (self.side_width(Side::Thread).into(), 1.),
+            None => (self.width_there(), if self.styles.row.is_some() { ON_CARD } else { 0. }),
+        };
+        wide.min((pane - BESIDE - more).max(0.))
+    }
+
+    /// The most a picture or a player of `kind` takes there. One that's on
+    /// its way asks here too, so the chat doesn't jump as it comes.
+    pub(super) fn picture_most(&self, kind: Kind) -> (f32, f32) {
+        let (w, h) = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
+        let star = if kind == Kind::Gif { STAR } else { 0. };
+        (self.in_message(w + star) - star, h)
+    }
+
+    /// The same in a link's card, whose bar and edges take 32 (embed.rs).
+    pub(super) fn card_picture_most(&self) -> (f32, f32) {
+        let (w, h) = embed::EMBED_IMAGE_MAX;
+        (self.in_message(w + 32.) - 32., h)
     }
 
     /// The chat's header has less than its buttons and the search box take.

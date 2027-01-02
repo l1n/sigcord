@@ -945,6 +945,8 @@ impl LineLayoutCache {
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);
+            // sigcord: both_ways.rs.
+            both_ways::from_the_left(&mut layout);
 
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);

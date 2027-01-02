@@ -47,6 +47,15 @@ it isn't writing. What it hands on doesn't wait for that; its caller works on
 it beside `settle`, and presage takes in no new envelope until both are done
 (`hold_messages`, in the vendored presage).
 
+Since January 2027 libsignal-service has a lock of its own (`SessionLock`,
+one per account loaded), for as long as it loads, steps and stores a
+session, never across the network. We keep ours beside it: retry.rs and
+stories.rs work on sessions themselves, two backends may have one database,
+and the transaction an envelope is opened in must not begin while a send
+waits for the database. Ours is always taken first. Theirs is only ever
+taken by who has ours, so nobody waits for it, and the two can't wait for
+each other.
+
 **Until core has saved it** (`unsaved.rs`, `unsaved_tests.rs`; presage's
 `store/journal.rs` and `manager/again.rs`; core's `client/saving.rs` and
 `engine/saving.rs`). Decrypting a message moves its session on, so its
@@ -181,14 +190,14 @@ test that has sixty waiting when we link:
 - Writing. With no active session it deleted the record ("potential session
   corruption") to start again, and with it what opens the messages on their
   way. Signal-Android (`SignalServiceMessageSender`) starts a new session in
-  the same record. So do we. And it deleted a stale or gone device's record,
-  where Signal's apps archive it.
+  the same record. So do we, and since January 2027 libsignal-service itself.
+  It also deletes a stale or gone device's record. Signal's apps archive it,
+  and so do we.
 
 The deletion did two things we still need. A damaged session, which
 libsignal reads but can't write with, was gone after one send: now the new
 session takes its place at once, and the damaged one is among the archived,
-of which libsignal keeps the last three. (Should the new one be no use either,
-the deletion is still there.) And a device that's been unlinked was
+of which libsignal keeps the last three. And a device that's been unlinked was
 forgotten: libsignal-service writes to every device with a record, fetched
 keys for one that has none, and failed the whole send. Signal's apps write
 only to devices with an active session, and the server names any that are

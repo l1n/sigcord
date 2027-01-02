@@ -169,7 +169,7 @@ void main() {
     await goes('s/foo');
     store.setReply(g.shown.first);
     await goes('+:tada:');
-    expect(g.sent('start_text').last['reply_to'], {'author': 'ada', 'sent_at': _at});
+    expect(g.sent('start_text').last['reply_to'], {'group': 'g1', 'author': 'ada', 'sent_at': _at});
     expect(g.sent('run_command'), hasLength(1));
     await tester.pumpWidget(const SizedBox());
   });

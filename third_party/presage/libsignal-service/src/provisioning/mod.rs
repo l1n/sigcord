@@ -169,6 +169,14 @@ pub struct NewDeviceRegistration {
 /// sigcord: what the phone sent on scanning a code, for [`link_device`].
 pub struct Scanned(ProvisioningStep);
 
+impl Scanned {
+    /// sigcord: for a test to say what the phone sent.
+    #[doc(hidden)]
+    pub fn made_up(message: ProvisionMessage) -> Self {
+        Self(ProvisioningStep::Message(message))
+    }
+}
+
 /// sigcord: the first half of [`link_device`], on its own so several codes
 /// can wait at once (see SIGCORD-PATCH.md). Gets a code from Signal, hands
 /// its URL to `on_url`, and waits for the phone to scan it.
@@ -229,6 +237,10 @@ pub async fn link_device<
     let pni_registration_id = generate_registration_id(csprng);
 
     if let ProvisioningStep::Message(message) = scanned.0 {
+        // sigcord: first, as without one the keys below are missing too.
+        if message.number.is_none() {
+            return Err(ProvisioningError::MissingPhoneNumber);
+        }
         let aci_public_key = PublicKey::deserialize(
             &message
                 .aci_identity_key_public

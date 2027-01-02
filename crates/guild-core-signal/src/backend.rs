@@ -83,6 +83,9 @@ pub struct GroupInfo {
     /// changes when the photo does. [`Backend::group_avatar`] gets it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub avatar: String,
+    /// An admin ended the group, for good (docs/design/ended-groups.md).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
 }
 
 /// Who may do something in a Signal group: Signal's "Only admins" or "All
@@ -352,6 +355,10 @@ pub struct Quote {
     /// Mentions and formatting in `text`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<crate::rich::BodyRange>,
+    /// The chat it's from, if that isn't the message's own: a private reply
+    /// to what someone wrote in a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupId>,
 }
 
 /// Something that happened on Signal.
@@ -408,6 +415,9 @@ pub enum BackendEvent {
     GroupUpdated { info: GroupInfo },
     /// We were removed from, or left, a group.
     GroupLeft { group: GroupId },
+    /// The message that told us an admin ended the group (`GroupInfo::ended`)
+    /// went at `at`, by Signal's clock. After its [`BackendEvent::GroupUpdated`].
+    GroupEnded { group: GroupId, at: u64 },
     Contact { contact: Contact },
     /// The backend lost or regained its connection.
     Connection { connected: bool },
@@ -841,11 +851,11 @@ impl BackendError {
             BackendError::Other(why) => why.clone(),
             BackendError::Cancelled => tr!("cancelled", in "why something didn't happen").into(),
             BackendError::Challenge(c) => c.text().into(),
-            BackendError::Unreachable => tr!("can't reach Signal's file servers on this network").into(),
-            BackendError::RateLimited { .. } => tr!("Signal is limiting how fast this device sends").into(),
+            BackendError::Unreachable => tr!("Signal's file servers can't be reached on this network.").into(),
+            BackendError::RateLimited { .. } => tr!("Signal is limiting how fast this device sends.").into(),
             BackendError::Full => crate::at_rest::words::full(crate::at_rest::words::Os::here()),
-            BackendError::Conflict => tr!("someone else changed the Signal group at the same moment").into(),
-            BackendError::WrongFile => tr!("it isn't the file that was sent", in "why a photo or file couldn't be downloaded").into(),
+            BackendError::Conflict => tr!("Someone else changed the Signal group at the same moment.").into(),
+            BackendError::WrongFile => tr!("It isn't the file that was sent.", in "why a photo or file couldn't be downloaded").into(),
         }
     }
 }

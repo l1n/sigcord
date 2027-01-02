@@ -57,7 +57,7 @@ impl FriendMap {
     /// those installed in our Signal.
     pub fn set_burst_quick(&mut self, art: Vec<Art>, packs: BTreeSet<PackRef>) -> Result<Vec<Out>, String> {
         if art.len() > QUICK_MOST {
-            return Err(tr_n!(n = QUICK_MOST, "the wheel holds {n}", in "how many emoji and stickers fit in a ring"));
+            return Err(tr_n!(n = QUICK_MOST, "The wheel holds {n}.", in "how many emoji and stickers fit in a ring"));
         }
         for a in &art {
             check(a, &packs)?;
@@ -73,8 +73,8 @@ impl FriendMap {
 /// Whether a burst can be of this: one emoji, or a sticker of a pack of ours.
 pub fn check(a: &Art, packs: &BTreeSet<PackRef>) -> Result<(), String> {
     match a {
-        Art::Emoji(e) if !is_emoji(e) => Err(tr!("that isn't one emoji").into()),
-        Art::Sticker(s) if !packs.contains(&s.pack) => Err(tr!("add its pack to your stickers first").into()),
+        Art::Emoji(e) if !is_emoji(e) => Err(tr!("That isn't one emoji.").into()),
+        Art::Sticker(s) if !packs.contains(&s.pack) => Err(tr!("Add its pack to your stickers first.").into()),
         _ => Ok(()),
     }
 }
@@ -199,10 +199,10 @@ impl FriendMap {
     /// installed in our Signal.
     pub fn burst(&mut self, friend: &Aci, art: BurstArt, taps: u32, packs: &BTreeSet<PackRef>, now: u64) -> Result<(Burst, Vec<Out>), String> {
         if !self.state.enabled {
-            return Err(tr!("turn the map on first").into());
+            return Err(tr!("Turn the map on first.").into());
         }
         if !self.is_friend(friend, now) {
-            return Err(tr!("bursts are for friends on your map").into());
+            return Err(tr!("Bursts are for friends on your map.").into());
         }
         let taps = taps.clamp(1, TAPS);
         let mut out = vec![];
@@ -221,7 +221,7 @@ impl FriendMap {
                 }
                 let q = self.bursts.sent.entry(friend.clone()).or_default();
                 if last_hour(q, now) >= PER_HOUR {
-                    return Err(tr!("that's a lot of bursts: give them a while").into());
+                    return Err(tr!("That's a lot of bursts: give them a while.").into());
                 }
                 q.push_back(now);
                 // The one before it, of something else, ends here.

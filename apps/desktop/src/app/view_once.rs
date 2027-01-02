@@ -36,6 +36,7 @@ impl GuildApp {
         let said = guild_core::spoken::line([label.to_string(), sub.as_ref().map(|s| s.to_string()).unwrap_or_default()]);
         div()
             .id(id)
+            .debug_selector(|| "box-once".into())
             .w(px(260.))
             .mt_1()
             .px_3()

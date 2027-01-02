@@ -7,6 +7,8 @@ mod confirmation;
 // sigcord: ours.
 mod contact_seen;
 mod linking;
+// sigcord: ours.
+mod our_key;
 mod registered;
 mod registration;
 mod settings;
@@ -20,7 +22,7 @@ pub use self::contact_seen::{contact_seen, ContactSaved};
 pub use self::block_list::block_list_answer;
 pub use self::linking::Linking;
 pub use self::registered::{
-    Registered, RegistrationData, RegistrationType, LONG_TEXT_CONTENT_TYPE,
+    Registered, RegistrationData, RegistrationType, TransferArchive, LONG_TEXT_CONTENT_TYPE,
 };
 pub use self::registration::{Registration, RegistrationOptions};
 

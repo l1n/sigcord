@@ -150,8 +150,8 @@ impl MapScreen {
         let page = match self.tab {
             Tab::Sharing => {
                 let col = self.render_sharing(cx);
-        let off = Button::new("map-turn-off").ghost().small().label("Turn Off the Friend Map").on_click(cx.listener(|s, _, _, cx| s.enable(false, cx)));
-        col.child(div().pt_4().child(off)).when(self.view.source, |d| d.child(note("Turning it off stops all sharing and tells your friends' maps.")))
+        let off = Button::new("map-turn-off").ghost().small().label(P.turn_off.text()).on_click(cx.listener(|s, _, _, cx| s.enable(false, cx)));
+        col.child(div().pt_4().child(off)).when(self.view.source, |d| d.child(note(P.off_note.text())))
             }
             Tab::Places => self.render_places(cx),
             Tab::Footprint => self.render_footprint(cx),
@@ -349,11 +349,7 @@ impl MapScreen {
     /// On my way, under way.
     fn render_trip(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let trip = self.view.trip.clone()?;
-        let mut line = format!("On my way to {}", trip.name);
-        if let Some(d) = trip.distance_m {
-            line += &format!(" · {} as the crow flies", distance(d));
-        }
-        let to: Vec<String> = trip.to.iter().map(|p| p.name.clone()).collect();
+        let to: Vec<&str> = trip.to.iter().map(|p| p.name.as_str()).collect();
         Some(
             div()
                 .p_3()
@@ -362,10 +358,9 @@ impl MapScreen {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().flex().items_center().gap_2().child(tw::icon("navigation", px(16.)).text_color(t::link())).child(div().text_color(t::text_strong()).words(line)))
-                .children(trip.eta_s.map(|s| note(format!("{}, at your recent pace", eta(s)))))
-                .child(note(format!("{} can follow you precisely until you arrive.", to.join(", "))))
-                .child(div().pt_1().child(Button::new("map-end-trip").small().outline().label("End On My Way").on_click(cx.listener(|s, _, _, cx| s.end_trip(cx))))),
+                .child(div().flex().items_center().gap_2().child(tw::icon("navigation", px(16.)).text_color(t::link())).child(div().flex_1().min_w_0().text_color(t::text_strong()).words(trip.line.clone())))
+                .child(note(words::can_follow(&to)))
+                .child(div().pt_1().child(Button::new("map-end-trip").small().outline().label(P.end_trip.text()).on_click(cx.listener(|s, _, _, cx| s.end_trip(cx))))),
         )
     }
 
@@ -408,11 +403,11 @@ impl MapScreen {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().flex().items_center().gap_2().child(tw::icon("smartphone", px(16.)).text_color(t::muted())).child(div().text_color(t::text_strong()).words("Shared from another of your devices")))
+                        .child(div().flex().items_center().gap_2().child(tw::icon("smartphone", px(16.)).text_color(t::muted())).child(div().text_color(t::text_strong()).words(P.elsewhere.text())))
                         .child(note(chosen_there))
                         .when_some(gap.clone(), |d, gap| d.child(note(gap)))
                         .when(gap.is_none(), |d| {
-                            let label = if cfg!(target_os = "macos") { "Share My Location from This Mac" } else { "Share My Location from This Computer" };
+                            let label = if os == guild_core::desktop_os::DesktopOs::Mac { P.share_mac } else { P.share_computer }.text();
                             d.child(Button::new("map-source-here").small().primary().label(label).on_click(cx.listener(|s, _, _, cx| s.set_source(true, cx))))
                                 .child(note(stops))
                         }),
@@ -425,7 +420,7 @@ impl MapScreen {
         if !DEMO.load(Ordering::SeqCst) || why.is_some() {
             let os = guild_core::desktop_os::DesktopOs::current();
             let says = match why {
-                None => note(format!("Sent from {} (your phone doesn't send it).", os.this_one())),
+                None => note(if os == guild_core::desktop_os::DesktopOs::Mac { P.from_mac } else { P.from_computer }.text()).flex_1().min_w_0(),
                 Some(w) => note(w.words(os)).flex_1().min_w_0().text_color(t::text()).debug_selector(move || format!("map-no-location-{w:?}")),
             };
             col = col.child(
@@ -435,7 +430,7 @@ impl MapScreen {
                     .items_center()
                     .gap_2()
                     .child(says)
-                    .child(Button::new("map-source-off").small().ghost().label("Stop").on_click(cx.listener(|s, _, _, cx| s.set_source(false, cx)))),
+                    .child(Button::new("map-source-off").small().ghost().label(P.stop.text()).on_click(cx.listener(|s, _, _, cx| s.set_source(false, cx)))),
             );
         }
         // Someone else: the people picker, in this panel, in the place
@@ -624,7 +619,7 @@ impl MapScreen {
             TripDest::Friend { name, .. } => name.clone(),
         };
         let ask = self.trip_ask.as_ref().filter(|(of, _)| of == &(dest, to.clone())).map(|a| a.1.clone());
-        let col = div().flex().flex_col().gap_1().child(div().text_color(t::text_strong()).words(format!("On my way to {name}"))).child(note("Who should know? They'll see you precisely until you arrive or stop."));
+        let col = div().flex().flex_col().gap_1().child(div().text_color(t::text_strong()).words(words::way_to(&name))).child(note(P.who_knows.text()));
         if let Some(ask) = ask {
             return col.child(self.render_trip_ask(ask, cx));
         }
@@ -633,8 +628,8 @@ impl MapScreen {
                 .pt_1()
                 .flex()
                 .gap_2()
-                .child(Button::new("map-trip-go").debug_selector(|| "map-trip-go".into()).small().primary().label("Start").disabled(to.is_empty()).on_click(cx.listener(|s, _, _, cx| s.start_trip(cx))))
-                .child(Button::new("map-trip-cancel").small().ghost().label("Cancel").on_click(cx.listener(|s, _, _, cx| {
+                .child(Button::new("map-trip-go").debug_selector(|| "map-trip-go".into()).small().primary().label(P.start.text()).disabled(to.is_empty()).on_click(cx.listener(|s, _, _, cx| s.start_trip(cx))))
+                .child(Button::new("map-trip-cancel").small().ghost().label(buttons::CANCEL.text()).on_click(cx.listener(|s, _, _, cx| {
                     s.trip_pick = None;
                     cx.notify();
                 }))),
@@ -642,7 +637,7 @@ impl MapScreen {
     }
 
     fn render_places(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut col = div().flex().flex_col().child(note("Right-click the map to save a place. Friends see a place's name only if you allow it for them."));
+        let mut col = div().flex().flex_col().child(note(P.places_click.text()));
         for (i, p) in self.view.places.clone().into_iter().enumerate() {
             let icon = match p.kind {
                 PlaceKind::Home => "house",
@@ -653,44 +648,60 @@ impl MapScreen {
             col = col.child(
                 div()
                     .id(("map-place", i))
+                    .debug_selector(move || format!("map-place-{i}"))
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_x_2()
                     .py_1()
                     .px_1()
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .child(tw::icon(icon, px(16.)).text_color(t::muted()))
-                    .child(div().flex_1().text_color(t::text_strong()).child(SharedString::from(p.said.clone())))
-                    .child(Button::new(("map-place-go", i)).xsmall().ghost().label("On my way").on_click(cx.listener({
-                        let name = p.name.clone();
-                        move |s, _, _, cx| {
-                            s.trip_pick = Some((TripDest::Place { name: name.clone(), lat, lon }, BTreeSet::new()));
-                            cx.notify();
-                        }
-                    })))
-                    .child(Button::new(("map-place-rm", i)).xsmall().ghost().label("Remove").on_click(cx.listener(move |s, _, _, cx| {
-                        s.client.map_remove_place(&id);
-                        s.reload(cx);
-                    })))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_grow(1.)
+                            .max_w_full()
+                            .items_center()
+                            .gap_2()
+                            .child(tw::icon(icon, px(16.)).text_color(t::muted()))
+                            .child(div().min_w_0().text_color(t::text_strong()).words(p.said.clone())),
+                    )
+                    // Under the name, where there isn't room for both.
+                    .child(
+                        div()
+                            .debug_selector(move || format!("map-place-does-{i}"))
+                            .flex()
+                            .flex_none()
+                            .gap_2()
+                            .ml_auto()
+                            .child(Button::new(("map-place-go", i)).xsmall().ghost().label(P.on_my_way.text()).on_click(cx.listener({
+                                let name = p.name.clone();
+                                move |s, _, _, cx| {
+                                    s.trip_pick = Some((TripDest::Place { name: name.clone(), lat, lon }, BTreeSet::new()));
+                                    cx.notify();
+                                }
+                            })))
+                            .child(Button::new(("map-place-rm", i)).xsmall().ghost().label(P.remove.text()).on_click(cx.listener(move |s, _, _, cx| {
+                                s.client.map_remove_place(&id);
+                                s.reload(cx);
+                            }))),
+                    )
                     .says(p.said.clone())
                     .on_click(cx.listener(move |s, _, _, cx| s.go(lat, lon, cx))),
             );
         }
-        col = col.child(section("RECENT VISITS")).child(note("Worked out on this device from where you stay ten minutes or more. Never sent."));
+        col = col.child(heading(P.visits.text())).child(note(P.visits_about.text()));
         let visits = self.client.map_visits(20);
         if visits.is_empty() {
-            col = col.child(note("None yet."));
+            col = col.child(note(P.no_visits.text()));
         }
         for v in visits {
-            let when = match v.end {
-                Some(e) => format!("{} · {} min", crate::app::fmt_when_pub(v.start), (e.saturating_sub(v.start)) / 60_000),
-                None => format!("Since {}", crate::app::fmt_when_pub(v.start)),
-            };
-            col = col.child(div().py_1().flex().flex_col().child(div().text_color(t::text()).words(v.place.unwrap_or_else(|| "Unnamed spot".into()))).child(note(when)));
+            let when = pages::visit(&crate::app::fmt_when_pub(v.start), v.end.map(|e| e.saturating_sub(v.start) / 60_000));
+            col = col.child(div().py_1().flex().flex_col().child(div().text_color(t::text()).words(v.place.unwrap_or_else(|| P.unnamed.to_string()))).child(note(when)));
         }
-        col.child(div().pt_3().child(Button::new("map-clear-visits").small().ghost().label("Clear Visits").on_click(cx.listener(|s, _, _, cx| {
+        col.child(div().pt_3().child(Button::new("map-clear-visits").small().ghost().label(P.clear_visits.text()).on_click(cx.listener(|s, _, _, cx| {
             s.client.map_clear_visits(None);
             s.reload(cx);
         }))))
@@ -698,19 +709,15 @@ impl MapScreen {
 
     fn render_footprint(&mut self, cx: &mut Context<Self>) -> Div {
         let f = self.view.footprint.clone();
-        let around = match (f.around_explored, f.around_total) {
-            (Some(e), Some(t)) if t > 0 => Some(format!("{:.1}% of the area around you explored", e as f64 * 100.0 / t as f64)),
-            _ => None,
-        };
         let fog = self.fog;
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .child(note("The streets you've been to, kept on this device only. Never sent."))
-            .child(div().pt_2().text_2xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(format!("{:.2} km²", f.km2)))
-            .child(note(format!("{} squares of about 1 ha explored", f.cells)))
-            .children(around.map(|a| div().text_sm().text_color(t::green()).words(a)))
+            .child(note(P.footprint_about.text()))
+            .child(div().pt_2().text_2xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(f.area))
+            .child(note(f.squares))
+            .children(f.around.map(|a| div().text_sm().text_color(t::green()).words(a)))
             .child(
                 div()
                     .pt_2()
@@ -723,7 +730,7 @@ impl MapScreen {
                     })))
                     .child(div().text_sm().words(WORDS.footprint_show.text())),
             )
-            .child(div().pt_3().child(Button::new("map-clear-footprint").small().ghost().label("Clear Footprint").on_click(cx.listener(|s, _, _, cx| {
+            .child(div().pt_3().child(Button::new("map-clear-footprint").small().ghost().label(P.clear_footprint.text()).on_click(cx.listener(|s, _, _, cx| {
                 s.client.map_clear_footprint();
                 s.reload(cx);
             }))))

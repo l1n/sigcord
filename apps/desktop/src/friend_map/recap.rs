@@ -1,14 +1,17 @@
 //! A month as a card to share: the picture is all that's shared, and what's
-//! on it is chosen first. It's one SVG, shown as it is and saved as a PNG,
-//! so what's seen is what's sent. A browser gives us no font for it, so
-//! there are no months there.
+//! on it is chosen first. It's drawn as one SVG, and the PNG made of that
+//! is what's shown and what's saved, so what's seen is what's sent. (An SVG
+//! itself isn't a picture that `pictures::img` can show.) A browser gives
+//! us no font for it, so there are no months there.
 
 use super::*;
+use crate::pictures::Held;
 use gpui_kit::component::switch::Switch;
 use guild_core::friend_map::explored::Recap;
 
 const WIDE: f32 = 420.0;
 const PAD: f32 = 24.0;
+// Not translated: fonts' names.
 const FONT: &str = "Helvetica Neue, Segoe UI, Noto Sans, sans-serif";
 /// The PNG's pixels to one of the card's.
 const SCALE: f32 = 1.5;
@@ -20,7 +23,7 @@ pub(super) struct Card {
     squares: bool,
     svg: Arc<String>,
     tall: f32,
-    image: Arc<Image>,
+    pub(super) picture: Held,
 }
 
 fn safe(text: &str) -> String {
@@ -135,15 +138,29 @@ fn card(recap: Recap, names: bool, squares: bool, cx: &App) -> Card {
     let pen = cx.svg_renderer();
     let wide = |text: &str, size: f32, weight: &str| pen.measure_text_width(text, &SvgTextFont { family: FONT, size, weight, style: "normal" }).unwrap_or(text.chars().count() as f32 * size * 0.55);
     let (svg, tall) = draw(&recap, names, squares, &wide);
-    let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.clone().into_bytes()));
-    Card { recap, names, squares, svg: Arc::new(svg), tall, image }
+    let svg = Arc::new(svg);
+    // Not translated: what the store of pictures knows it by.
+    let name = format!("recap {}", hash_of(&svg));
+    let (drawn, back) = (svg.clone(), cx.background_executor().clone());
+    let picture = Held::named(name, move || {
+        let (pen, svg) = (pen.clone(), drawn.clone());
+        Box::pin(back.spawn(async move { png(&pen, &svg) }))
+    });
+    Card { recap, names, squares, svg, tall, picture }
+}
+
+fn hash_of(svg: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut h = DefaultHasher::new();
+    svg.hash(&mut h);
+    h.finish()
 }
 
 /// The card as a PNG.
 fn png(pen: &SvgRenderer, svg: &str) -> Result<Vec<u8>, String> {
     let drawn = pen.parse_svg(svg.as_bytes()).and_then(|p| pen.render_parsed(&p, SvgSize::ScaleFactor(SCALE))).map_err(|e| e.to_string())?;
     let size = drawn.size(0);
-    let mut rgba = drawn.as_bytes(0).ok_or("it's empty")?.to_vec();
+    let mut rgba = drawn.as_bytes(0).ok_or(guild_core::tr!("it's empty", in "why a picture couldn't be saved, after a colon"))?.to_vec();
     // It's kept as the screen wants it, blue first.
     rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
     Ok(guild_core::png::encode_rgba(size.width.0 as u32, size.height.0 as u32, &rgba))
@@ -166,7 +183,7 @@ impl MapScreen {
         self.set_recap(true, true, cx);
     }
 
-    fn recap(&self) -> Option<&Card> {
+    pub(super) fn recap(&self) -> Option<&Card> {
         self.explored.as_ref()?.recap.as_ref()
     }
 
@@ -190,7 +207,7 @@ impl MapScreen {
         let k = ((h as f32 - 48.) / c.tall).min((w as f32 - left - 24.) / WIDE).clamp(0.3, 1.);
         Some(
             div().absolute().left(px(left)).right_0().top_0().bottom_0().flex().items_center().justify_center().child(
-                pins::lifted(div().rounded(px(10.)).overflow_hidden(), 24.).debug_selector(|| "map-recap".into()).child(img(c.image.clone()).w(px(WIDE * k)).h(px(c.tall * k))),
+                pins::lifted(div().rounded(px(10.)).overflow_hidden(), 24.).debug_selector(|| "map-recap".into()).child(img(c.picture.clone()).w(px(WIDE * k)).h(px(c.tall * k))),
             ),
         )
     }
@@ -214,6 +231,7 @@ impl MapScreen {
     /// Ask where to, and write it there: from a file it goes anywhere.
     fn save_recap(&mut self, cx: &mut Context<Self>) {
         let Some((svg, id)) = self.recap().map(|c| (c.svg.clone(), c.recap.id)) else { return };
+        // Not translated: a file's name.
         let rx = crate::dialogs::save(&crate::media::downloads_dir(), Some(&format!("sigcord-{id}.png")), cx);
         let pen = cx.svg_renderer();
         cx.spawn(async move |this, cx| {
@@ -224,7 +242,7 @@ impl MapScreen {
                 Ok(()) => crate::dialogs::saved(&path),
                 Err(e) => {
                     let _ = this.update(cx, |s, cx| {
-                        s.said = Some((format!("Couldn't save {}: {e}", path.display()), true));
+                        s.said = Some((guild_core::chat_pages::media::not_saved(&path.display().to_string(), &e), true));
                         cx.notify();
                     });
                 }

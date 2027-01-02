@@ -56,6 +56,7 @@ impl Sharing {
         } else {
             self.0.screens(Box::new(move |r| drop(tx.send(r.map(Way::List)))));
         }
+        // Not translated: a cause for us.
         async { rx.await.unwrap_or_else(|_| Err(ScreenTrouble::Failed("macOS gave no answer.".into()))) }
     }
 }
@@ -97,7 +98,7 @@ impl System for Nothing {
         Box::new(())
     }
     fn screens(&self, found: Found) {
-        found(Err(ScreenTrouble::Failed("there's no screen here.".into())))
+        found(Err(ScreenTrouble::Failed(guild_core::capture::NO_SCREEN.text().into())))
     }
 }
 

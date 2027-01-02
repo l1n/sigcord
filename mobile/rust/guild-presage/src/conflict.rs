@@ -327,6 +327,7 @@ mod tests {
         let status = |code: u16| ServiceError::UnhandledResponseCode { status: reqwest::StatusCode::from_u16(code).unwrap(), body: String::new() };
         assert!(matches!(modify_err(status(409)), BackendError::Conflict));
         assert!(matches!(modify_err(status(403)), BackendError::Forbidden(_)));
+        assert!(matches!(modify_err(status(423)), BackendError::Forbidden(_)), "an ended group");
         assert!(matches!(modify_err(status(400)), BackendError::Other(_)));
         assert!(matches!(modify_err(ServiceError::NotFoundError), BackendError::NotFound(_)));
     }

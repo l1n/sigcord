@@ -27,6 +27,9 @@ pub(super) struct CopyMenu {
     pub reactions: Option<MessageRef>,
     /// A message's menu: Forward, where its `can_forward` says (forward.rs).
     pub forward: Option<MessageRef>,
+    /// A message's menu: Reply Privately, where its `can_reply_privately`
+    /// says (reply_privately.rs).
+    pub privately: Option<MessageRef>,
 }
 
 fn line() -> Div {
@@ -96,7 +99,7 @@ impl GuildApp {
         self.chan_menu = None;
         self.cat_menu = None;
         self.member_menu = None;
-        self.copy_menu = Some(CopyMenu { title, items, at, mark_unread: None, reactions: None, forward: None });
+        self.copy_menu = Some(CopyMenu { title, items, at, mark_unread: None, reactions: None, forward: None, privately: None });
         cx.notify();
     }
 
@@ -107,14 +110,16 @@ impl GuildApp {
         let items = self.client.copy_items(&target);
         let reactions = self.messages.iter().any(|x| x.sent_at == m.sent_at && x.author == m.author.0 && !x.reactions.is_empty()).then(|| m.clone());
         let in_thread = self.thread.iter().flat_map(|t| &t.messages);
-        let forward = self.messages.iter().chain(in_thread).any(|x| x.sent_at == m.sent_at && x.author == m.author.0 && x.actions.can_forward).then(|| m.clone());
-        if !mark_unread && reactions.is_none() && forward.is_none() && items.is_empty() {
+        let may = self.messages.iter().chain(in_thread).filter(|x| x.sent_at == m.sent_at && x.author == m.author.0).map(|x| &x.actions);
+        let forward = may.clone().any(|a| a.can_forward).then(|| m.clone());
+        let privately = may.clone().any(|a| a.can_reply_privately).then(|| m.clone());
+        if !mark_unread && reactions.is_none() && forward.is_none() && privately.is_none() && items.is_empty() {
             return;
         }
         self.chan_menu = None;
         self.cat_menu = None;
         self.member_menu = None;
-        self.copy_menu = Some(CopyMenu { title: None, items, at, mark_unread: mark_unread.then(|| m.clone()), reactions, forward });
+        self.copy_menu = Some(CopyMenu { title: None, items, at, mark_unread: mark_unread.then(|| m.clone()), reactions, forward, privately });
         cx.notify();
     }
 
@@ -129,6 +134,7 @@ impl GuildApp {
         let menu = self.copy_menu.clone()?;
         let rows = self.copy_item_rows("copy-menu-item", menu.items.clone(), cx);
         let mut mark_unread: Vec<AnyElement> = menu.mark_unread.clone().map(|r| self.mark_unread_row(r, cx)).into_iter().collect();
+        mark_unread.extend(menu.privately.clone().map(|r| self.reply_privately_row(r, cx)));
         mark_unread.extend(menu.forward.clone().map(|r| self.forward_row(r, cx)));
         mark_unread.extend(menu.reactions.clone().and_then(|r| self.view_reactions_row(&r, cx)));
         // A line between them and what's copied.

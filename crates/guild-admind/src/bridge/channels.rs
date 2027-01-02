@@ -21,11 +21,12 @@ impl Bridge {
     }
 
     /// [`Self::say_channels`] for every server it's in: those bridged by a
-    /// version from before it said.
+    /// version from before it said. And which emoji are other servers'.
     pub(super) async fn say_all_channels(&self) {
         let servers: BTreeSet<ServerId> = self.state().guilds.values().map(|g| g.server.clone()).collect();
         for s in servers.iter().filter(|s| self.client.manifest(s).is_some()) {
             self.say_channels(s).await;
+            self.say_guests(s).await;
         }
     }
 }

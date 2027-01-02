@@ -255,6 +255,7 @@ mod tests {
             disappearing_timer: None,
             access: Default::default(),
             avatar: String::new(),
+            ended: false,
         };
         (id, BackendEvent::GroupUpdated { info })
     }
@@ -265,7 +266,7 @@ mod tests {
             author: aci(who),
             sent_at: at,
             body: body.into(),
-            quote: quote.map(|(a, t)| Quote { author: aci(a), sent_at: t, text: String::new(), ranges: vec![] }),
+            quote: quote.map(|(a, t)| Quote { author: aci(a), sent_at: t, text: String::new(), ranges: vec![], group: None }),
             sticker: None,
             attachments: vec![],
             edit_of: None,

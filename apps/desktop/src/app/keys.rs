@@ -325,7 +325,7 @@ pub fn page_to(y: f32, max: f32, view: f32, up: bool) -> f32 {
 }
 
 /// Keys as Discord's shortcut list shows them, for this platform.
-fn chord(mac: bool, keys: &[&str]) -> String {
+pub(super) fn chord(mac: bool, keys: &[&str]) -> String {
     keys.iter()
         .map(|k| match (*k, mac) {
             ("cmd", true) => "⌘",
@@ -746,7 +746,7 @@ impl GuildApp {
         let last = newest.as_ref().unwrap_or(&self.messages).iter().rev().find(|m| m.is_me && m.actions.can_edit).cloned();
         if let Some(m) = last {
             if let Some(r) = self.message_ref(&m) {
-                self.start_edit(r, m.source.clone(), m.body.clone(), window, cx);
+                self.start_edit(r, m.source.clone(), m.in_a_line().into(), window, cx);
             }
         }
     }

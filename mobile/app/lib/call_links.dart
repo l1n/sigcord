@@ -71,6 +71,7 @@ class CallLinks {
         'link': a['link'],
         'answer': {'fail': a['fail']},
       });
+      // Not translated: never seen: what it failed of was thrown above.
       throw const CallError("Couldn't make the call link");
     }
     final made = await _ask('made', {'info': info, 'asked': name}) as Json;

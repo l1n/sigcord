@@ -88,7 +88,7 @@ impl Client {
         // Not translated: a caller's mistake.
         let ch = ch.ok_or_else(|| ClientError::Invalid("threads are for server channels".into()))?;
         if !tags.iter().all(|t| ch.tags.contains(t)) {
-            return Err(ClientError::Invalid(word!("a post's tags come from its forum").into()));
+            return Err(ClientError::Invalid(word!("A post's tags come from its forum.").into()));
         }
         Ok(())
     }
@@ -113,7 +113,7 @@ impl Client {
             match now {
                 None => return Ok(()),
                 Some(v) if v.failed() => {
-                    let why = v.error.filter(|e| !e.is_empty()).unwrap_or_else(|| "it couldn't be sent".into());
+                    let why = v.error.filter(|e| !e.is_empty()).unwrap_or_else(|| tr!("It couldn't be sent.").into());
                     return Err(BackendError::Other(why).into());
                 }
                 Some(_) => {}
@@ -138,7 +138,7 @@ impl Client {
     /// the quote, as a picture sent in reply from Signal's apps does.
     pub async fn start_attachment_reply(&self, group: &GroupId, path: &str, caption: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
         self.may_post_files(group, reply_to.is_some())?;
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         let msg = self.file_message(group, path, caption, OutgoingMessage { quote, photos: Some(self.photo_quality()), ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
     }
@@ -159,7 +159,7 @@ impl Client {
     /// caller's, to offer again.
     pub async fn start_recorded_voice(&self, group: &GroupId, path: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
         self.may_post_files(group, reply_to.is_some())?;
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         let msg = self.file_message(group, path, "", OutgoingMessage { voice: true, quote, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![PathBuf::from(path)]).0)
     }
@@ -193,7 +193,7 @@ impl Client {
     /// ([`Client::start_attachment_reply`]).
     pub async fn start_gif_reply(&self, group: &GroupId, id: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
         self.may_post_files(group, reply_to.is_some())?;
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         let path = self.saved_gif_path(id)?;
         let msg = self.file_message(group, &path, "", OutgoingMessage { gif: true, quote, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
@@ -208,7 +208,7 @@ impl Client {
     /// replied to is refused before the GIF is fetched.
     pub async fn start_found_gif_reply(&self, group: &GroupId, gif: &crate::gifsearch::FoundGif, reply_to: Option<&MessageRef>) -> CResult<u64> {
         self.may_post_files(group, reply_to.is_some())?;
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         let (msg, path) = self.found_gif_message(group, gif).await?;
         Ok(self.queue_send(group, OutgoingMessage { quote, ..msg }, vec![path]).0)
     }
@@ -226,7 +226,7 @@ impl Client {
         self.may_post(group)?;
         self.posts_only(group, false, reply_to.is_some())?;
         self.slowmode_queued(group)?;
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         self.note_sticker_sent(&sticker);
         let msg = self.with_timer(group, OutgoingMessage { sticker: Some(sticker), quote, ..Default::default() });
         Ok(self.queue_send(group, msg, vec![]).0)
@@ -258,7 +258,7 @@ impl Client {
         let p = ob.get(group, sent_at).ok_or_else(not_sending)?;
         match &p.progress {
             Some(pr) if pr.cancel() => Ok(()),
-            Some(_) => Err(ClientError::Invalid(word!("it's already on its way, too late to cancel").into())),
+            Some(_) => Err(ClientError::Invalid(word!("It's already on its way, too late to cancel.").into())),
             None => Err(not_sending()),
         }
     }
@@ -285,7 +285,7 @@ impl Client {
             let mut ob = self.inner.outbox.lock().unwrap();
             let p = ob.get(group, sent_at).ok_or_else(not_sending)?;
             if p.progress.is_some() {
-                return Err(ClientError::Invalid(word!("it's still sending", in "a message of yours, asked to be sent again").into()));
+                return Err(ClientError::Invalid(word!("It's still sending.", in "a message of yours, asked to be sent again").into()));
             }
             if p.view.file_gone {
                 // Gone, or damaged: what it said.
@@ -330,13 +330,19 @@ impl Client {
     /// Drop a message that couldn't send (or cancel one still uploading).
     /// A post that went without its thread is deleted for everyone.
     pub fn discard_send(&self, group: &GroupId, sent_at: u64) -> CResult<()> {
+        if self.inner.outbox.lock().unwrap().get(group, sent_at).is_none() {
+            // One that went after its group ended (engine/ended.rs).
+            let ch = self.inner.engine.lock().unwrap().drop_unheard(group, sent_at).ok_or_else(not_sending)?;
+            self.emit(ch);
+            return Ok(());
+        }
         let gone = {
             let mut ob = self.inner.outbox.lock().unwrap();
             let under_way = ob.get(group, sent_at).ok_or_else(not_sending)?.progress.clone();
             if let Some(pr) = under_way {
                 drop(ob);
                 // Its attempt takes it out when it stops.
-                return if pr.cancel() { Ok(()) } else { Err(ClientError::Invalid(word!("it's already on its way: delete it once it's sent").into())) };
+                return if pr.cancel() { Ok(()) } else { Err(ClientError::Invalid(word!("It's already on its way: delete it once it's sent.").into())) };
             }
             ob.remove(group, sent_at)
         };
@@ -395,19 +401,25 @@ impl Client {
     pub(super) fn not_yet_sent(&self, r: &MessageRef) -> CResult<()> {
         // A post that went without its thread: everyone has it.
         if r.author == self.me() && self.inner.outbox.lock().unwrap().get(&r.group, r.sent_at).is_some_and(|p| !p.view.posted) {
-            return Err(ClientError::Invalid(word!("that message hasn't been sent yet").into()));
+            return Err(ClientError::Invalid(word!("That message hasn't been sent yet.").into()));
         }
         Ok(())
     }
 
-    /// The quote a reply to `r` carries: its author, time and text as we
-    /// have them. Refused if it's ours and hasn't gone yet, or if the reply
-    /// would land in an archived thread.
-    pub(super) fn quote_of(&self, r: &MessageRef) -> CResult<Quote> {
-        self.not_yet_sent(r)?;
-        self.reply_open(r)?;
+    /// The quote a reply to `r` in `to` carries: its author, time and text
+    /// as we have them. Refused if it's ours and hasn't gone yet, if the
+    /// reply would land in an archived thread, or if `r` is from another
+    /// chat and `to` isn't the one with its author (a private reply).
+    pub(super) fn quote_of(&self, to: &GroupId, r: &MessageRef) -> CResult<Quote> {
+        let group = (r.group != *to).then_some(r.group);
+        if group.is_none() {
+            self.not_yet_sent(r)?;
+            self.reply_open(r)?;
+        } else if !self.inner.engine.lock().unwrap().may_quote_privately(to, r) {
+            return Err(ClientError::Invalid(word!("That message can't be answered here.").into()));
+        }
         let (text, ranges) = self.quoted(r).unwrap_or_default();
-        Ok(Quote { author: r.author.clone(), sent_at: r.sent_at, text, ranges })
+        Ok(Quote { author: r.author.clone(), sent_at: r.sent_at, text, ranges, group })
     }
 
     /// Slowmode, counting ours still going here as posted, so a quick
@@ -435,14 +447,14 @@ impl Client {
     pub(super) fn view_once_message(&self, group: &GroupId, path: &str) -> CResult<OutgoingMessage> {
         // The path's own extension: what the backend sends it as.
         if crate::outbox::view_once_ext(path, "", "").is_none() {
-            return Err(ClientError::Invalid(word!("view-once is for photos and videos").into()));
+            return Err(ClientError::Invalid(refusals::ONCE_KINDS.into()));
         }
         self.may_post(group)?;
         Ok(self.with_timer(group, OutgoingMessage { attachments: vec![path.into()], view_once: true, ..Default::default() }))
     }
 
     pub(super) fn saved_gif_path(&self, id: &str) -> CResult<String> {
-        self.with_gifs(|l| l.iter().find(|g| g.id == id).map(|g| g.path.clone())).ok_or_else(|| ClientError::Invalid(word!("no such GIF").into()))
+        self.with_gifs(|l| l.iter().find(|g| g.id == id).map(|g| g.path.clone())).ok_or_else(|| ClientError::Invalid(refusals::NO_GIF.into()))
     }
 
     /// A searched GIF fetched into a file of its own (removed once it's
@@ -493,8 +505,18 @@ impl Client {
         let sent_at = p.sent_at;
         self.inner.outbox.lock().unwrap().items.push(p);
         self.save_send(group, sent_at);
+        self.writing_in(group);
         self.emit(vec![Change::Messages { group: *group }]);
         (sent_at, self.spawn_attempt(*group, sent_at))
+    }
+
+    /// A message of ours is about to go to `group`: whoever that's with is
+    /// accepted from here on, whatever becomes of it.
+    pub(super) fn writing_in(&self, group: &GroupId) {
+        let ch = self.inner.engine.lock().unwrap().accept_by_writing(group);
+        if !ch.is_empty() {
+            self.emit(ch);
+        }
     }
 
     /// Scheduled message `was.id`, on its way out now as `msgs`: its row
@@ -517,6 +539,7 @@ impl Client {
         }
         let at: Vec<u64> = going.iter().map(|p| p.sent_at).collect();
         self.inner.outbox.lock().unwrap().items.extend(going);
+        self.writing_in(group);
         self.emit(vec![Change::Messages { group: *group }]);
         for a in &at {
             drop(self.spawn_attempt(*group, *a));
@@ -643,11 +666,11 @@ impl Client {
         let (held, res) = match turn {
             Some(t) => match t.wait(&progress).await {
                 Ok(done) if paused => (Some(done), Err(BackendError::Unreachable)),
-                Ok(done) => (Some(done), self.inner.backend.send_tracked(group, msg.clone(), progress).await),
+                Ok(done) => (Some(done), self.to_backend(group, msg.clone(), progress).await),
                 Err(e) => (None, Err(e)),
             },
             None if paused => (None, Err(BackendError::Unreachable)),
-            None => (None, self.inner.backend.send_tracked(group, msg.clone(), progress).await),
+            None => (None, self.to_backend(group, msg.clone(), progress).await),
         };
         if files && !paused {
             self.inner.cdn.record_upload(&res);
@@ -724,6 +747,16 @@ impl Client {
             Err(_) if self.unsent_orphan(group, sent_at) => self.dropped(group, sent_at),
             Err(e) => self.failed(group, sent_at, e, false),
         }
+    }
+
+    /// To the backend, unless its group ended while it waited here:
+    /// Signal would take it, and nobody would get it.
+    async fn to_backend(&self, group: &GroupId, msg: OutgoingMessage, progress: SendProgress) -> BResult<crate::backend::Sent> {
+        if self.inner.engine.lock().unwrap().has_ended(group) {
+            // Not translated: `failed` says it in core's words.
+            return Err(BackendError::Forbidden("the group has ended".into()));
+        }
+        self.inner.backend.send_tracked(group, msg, progress).await
     }
 
     /// A post whose message has gone (`at`): make its thread, and it's
@@ -1026,9 +1059,9 @@ impl Client {
         let e = self.inner.engine.lock().unwrap();
         let (g, root) = e.thread_place(server, id).ok_or_else(|| {
             if self.inner.outbox.lock().unwrap().post(id).is_some() {
-                ClientError::Invalid(word!("the post hasn't been sent yet: replies open once it has").into())
+                ClientError::Invalid(word!("The post hasn't been sent yet: replies open once it has.").into())
             } else {
-                ClientError::Invalid(word!("no such thread").into())
+                ClientError::Invalid(refusals::NO_THREAD.into())
             }
         })?;
         let target = match reply_to {
@@ -1208,7 +1241,7 @@ impl Client {
 }
 
 fn not_sending() -> ClientError {
-    ClientError::Invalid(word!("that message isn't sending").into())
+    ClientError::Invalid(word!("That message isn't sending.").into())
 }
 
 /// A message on its way out as the engine stores ours.

@@ -82,6 +82,7 @@ fn group(revision: u32, members: &[(u128, u8)], asking: &[(u128, u8)]) -> Group 
         invite_link_password: vec![],
         description: None,
         announcements_only: Some(false),
+        terminated: Some(false),
     }
 }
 

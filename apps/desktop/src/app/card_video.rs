@@ -20,11 +20,8 @@ impl GuildApp {
     pub(super) fn render_card_video(&mut self, id: usize, v: &MessageView, still: Option<&Attachment>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let a = v.attachments.first().cloned()?;
         let gif = guild_core::media::kind(&a) == Kind::Gif;
-        let max = match (self.in_thread.is_some(), gif) {
-            (true, _) => THREAD_THUMB_MAX,
-            (_, true) => THUMB_MAX,
-            _ => embed::EMBED_IMAGE_MAX,
-        };
+        let (w, h) = self.card_picture_most();
+        let max = if self.in_thread.is_some() || gif { (w, THUMB_MAX.1) } else { (w, h) };
         if let Some(s) = v.sending.clone() {
             // Its file may not even be here yet.
             let el = self.card_still(still, max, None, cx);
@@ -41,7 +38,7 @@ impl GuildApp {
             let spinner = tw::icon("loader", px(28.)).text_color(rgba(0xffffffaa)).into_any_element();
             return Some(self.card_still(still, max, Some(spinner), cx));
         }
-        let tile = if gif { self.render_gif_video(id, a.clone(), cx) } else { self.render_video(id, a.clone(), max, cx) };
+        let tile = if gif { self.render_gif_video(id, a.clone(), max, cx) } else { self.render_video(id, a.clone(), max, cx) };
         // One that can't be played here: the still, and the file.
         Some(tile.unwrap_or_else(|| {
             let el = self.card_still(still, max, None, cx);
@@ -60,6 +57,7 @@ impl GuildApp {
         let dims = drawn.as_ref().map(|d| d.1).or_else(|| src.as_ref().and_then(|s| s.dims_hint())).unwrap_or(NO_STILL);
         let (w, h) = media::fit(dims, max);
         div()
+            .debug_selector(|| "box-still".into())
             .relative()
             .mt_1()
             .w(px(w))

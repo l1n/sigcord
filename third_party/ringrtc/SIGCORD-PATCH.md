@@ -1,7 +1,7 @@
 # RingRTC, vendored and patched for sigcord
 
-This is Signal's RingRTC **v2.78.1** (tag `v2.78.1`, commit
-`d58429cacea3707714a996cb540d783a2ffa8bd3`, from
+This is Signal's RingRTC **v2.78.2** (tag `v2.78.2`, commit
+`ad6559b730e8ddea2a4efd46e825c332a4e056e3`, from
 https://github.com/signalapp/ringrtc), AGPL-3.0-only (see `LICENSE`), with
 one small patch: every app can **Deafen** in real Signal calls, an iPhone's
 **screen share** says it's one, and its build script serves our Windows

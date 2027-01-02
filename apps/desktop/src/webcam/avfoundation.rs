@@ -203,6 +203,7 @@ impl On {
             let queue = DispatchQueue::new("signal-guilds.camera", None);
             output.setSampleBufferDelegate_queue(Some(ProtocolObject::from_ref(&*taker)), Some(&queue));
             if !session.canAddOutput(&output) {
+                // Not translated: a cause for us.
                 return Err(CameraTrouble::Failed("The camera's video couldn't be read.".into()));
             }
             session.addOutput(&output);

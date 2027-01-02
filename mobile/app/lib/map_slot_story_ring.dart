@@ -8,6 +8,7 @@ import 'map_host.dart';
 import 'map_play/on_map.dart';
 import 'map_play/pins.dart';
 import 'map_play/play.dart' show rowOf, rowsOf;
+import 'pure.dart';
 import 'theme.dart';
 
 /// [child] is [size] across; the ring adds [width] and [gap] each side.
@@ -32,7 +33,7 @@ class MapStoryRing extends StatelessWidget {
       );
     }
     const gap = 0.5;
-    return Semantics(button: true, label: 'Story', excludeSemantics: true, onTap: () => openStory(context, host, aci), child: GestureDetector(
+    return Semantics(button: true, label: Pure.chat('map', 'story'), excludeSemantics: true, onTap: () => openStory(context, host, aci), child: GestureDetector(
       key: ValueKey('map-story-ring-$aci'),
       onTap: () => openStory(context, host, aci),
       child: DecoratedBox(

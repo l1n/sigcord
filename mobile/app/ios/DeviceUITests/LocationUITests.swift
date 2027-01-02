@@ -109,7 +109,7 @@ final class LocationUITests: DemoUITestCase {
     let parts = card.label.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) ?? 0 }
     let spot = (parts[0], parts[1])
     print("SGLOC spot \(spot.0),\(spot.1)")
-    tapSettled(having("On my way here"))
+    tapSettled(having("On My Way Here"))
     // More people than the list has room for: she's searched for.
     tapSettled(app.textFields["Search people"])
     app.typeText("Ada")
@@ -150,7 +150,7 @@ final class LocationUITests: DemoUITestCase {
 
     // Turning the map off stops it all.
     tapSettled(having("Sharing"))
-    tapSettled(having("Turn off the friend map"))
+    tapSettled(having("Turn Off the Friend Map"))
     XCTAssertTrue(having("See where your friends are").waitForExistence(timeout: 10), app.debugDescription)
     shot("off")
   }

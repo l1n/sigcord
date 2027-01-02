@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'fit_title.dart';
 import 'map_extras.dart';
 import 'map_host.dart';
 import 'store.dart';
@@ -157,7 +158,7 @@ class _ListeningScreenState extends State<ListeningScreen> with WidgetsBindingOb
     final ask = v['ask'] as Json;
     final can = allowed != null;
     return Scaffold(
-      appBar: AppBar(title: Text(v['title'] as String)),
+      appBar: AppBar(title: FitTitle(v['title'] as String)),
       body: ListView(children: [
         Padding(padding: const EdgeInsets.all(16), child: Text((can ? v['intro'] : v['cannot']) as String, style: TextStyle(color: Palette.muted))),
         if (allowed == false && rows.any((r) => r['on'] == true))

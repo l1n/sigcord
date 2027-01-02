@@ -17,7 +17,7 @@ echo "$(date +%s) $*" >> build/calls
 case "$*" in
   "apk release") mkdir -p build/out; echo apk > build/out/sigcord-release.apk ;;
   mac-build) mkdir -p apps/desktop/target-signal/update/sigcord.app; echo app > apps/desktop/target-signal/update/sigcord.app/x ;;
-  "ci passed") [ -f build/passed-there ] && echo "✓ GitHub passed" || exit 2 ;;
+  "ci passed") [ -f build/passed-there ] && echo "✓ GitHub passed" || { echo "ci: no run has this tree" >&2; exit 2; } ;;
   "bot test") echo "12 passed, 0 failed" ;;
 esac
 name="$(echo "$*" | tr -c 'a-zA-Z\\n' _)"
@@ -78,6 +78,8 @@ class ReleaseTest(unittest.TestCase):
         rc, out = self.release()
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.calls[:3], ["room test-all mac-build itest apk itest", "ci passed", "test-all"])
+        # The long way, and it's said why.
+        self.assertRegex(out, r"THE LONG WAY: .*\n +ci: no run has this tree\n")
         for c in ("mac-build", "itest android integration_test/demo_test.dart", "apk release", "emu 1 stop", "itest android update", "bot test"):
             self.assertEqual(self.calls.count(c), 1, c)
         self.assertLess(self.calls.index("apk release"), self.calls.index("bot test"))
@@ -102,6 +104,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("test-all --mac", self.calls)
         self.assertNotIn("test-all", self.calls)
         self.assertIn("GitHub passed", out)
+        self.assertNotIn("LONG WAY", out)
 
     def test_iphones_come_last_and_only_where_they_are_set_up(self):
         self.write(".gitignore", "build\ntarget-signal\n.dev.local\n")

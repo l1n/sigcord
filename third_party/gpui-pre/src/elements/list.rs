@@ -1290,9 +1290,14 @@ impl StateInner {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
                 for item in &mut layout_response.item_layouts {
+                    // sigcord: what it cuts off, for the tree's check.
+                    #[cfg(debug_assertions)]
+                    window.a11y_push_within(bounds, (false, true));
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
                     });
+                    #[cfg(debug_assertions)]
+                    window.a11y.pop_within();
 
                     if let Some(autoscroll_bounds) = window.take_autoscroll()
                         && autoscroll

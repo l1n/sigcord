@@ -113,7 +113,7 @@ So the app does the rest:
 | F6, Shift+F6 | next or previous part: a ringing call, servers, channels, messages (at the newest), message box, call or map, side panel |
 | Tab, Shift+Tab | next or previous control, a message's own buttons too |
 | ↑ ↓ | next or previous control; from a message, the next message |
-| ← → | into a message's buttons, links and reactions, and out again; on the edge of the sidebar, the member list or a thread, move it |
+| ← → | into a message's buttons, links and reactions, and out again; on the edge of the sidebar, the member list, a thread or what a search found, move it |
 | Enter, Space | press it |
 | Ctrl+Enter on a Mac, Shift+F10 or the menu key | what a right click does |
 | Esc | close what's open, then back to the message box |

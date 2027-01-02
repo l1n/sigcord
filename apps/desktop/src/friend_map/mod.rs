@@ -49,13 +49,15 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use crate::pictures::img;
 use gpui_kit::*;
+use guild_core::button_words as buttons;
+use guild_core::chat_pages::map::{self as pages, WORDS as P};
 use guild_core::friend_map::no_location::NoLocation;
 use guild_core::friend_map::person::{Pick, TickFor};
 use guild_core::friend_map::places::PlaceKind;
 use guild_core::friend_map::shape::StoryView;
 use guild_core::friend_map::stickers::At;
 use guild_core::friend_map::trip::TripDest;
-use guild_core::friend_map::words::{self, distance, eta};
+use guild_core::friend_map::words::{self, distance};
 use guild_core::friend_map::{FriendView, MapEvent, MapView, Share, ShareMode, ShareView};
 use guild_core::map_stage::look::{self, WORDS};
 use guild_core::map_stage::{Act, Camera, Frame, Pin, Stage, View, ME};
@@ -390,7 +392,7 @@ fn pins_of(v: &MapView, now: u64) -> Vec<Pin> {
 impl MapScreen {
     fn new(client: Client, rt: Rt, can_call: bool, app: WeakEntity<GuildApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut field = |hint: &'static str, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
-        let place_name = field("Name this place", cx);
+        let place_name = field(P.name_place.text(), cx);
         let find_sticker = field(guild_core::friend_map::stickers::editor(None).search, cx);
         cx.on_release(|s, cx| s.drop_pictures(cx)).detach();
         let find_person = field(guild_core::friend_map::person::PICK_WORDS.search.text(), cx);
@@ -546,7 +548,7 @@ impl MapScreen {
             let _ = this.update(cx, |s, cx| {
                 match r {
                     Ok(Ok(v)) => ok(s, v, cx),
-                    Ok(Err(e)) => s.said = Some((e.to_string(), true)),
+                    Ok(Err(e)) => s.said = Some((e.user_text(guild_core::ids::now_ms()), true)),
                     Err(_) => {}
                 }
                 s.reload(cx);
@@ -867,7 +869,7 @@ impl MapScreen {
             return None;
         }
         let (aci, name) = (p.aci.clone(), p.name.clone());
-        let button = Button::new(("map-buzz-share", i)).xsmall().outline().label("Buzz").on_click(cx.listener(move |s, _, _, cx| {
+        let button = Button::new(("map-buzz-share", i)).xsmall().outline().label(WORDS.buzz.text()).on_click(cx.listener(move |s, _, _, cx| {
             // Not the row under it, which opens the share's settings.
             cx.stop_propagation();
             s.buzz(aci.clone(), cx);
@@ -901,10 +903,13 @@ impl MapScreen {
         let Some((lat, lon)) = self.picked else { return };
         let typed = self.place_name.read(cx).value().trim().to_string();
         let name = match kind {
+            // Not translated: kept in English, as friends get it, and read
+            // as `places::said` has it.
             PlaceKind::Home => "Home".to_string(),
+            // Not translated: as the one above.
             PlaceKind::Work => "Work".to_string(),
             PlaceKind::Custom if typed.is_empty() => {
-                self.said = Some(("Give the place a name first.".into(), true));
+                self.said = Some((P.needs_name.to_string(), true));
                 cx.notify();
                 return;
             }
@@ -913,10 +918,10 @@ impl MapScreen {
         match self.client.map_add_place(&name, kind, lat, lon) {
             Ok(_) => {
                 self.picked = None;
-                self.said = Some((format!("Saved {name}."), false));
+                self.said = Some((pages::saved(&guild_core::friend_map::places::said(&name)), false));
                 self.tab = Tab::Places;
             }
-            Err(e) => self.said = Some((e.to_string(), true)),
+            Err(e) => self.said = Some((e.user_text(guild_core::ids::now_ms()), true)),
         }
         self.reload(cx);
     }
@@ -936,6 +941,7 @@ impl MapScreen {
                 #[cfg(target_arch = "wasm32")]
                 let fetch = |_: &str, _: usize| -> Result<Vec<u8>, String> {
                     let _ = (&client, &h);
+                    // Not translated: nobody reads it; the map stays plain there.
                     Err("not fetched in a browser yet".into())
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -1355,8 +1361,8 @@ impl MapScreen {
             .px_4()
             .py_4()
             .child(div().flex().justify_end().child(close))
-            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("See where your friends are"))
-            .child(div().pt_1().pb_3().text_color(t::muted()).words("A map of the friends who choose to share with you, and you with them. It's off until you turn it on, and even then nobody sees anything until you pick them, one at a time."))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(P.see.text()))
+            .child(div().pt_1().pb_3().text_color(t::muted()).words(P.see_about.text()))
             .children(intro.iter().map(|l| {
                 let icon = match l.icon {
                     "pick" => "users",
@@ -1366,18 +1372,18 @@ impl MapScreen {
                 };
                 point(icon, l.title.text(), l.text.text())
             }))
-            .child(point("users", "Only the friends you pick", "Share with each friend separately: precisely, roughly (a few kilometres), frozen in one place, or as a ghost who's on the map but nowhere. For an hour, until tomorrow, or until you stop."))
-            .child(point("lock", "End-to-end encrypted through Signal", "Locations travel inside Signal messages only your friend's devices can open. Signal's own apps receive them silently and show nothing; no other server is involved."))
-            .child(point("map-pin", "What a friend sees", "Where you are (as you chose), how accurate, when, your battery, speed and heading; the weather and your place's name only if you turn those on for them. Frozen, only the spot and since when; as a ghost, only that you're on the map."))
-            .child(point("smartphone", "What stays on this device", "Your places, the visits worked out from them, and your footprint (the streets you've explored) are never sent."))
-            .child(point("globe", "Map tiles and weather", "Once it's on, map tiles come from OpenFreeMap, which sees your IP address and the area you look at, as with any web map. Weather, if you share it, comes from Open-Meteo for a spot rounded to about 10 km."))
+            .child(point("users", P.pick.text(), P.pick_about.text()))
+            .child(point("lock", P.sealed.text(), P.sealed_about.text()))
+            .child(point("map-pin", P.sees.text(), P.sees_about.text()))
+            .child(point("smartphone", P.stays.text(), P.stays_about.text()))
+            .child(point("globe", P.tiles.text(), P.tiles_about.text()))
             .child(
                 div()
                     .pt_4()
                     .flex()
                     .gap_2()
-                    .when(!self.view.enabled, |d| d.child(Button::new("map-turn-on").primary().label("Turn On the Friend Map").on_click(cx.listener(|s, _, _, cx| s.enable(true, cx)))))
-                    .when(self.view.enabled, |d| d.child(Button::new("map-continue").primary().label("Continue").on_click(cx.listener(|s, _, _, cx| {
+                    .when(!self.view.enabled, |d| d.child(Button::new("map-turn-on").primary().label(P.turn_on.text()).on_click(cx.listener(|s, _, _, cx| s.enable(true, cx)))))
+                    .when(self.view.enabled, |d| d.child(Button::new("map-continue").primary().label(P.go_on.text()).on_click(cx.listener(|s, _, _, cx| {
                         s.onboarding = false;
                         cx.notify();
                     })))),
@@ -1562,7 +1568,7 @@ impl MapScreen {
         let looking = self.view.looking.clone().map(|text| {
             div().flex().items_center().gap_1p5().px_3().py_1().rounded(px(14.)).bg(alpha(t::menu(), 0.96)).text_xs().text_color(t::text()).child(tw::icon("eye", px(13.)).text_color(t::green())).words(text)
         });
-        let live = (self.view.capture == guild_core::friend_map::Capture::Live).then(|| div().px_3().py_1().rounded(px(14.)).bg(t::green()).text_xs().text_color(t::on_fill()).words("Live: sharing every few seconds"));
+        let live = (self.view.capture == guild_core::friend_map::Capture::Live).then(|| div().px_3().py_1().rounded(px(14.)).bg(t::green()).text_xs().text_color(t::on_fill()).words(P.live.text()));
         let trouble = tiles_trouble().map(|t| pill(t.words().to_string()).text_xs());
         div()
             .absolute()
@@ -1651,7 +1657,7 @@ impl MapScreen {
                 .flex_col()
                 .gap_2()
                 .child(note(format!("{lat:.5}, {lon:.5}")))
-                .child(Button::new("map-picked-omw").small().primary().label("On My Way Here").on_click(cx.listener(move |s, _, _, cx| {
+                .child(Button::new("map-picked-omw").small().primary().label(P.way_here.text()).on_click(cx.listener(move |s, _, _, cx| {
                     s.trip_pick = Some((TripDest::Place { name: guild_core::friend_map::places::PICKED.into(), lat, lon }, BTreeSet::new()));
                     s.picked = None;
                     cx.notify();
@@ -1662,9 +1668,9 @@ impl MapScreen {
                     div()
                         .flex()
                         .gap_1()
-                        .child(Button::new("map-save-place").small().outline().label("Save").on_click(cx.listener(|s, _, _, cx| s.save_place(PlaceKind::Custom, cx))))
-                        .when(!has_home, |d| d.child(Button::new("map-save-home").small().ghost().label("Home").on_click(cx.listener(|s, _, _, cx| s.save_place(PlaceKind::Home, cx)))))
-                        .when(!has_work, |d| d.child(Button::new("map-save-work").small().ghost().label("Work").on_click(cx.listener(|s, _, _, cx| s.save_place(PlaceKind::Work, cx))))),
+                        .child(Button::new("map-save-place").small().outline().label(P.save.text()).on_click(cx.listener(|s, _, _, cx| s.save_place(PlaceKind::Custom, cx))))
+                        .when(!has_home, |d| d.child(Button::new("map-save-home").small().ghost().label(P.home.text()).on_click(cx.listener(|s, _, _, cx| s.save_place(PlaceKind::Home, cx)))))
+                        .when(!has_work, |d| d.child(Button::new("map-save-work").small().ghost().label(P.work.text()).on_click(cx.listener(|s, _, _, cx| s.save_place(PlaceKind::Work, cx))))),
                 ),
         )
     }

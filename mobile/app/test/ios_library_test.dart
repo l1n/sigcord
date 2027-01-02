@@ -22,6 +22,11 @@ void main() {
     expect(looked.difference(kept), isEmpty, reason: 'name them in ios/Flutter/Rust.xcconfig');
   });
 
+  test('opened one way: by what a Mac finds and Linux doesn’t, its tests fail on GitHub', () {
+    final opens = [for (final f in Directory('lib').listSync().whereType<File>()) if (f.readAsStringSync().contains('DynamicLibrary.')) f.uri.pathSegments.last];
+    expect(opens, ['core_library.dart']);
+  });
+
   test('and the library has them all', () {
     expect(looked.union(kept).difference(made), isEmpty);
   });

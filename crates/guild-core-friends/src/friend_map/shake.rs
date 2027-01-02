@@ -48,10 +48,10 @@ impl FriendMap {
     /// This phone was shaken.
     pub fn shake(&mut self, now: u64, name: &dyn Fn(&Aci) -> String) -> Result<(Shaken, Vec<Out>), String> {
         if !self.state.enabled {
-            return Err(tr!("turn the map on first").into());
+            return Err(tr!("Turn the map on first.").into());
         }
         if self.shakes.mine.is_some_and(|t| now.saturating_sub(t) < EVERY_MS) {
-            return Err(tr!("give it a moment before shaking again").into());
+            return Err(tr!("Give it a moment before shaking again.").into());
         }
         self.shakes.mine = Some(now);
         let mut near: Vec<(Aci, f64)> = self.state.heard.keys().filter_map(|a| Some((a.clone(), self.beside(a, now)?))).collect();
