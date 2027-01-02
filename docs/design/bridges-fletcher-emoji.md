@@ -109,3 +109,74 @@ on bridge "reaction" ev:
     msg = await channel.fetch_message(int(ev["id"]))
     await (msg.remove_reaction(emoji, bot.user) if ev["remove"] else msg.add_reaction(emoji))
 ```
+
+## Other servers' emoji (`guest_emoji.rs`, `Bridge::guests`)
+
+Our apps' part is built. The sidecar's and Fletcher's aren't.
+
+People with Nitro use emoji and stickers of servers the bridge has nothing
+to do with. Today such an emoji is `:name:` in a post and the nearest real
+emoji as a reaction, and such a sticker is its name in words. Discord gives
+out each one's picture to anybody with its id, so they can be had too. Here
+they're called guests.
+
+* **Which.** Those used in posts and reactions the bridge carries, in
+  channels that everybody in the server can read: what's in the server's
+  records, all its members' apps have. One use is enough. At most 200: when
+  there are more, those not used for longest go. Fletcher notices them,
+  keeps when each was last used, and takes the pictures, as it does for the
+  guild's own. When it's turned on, it reads the last 100 messages of each
+  bridged channel once, so what's on people's screens gets its pictures too.
+* **When.** Signal lets an account send 50 packs, and one more each 72
+  minutes, and a pack can't change. So guests are collected, and go as a
+  small pack of only the new ones: the first five minutes after it's
+  noticed, and then at most one each 80 minutes for all bridged servers
+  together. That's less than what comes back, so the 50 stay for the
+  guilds' own, which go first. The eleventh small pack is instead one with
+  all the guests, for apps to fetch again once, not each time. Live posts,
+  files and history go before any of it.
+* **Names.** The guild's own choose first, and a guest never takes the name
+  of a standard emoji: a guest called `fire` is `fire_2`, or it would be in
+  place of every 🔥 that somebody types as `:fire:`.
+* **In the picker: no.** They're only drawn. On Discord the bot can't use an
+  emoji of a server it isn't in, so one picked on sigcord would arrive as
+  something else. Pressing a guest that's already under a message is fine:
+  Discord lets a bot add to a reaction that's there.
+* **In our apps.** The guests are in the manifest as all the emoji are, or
+  no app would draw them, and the bridge names their packs in its own entry
+  (`Bridge::guests`). The emoji picker, Frequently Used, the suggestions
+  after `:` and the sticker shelf leave out what's in those packs, and the
+  audit log doesn't say when the bridge changes them. The server's settings
+  list them apart, where an admin can take one out; then it stays out. Two
+  hundred are about 4,000 characters of records, in three messages, each
+  time the list changes.
+* **Older apps** have them in the picker, after the server's own. They don't
+  know the field, so it's outside a change's id and a snapshot's, as
+  `Bridge::channels` is ([Bridges](bridges.md), Older apps). A change made
+  with one has only what it changed, so the list stays; it goes only if that
+  app changes the bridges themselves, or hands on a whole snapshot. The
+  bridge looks at every start and sync, and says it again.
+* **Reactions from before the picture.** Fletcher sends the stand-in along
+  (`near`) and the sidecar chooses: the picture if it's there, else the
+  stand-in, and it keeps which emoji that stood for. When the picture comes,
+  it puts that in the stand-in's place: on messages of the last three days,
+  at most 100, one each two seconds. On Signal nothing is sent for it, as
+  Signal's own reaction is the same emoji either way, so Signal's apps show
+  no change and notify nobody. Nor do ours: a custom emoji from somebody
+  who had its stand-in there is no news (`reaction_notes.rs`). One from
+  before that does, to who asked for reactions in servers, on their own
+  messages. It waits for live posts, as everything here does.
+* **Posts from before the picture.** Nothing is sent. Our apps draw
+  `:name:` from the server's emoji when they show a message, so old posts
+  get their pictures by themselves, if the name in them is the one we give:
+  from now on an unknown emoji's name is written as ours would be. An edit
+  for the others isn't worth it, as Signal's apps would write "Edited" on it.
+* **Stickers.** The same, in the same packs, but for Lottie ones, which have
+  no picture and stay words. A post can't get its sticker later, so the
+  first time its picture goes as a file, and from the next time on it's a
+  sticker. With no room for a file just then, it's the name in words.
+* **Off.** A switch of its own, apart from the guild's emoji. Off, the
+  guests go out of the server's records with one edit and no pack. Posts
+  have `:name:` again, and so have reactions in our apps; Signal's own show
+  the stand-in as ever. Taking a reaction back on Discord still takes it
+  away here.

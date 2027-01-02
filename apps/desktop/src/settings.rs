@@ -644,26 +644,28 @@ impl ServerSettings {
     fn emoji(&mut self, m: &Manifest, client: &Client, cx: &mut Context<Self>) -> impl IntoElement {
         let can_upload = client.capabilities().sticker_upload;
         let w = sw::emoji::WORDS;
-        let mut list = div().flex().flex_col().gap_0p5().pt_2();
         let animated = client.animated_emoji(&self.sid);
+        let rows = || div().flex().flex_col().gap_0p5().pt_2();
+        let (mut list, mut guests) = (rows(), rows());
         for (i, e) in m.emoji.iter().enumerate() {
+            let list = if m.is_guest(&e.pack.pack_id) { &mut guests } else { &mut list };
             let seg = guild_core::emoji::custom_segment(e);
             let face = self.app.update(cx, |a, cx| a.emoji_el(&seg, px(32.), cx));
             let (app, sid, name) = (self.app.clone(), self.sid.clone(), e.name.clone());
-            list = list.child(
-                row()
+            list.extend([row()
                     .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().child(face))
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words(format!(":{}:", e.name)))
                     .when(animated.contains(&e.name), |d| d.child(div().px_1p5().py_0p5().rounded(px(4.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).words(w.animated.text())))
                     .child(div().flex().items_center().gap_1().text_xs().text_color(t::muted()).words(w.signal_shows.text()).child(tw::emoji(&e.fallback, px(16.))))
-                    .child(icon_button(("emoji-remove", i), "trash", w.remove.text(), true).aria_label(does(Does::RemoveEmoji, &e.name)).on_click(move |_, w, cx| forms::confirm_remove_emoji(app.clone(), sid.clone(), name.clone(), w, cx))),
-            );
+                    .child(icon_button(("emoji-remove", i), "trash", w.remove.text(), true).aria_label(does(Does::RemoveEmoji, &e.name)).on_click(move |_, w, cx| forms::confirm_remove_emoji(app.clone(), sid.clone(), name.clone(), w, cx)))
+                    .into_any_element()]);
         }
-        if m.emoji.is_empty() {
+        let (own, others) = (m.own_emoji().count(), m.guest_emoji().count());
+        if own == 0 {
             list = list.child(div().py_2().text_color(t::muted()).words(w.none.text()));
         }
         let mut packs = div().flex().flex_col().gap_0p5().pt_1();
-        for p in &m.sticker_packs {
+        for p in m.sticker_packs.iter().filter(|p| !m.is_guest(&p.pack.pack_id)) {
             let holds = m.emoji.iter().any(|e| e.pack == p.pack);
             packs = packs.child(
                 row()
@@ -677,7 +679,7 @@ impl ServerSettings {
             .flex()
             .flex_col()
             .child(
-                div().flex().items_center().justify_between().child(heading(sw::emoji::heading(m.emoji.len()))).when(can_upload, |d| {
+                div().flex().items_center().justify_between().child(heading(sw::emoji::heading(own))).when(can_upload, |d| {
                     d.child(Button::new("upload-emoji").primary().small().label(w.upload.text()).on_click(move |_, w, cx| {
                         let ent = app_up.clone();
                         app_up.update(cx, |a, cx| forms::pick_emoji_files(ent, a, w, cx));
@@ -686,6 +688,7 @@ impl ServerSettings {
             )
             .child(div().pt_1().child(note(w.note.text())))
             .child(list)
+            .when(others > 0, |d| d.child(section(w.guests_heading.text())).child(note(w.guests_note.text())).child(guests))
             .child(section(w.packs_heading.text()))
             .child(note(w.packs_note.text()))
             .child(packs)

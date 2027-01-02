@@ -5,13 +5,14 @@
 //! apps do (`ReactionState`), so Discord gets what sigcord shows: a custom
 //! emoji of the guild's as itself, and not also its fallback.
 
-use super::proto::id_str;
+use super::proto::{id_str, Target};
 use super::store::{SigReactions, State};
 use super::Bridge;
 use guild_core::control::{self, ControlEvent, ReactionEmoji};
+use guild_core::emoji::is_signal_reaction_emoji;
 use guild_core::ids::*;
 use guild_core::manifest::Permissions;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 /// A change to one person's reactions to one message.
@@ -73,5 +74,38 @@ impl Bridge {
         }
         r.sent = now;
         self.store.set_sig_reactions(id, &r)
+    }
+
+    /// `reactions`: who on sigcord reacted to a Discord message. Two emoji
+    /// that are one on Discord (the server's own with the same fallback) are
+    /// one here, and who gave both is named once.
+    pub(super) fn reactions(&self, t: Target) -> Result<Value, String> {
+        let Some(p) = self.store.placed(t.id)? else { return Ok(json!({"skipped": "not bridged"})) };
+        let st = self.state();
+        let Some((guild, g)) = st.guild_of(p.channel).and_then(|id| Some((id, st.guilds.get(&id)?))) else { return Ok(json!({"skipped": "not bridged"})) };
+        let m = self.client.manifest(&g.server);
+        let mut by: Vec<(String, Vec<Aci>)> = vec![];
+        for s in self.store.sig_reactions(t.id)?.state.summarize(&self.client.me(), m.as_ref()) {
+            // Another Signal app could send any words as one.
+            if matches!(&s.emoji, ReactionEmoji::Unicode(e) if !is_signal_reaction_emoji(e)) {
+                continue;
+            }
+            let emoji = self.reaction_out(guild, &s.emoji, m.as_ref());
+            let i = by.iter().position(|(e, _)| *e == emoji).unwrap_or_else(|| {
+                by.push((emoji, vec![]));
+                by.len() - 1
+            });
+            for who in s.users {
+                if !by[i].1.contains(&who) {
+                    by[i].1.push(who);
+                }
+            }
+        }
+        let list: Vec<Value> = by
+            .into_iter()
+            .filter(|(_, who)| !who.is_empty())
+            .map(|(emoji, who)| json!({"emoji": emoji, "names": who.iter().map(|a| self.client.name_in(&p.group, a)).collect::<Vec<_>>()}))
+            .collect();
+        Ok(json!({"reactions": list}))
     }
 }

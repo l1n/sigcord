@@ -87,6 +87,77 @@ diff -ruN a/presage/src/manager/again.rs b/presage/src/manager/again.rs
 +        None
 +    }
 +}
+diff -ruN a/presage/src/manager/block_list.rs b/presage/src/manager/block_list.rs
+--- a/presage/src/manager/block_list.rs
++++ b/presage/src/manager/block_list.rs
+@@ -0,0 +1,67 @@
++//! sigcord: a file of ours (see SIGCORD-PATCH.md), with upstream's
++//! `blocked_sync_message`. What we answer another device of the account that
++//! asks for the block list.
++
++use std::fmt::Display;
++
++use libsignal_service::proto::sync_message::{
++    blocked::{BlockedAci, BlockedGroup},
++    Blocked,
++};
++use libsignal_service::protocol::{DeviceId, ServiceId};
++use libsignal_service::push_service::DEFAULT_DEVICE_ID;
++use libsignal_service::zkgroup::groups::{GroupMasterKey, GroupSecretParams};
++use tracing::warn;
++
++use crate::store::Thread;
++
++/// The answer, if it's ours to give. Whoever gets a list takes it for the
++/// whole of it: so only the primary device answers, as in Signal's apps, and
++/// one we couldn't read isn't sent as an empty one.
++pub fn block_list_answer<E: Display>(
++    device: DeviceId,
++    blocked: Result<Vec<Thread>, E>,
++) -> Option<Blocked> {
++    if device != *DEFAULT_DEVICE_ID {
++        return None;
++    }
++    match blocked {
++        Ok(blocked) => Some(blocked_sync_message(&blocked)),
++        Err(error) => {
++            warn!(%error, "failed to load blocked contacts and groups");
++            None
++        }
++    }
++}
++
++/// Both in the old fields and in those that replace them, as Signal's apps
++/// write it. (We don't know since when, so no timestamps.)
++fn blocked_sync_message(blocked: &[Thread]) -> Blocked {
++    let mut message = Blocked::default();
++    for thread in blocked {
++        match thread {
++            Thread::Contact(service_id) => {
++                message.acis.push(service_id.service_id_string());
++                let aci = service_id.raw_uuid().into_bytes().to_vec();
++                message.acis_binary.push(aci.clone());
++                if matches!(service_id, ServiceId::Aci(_)) {
++                    message.blocked_acis.push(BlockedAci {
++                        aci_binary: Some(aci),
++                        timestamp: None,
++                    });
++                }
++            }
++            Thread::Group(master_key) => {
++                let params =
++                    GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*master_key));
++                let id = params.get_group_identifier().to_vec();
++                message.group_ids.push(id.clone());
++                message.blocked_groups.push(BlockedGroup {
++                    group_id: Some(id),
++                    timestamp: None,
++                });
++            }
++        }
++    }
++    message
++}
 diff -ruN a/presage/src/manager/contact_seen.rs b/presage/src/manager/contact_seen.rs
 --- a/presage/src/manager/contact_seen.rs
 +++ b/presage/src/manager/contact_seen.rs
@@ -531,38 +602,44 @@ diff -ruN a/presage/src/manager/linking.rs b/presage/src/manager/linking.rs
 diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
 --- a/presage/src/manager/mod.rs
 +++ b/presage/src/manager/mod.rs
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,11 @@
  //! Signal manager and its states
  
 +mod again;
++// sigcord:
++mod block_list;
  mod confirmation;
 +// sigcord: ours.
 +mod contact_seen;
  mod linking;
  mod registered;
  mod registration;
-@@ -9,6 +12,8 @@
+@@ -9,6 +14,10 @@
  use std::fmt;
  
  pub use self::confirmation::Confirmation;
 +// sigcord: ours.
 +pub use self::contact_seen::{contact_seen, ContactSaved};
++// sigcord:
++pub use self::block_list::block_list_answer;
  pub use self::linking::Linking;
  pub use self::registered::{
      Registered, RegistrationData, RegistrationType, LONG_TEXT_CONTENT_TYPE,
 diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.rs
 --- a/presage/src/manager/registered.rs
 +++ b/presage/src/manager/registered.rs
-@@ -18,7 +18,7 @@
+@@ -16,9 +16,8 @@
+     cipher,
+     configuration::{ServiceConfiguration, SignalServers},
      content::{Content, ContentBody, Metadata},
-     encrypt_device_name,
+-    encrypt_device_name,
      groups_v2::{decrypt_group, GroupsManager, InMemoryCredentialsCache},
 -    messagepipe::{Incoming, MessagePipe, ServiceCredentials},
 +    messagepipe::{AckHandle, Incoming, MessagePipe, ServiceCredentials},
      prelude::{phonenumber::PhoneNumber, MessageSenderError, ProtobufMessage, ServiceError, Uuid},
      profile_cipher::ProfileCipher,
      proto::{
-@@ -28,7 +28,7 @@
+@@ -28,7 +27,7 @@
              self, sticker_pack_operation, Content as SyncContent, StickerPackOperation,
          },
          AttachmentPointer, CallMessage, ContactRecord, DataMessage, EditMessage, GroupContextV2,
@@ -571,11 +648,21 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      },
      protocol::{
          Aci, DeviceId, IdentityKey, IdentityKeyStore, SenderCertificate, ServiceId, ServiceIdKind,
-@@ -63,12 +63,14 @@
+@@ -42,7 +41,7 @@
+     utils::TryIntoE164,
+     websocket::{
+         self,
+-        account::{AccountAttributes, DeviceCapabilities, DeviceInfo, WhoAmIResponse},
++        account::{DeviceCapabilities, DeviceInfo, WhoAmIResponse},
+         calling::TurnServer,
+         SignalWebSocket,
+     },
+@@ -63,12 +62,15 @@
  use tracing::{debug, error, info, trace, warn};
  use url::Url;
  
 +use super::again::Again;
++use super::block_list::block_list_answer;
 +use super::contact_seen::{contact_seen, ContactSaved};
  use crate::model::contacts::Contact;
  use crate::model::previews;
@@ -645,7 +732,31 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Returns a clone of a cached push service (with credentials).
      ///
      /// If no service is yet cached, it will create and cache one.
-@@ -712,11 +751,43 @@
+@@ -682,19 +721,16 @@
+         );
+ 
+         let store_inner = self.store.clone();
+-        let registration_data_inner = self.registration_data().clone();
+ 
+-        // We make a task to update the account attributes and refresh pre keys as needed that will
++        // We make a task to declare our capabilities and refresh pre keys as needed that will
+         // only yield a value if one of the two operations fail (stop signal).
+         //
+         // This is necessary because in this context, we can't do the classic tokio::spawn with a
+         // oneshot::channel() or CancellationToken because of !Send constraints in the Store.
+         let refresh_registration_task = async move {
+-            if let Err(error) =
+-                set_account_attributes(&mut account_manager, &store_inner, &registration_data_inner)
+-                    .await
+-            {
+-                error!(%error, "failed to set account attributes, this is problematic and should never happen!");
++            // sigcord: not the account's attributes, which are the phone's (see there).
++            if let Err(error) = declare_capabilities(&mut account_manager).await {
++                error!(%error, "failed to declare what this device can do");
+             }
+ 
+             if let Err(error) = register_pre_keys(&store_inner, &mut account_manager).await {
+@@ -712,11 +748,43 @@
          let incoming_messages_stream = futures::stream::unfold(init, |mut state| {
              async move {
                  loop {
@@ -692,7 +803,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                      None => {
                                          warn!("Message has no destination service ID, dropping.");
                                          continue;
-@@ -724,7 +795,7 @@
+@@ -724,7 +792,7 @@
                                      Some(ServiceId::Aci(_)) => {
                                          state
                                              .manager
@@ -701,7 +812,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                              .open_envelope(envelope, &mut rand::rng())
                                              .await
                                      }
-@@ -737,17 +808,41 @@
+@@ -737,17 +805,41 @@
                                          }
                                          state
                                              .manager
@@ -744,7 +855,42 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                              continue;
                                          }
                                          Ok(false) => {}
-@@ -1149,6 +1244,7 @@
+@@ -847,25 +939,21 @@
+                                                 });
+                                             }
+                                             RequestType::Blocked => {
+-                                                let blocked = match state
+-                                                    .manager
+-                                                    .store
+-                                                    .blocked()
+-                                                    .await
+-                                                {
+-                                                    Ok(blocked) => blocked,
+-                                                    Err(error) => {
+-                                                        warn!(%error, "failed to load blocked contacts and groups");
+-                                                        Vec::new()
+-                                                    }
+-                                                };
++                                                // sigcord: only the primary device answers.
++                                                let answer = block_list_answer(
++                                                    state.manager.state.device_id(),
++                                                    state.manager.store.blocked().await,
++                                                );
+                                                 let mut message_sender =
+                                                     state.message_sender.clone();
+                                                 tokio::task::spawn_local(async move {
++                                                    let Some(blocked) = answer else {
++                                                        return;
++                                                    };
+                                                     let result = message_sender
+                                                         .send_sync_message(SyncMessage {
+                                                             content: Some(SyncContent::Blocked(
+-                                                                blocked_sync_message(&blocked),
++                                                                blocked,
+                                                             )),
+                                                             ..SyncMessage::with_padding(
+                                                                 &mut rand::rng(),
+@@ -1149,6 +1237,7 @@
                                                  save_message(
                                                      &mut state.manager.store,
                                                      &mut websocket,
@@ -752,7 +898,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                                      content.clone(),
                                                      None,
                                                  )
-@@ -1161,7 +1257,10 @@
+@@ -1161,7 +1250,10 @@
                                      }
  
                                      ack.ack();
@@ -764,7 +910,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                  }
                                  Ok(None) => {
                                      debug!("empty envelope, message will be skipped!")
-@@ -1270,8 +1369,10 @@
+@@ -1270,8 +1362,10 @@
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
      /// [None] such that the chat will keep the current expire timer. If the expire timer is set,
@@ -777,7 +923,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message(
          &mut self,
          recipient: impl Into<ServiceId>,
-@@ -1290,7 +1391,6 @@
+@@ -1290,7 +1384,6 @@
          let mut content_body: ContentBody = message.into();
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -785,7 +931,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  
          let sender_certificate = self.sender_certificate().await?;
          let unidentified_access = self
-@@ -1347,6 +1447,7 @@
+@@ -1347,6 +1440,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -793,7 +939,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1404,26 +1505,6 @@
+@@ -1404,26 +1498,6 @@
          }))
      }
  
@@ -820,7 +966,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads one attachment prior to linking them in a message.
      pub async fn upload_attachment(
          &self,
-@@ -1437,6 +1518,19 @@
+@@ -1437,6 +1511,19 @@
              .await)
      }
  
@@ -840,7 +986,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads attachments prior to linking them in a message.
      pub async fn upload_attachments(
          &self,
-@@ -1456,8 +1550,10 @@
+@@ -1456,8 +1543,10 @@
      /// Sends one message in a group (v2). The `master_key_bytes` is required to have 32 elements.
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
@@ -853,7 +999,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message_to_group(
          &mut self,
          master_key_bytes: &[u8],
-@@ -1471,7 +1567,6 @@
+@@ -1471,7 +1560,6 @@
          let thread = Thread::Group(master_key_bytes);
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -861,7 +1007,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
          ensure_data_message_timestamp(&mut content_body, timestamp);
  
          let mut sender = self.new_message_sender().await?;
-@@ -1557,6 +1652,7 @@
+@@ -1557,6 +1645,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -869,7 +1015,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1952,6 +2048,7 @@
+@@ -1952,6 +2041,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -877,7 +1023,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              None,
          )
-@@ -2000,8 +2097,13 @@
+@@ -2000,8 +2090,13 @@
      }
  
      fn new_service_cipher_aci(&self) -> ServiceCipher<S::AciStore> {
@@ -892,7 +1038,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              self.state
                  .service_configuration()
                  .unidentified_sender_trust_roots,
-@@ -2012,9 +2114,9 @@
+@@ -2012,9 +2107,9 @@
          )
      }
  
@@ -904,7 +1050,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              self.state
                  .service_configuration()
                  .unidentified_sender_trust_roots,
-@@ -2484,6 +2586,16 @@
+@@ -2484,6 +2579,16 @@
      pending_delivery_receipts: HashMap<ServiceId, Vec<u64>>,
      pending_delivery_receipts_count: usize,
      queue_empty: bool,
@@ -921,7 +1067,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  }
  
  // Same batch size as Signal-Android's `IncomingMessageObserver`.
-@@ -2501,6 +2613,7 @@
+@@ -2501,6 +2606,7 @@
              pending_delivery_receipts: HashMap::new(),
              pending_delivery_receipts_count: 0,
              queue_empty: false,
@@ -929,7 +1075,35 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              manager,
          })
      }
-@@ -2623,6 +2736,7 @@
+@@ -2595,34 +2701,13 @@
+     }
+ }
+ 
+-fn blocked_sync_message(blocked: &[Thread]) -> sync_message::Blocked {
+-    let mut message = sync_message::Blocked::default();
+-    for thread in blocked {
+-        match thread {
+-            Thread::Contact(service_id) => {
+-                message.acis.push(service_id.service_id_string());
+-                message
+-                    .acis_binary
+-                    .push(service_id.raw_uuid().into_bytes().to_vec());
+-            }
+-            Thread::Group(master_key) => {
+-                let params =
+-                    GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*master_key));
+-                message
+-                    .group_ids
+-                    .push(params.get_group_identifier().to_vec());
+-            }
+-        }
+-    }
+-    message
+-}
+-
+ /// Save a message into the store.
+ /// Note that `override_thread` can be used to specify the thread the message will be stored in.
+ /// This is required when storing outgoing messages, as in this case the appropriate storage place cannot be derived from the message itself.
  async fn save_message<S: Store>(
      store: &mut S,
      identified_websocket: &mut websocket::SignalWebSocket<websocket::Identified>,
@@ -937,7 +1111,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      message: Content,
      override_thread: Option<Thread>,
  ) -> Result<(), Error<S::Error>> {
-@@ -2667,17 +2781,28 @@
+@@ -2667,17 +2752,28 @@
                  // TODO: mark this contact as "created by us" maybe to know whether we should update it or not
                  // NOTE: this needs to happen in the background!
                  let store_inner = store.clone();
@@ -976,7 +1150,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                      {
                          error!(%error, "failed to upsert newly seen contact!");
                      }
-@@ -2910,59 +3035,6 @@
+@@ -2910,106 +3006,23 @@
      Ok(())
  }
  
@@ -1033,9 +1207,70 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 -    Ok(())
 -}
 -
- async fn set_account_attributes<S: Store>(
+-async fn set_account_attributes<S: Store>(
++/// sigcord: all that a connection says of us: what this device can do. Upstream sent the whole
++/// account's attributes here (`PUT /v1/accounts/attributes`), with no registration lock and
++/// "findable by number" as fixed values, and the server takes those from a linked device too:
++/// each connection switched off what the person had set on their phone.
++async fn declare_capabilities(
      account_manager: &mut AccountManager,
-     store: &S,
+-    store: &S,
+-    data: &RegistrationData,
+-) -> Result<(), Error<S::Error>> {
+-    trace!("setting account attributes");
+-
+-    let pni_registration_id = data.pni_registration_id.ok_or(Error::RelinkNecessary)?;
+-
+-    let name = if let Some(device_name) = data.device_name() {
+-        let aci_key_pair = store.aci_protocol_store().get_identity_key_pair().await?;
+-        let mut rng = rng();
+-        Some(encrypt_device_name(
+-            &mut rng,
+-            device_name,
+-            aci_key_pair.identity_key(),
+-        )?)
+-    } else {
+-        None
+-    };
+-
++) -> Result<(), libsignal_service::push_service::ServiceError> {
+     account_manager
+-        .set_account_attributes(AccountAttributes {
+-            fetches_messages: true,
+-            registration_id: data.registration_id,
+-            pni_registration_id,
+-            name,
+-            registration_lock: None,
+-            unidentified_access_key: Some(data.profile_key.derive_access_key().to_vec()),
+-            unrestricted_unidentified_access: false,
+-            capabilities: Some(DeviceCapabilities {
+-                storage: true,
+-                transfer: false,
+-                attachment_backfill: false,
+-                spqr: true,
+-                profiles_v2: false,
+-                username_change_sync_message: true,
+-            }),
+-            discoverable_by_phone_number: true,
+-            recovery_password: None,
+-            video: false,
+-            voice: false,
++        .set_device_capabilities(&DeviceCapabilities {
++            storage: true,
++            transfer: false,
++            attachment_backfill: false,
++            spqr: true,
++            profiles_v2: false,
++            username_change_sync_message: true,
+         })
+-        .await?;
+-
+-    trace!("done setting account attributes");
+-    Ok(())
++        .await
+ }
+ 
+ async fn register_pre_keys<S: Store>(
 diff -ruN a/presage/src/model/groups.rs b/presage/src/model/groups.rs
 --- a/presage/src/model/groups.rs
 +++ b/presage/src/model/groups.rs

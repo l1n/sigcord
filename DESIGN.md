@@ -25,7 +25,8 @@ gets its own file and a line here.
   - [Discord's mark (`name_tag.rs`, `Bridge::channels`)](docs/design/bridges.md#discords-mark-name_tagrs-bridgechannels): on bridged people, in place of APP, and bridged channels; which those are, as the bridge says or as guessed
   - [Custom emoji on a bridge (`bridge_emoji.rs`, guild-admind `bridge/emoji.rs` and `bridge/reactions.rs`)](docs/design/bridges.md#custom-emoji-on-a-bridge-bridge_emojirs-guild-admind-bridgeemojirs-and-bridgereactionsrs): a guild's emoji and stickers as the server's sticker packs, and both sides' markup in messages and reactions
   - [Discord's markdown in bridged posts (`discord.rs`, `engine/discord.rs`, `app/text_blocks.rs`, `lib/text_blocks.dart`)](docs/design/bridges-markdown.md): read from what was typed there each time it's shown; its blocks, links that say where they go, and what quotes and forwards have
-  - [Fletcher's half of bridged emoji](docs/design/bridges-fletcher-emoji.md): a proposal, not built
+  - [Fletcher's half of bridged emoji](docs/design/bridges-fletcher-emoji.md), and emoji of other Discord servers (`guest_emoji.rs`, `Bridge::guests`): drawn, and offered nowhere
+- [Fletcher on Signal](docs/design/fletcher-on-signal.md), a proposal: the Discord bot's commands for people on sigcord, which of them for whom, and what comes first
 - [Reactions (`reactions.rs`)](docs/design/reactions-and-gifs.md#reactions-reactionsrs)
 - [Who reacted (`views/people.rs`, `app/people.rs`, `lib/people_sheet.dart`)](docs/design/reactions-and-gifs.md#who-reacted-viewspeoplers-apppeoplers-libpeople_sheetdart)
 - [Backends (`backend.rs`)](docs/design/overview.md#backends-backendrs)
@@ -41,10 +42,12 @@ gets its own file and a line here.
 - [Our own profile (`my_profile.rs`, `Backend::set_profile`)](docs/design/own-profile.md)
 - [Friend map (`guild_core::friend_map`, `crates/guild-map`)](docs/design/friend-map.md)
 - [Scale and storage (`store.rs`, `engine.rs`, `planner.rs`)](docs/design/scale-and-storage.md)
+- [The account's settings are the phone's (presage `declare_capabilities`, guild-presage `connect_tests.rs`)](docs/design/account-settings.md): what a connection says of us, and why never the account's attributes
 - [Importing Signal's own backup (`backup_import.rs`, `transfer/backup.rs`)](docs/design/signal-backup-import.md)
 - [Encryption at rest (`at_rest`, `crates/guild-keystore`)](docs/design/encryption-at-rest.md): what we keep on a device, encrypted
 - [App lock, hiding sigcord, the incognito keyboard (`app_lock.rs`, guild-ffi `app_lock.rs`, `lib/app_lock.dart`, `AppLock.kt`, `AppLock.swift`, desktop `app_lock.rs`)](docs/design/app-lock.md): the system's own check before anything shows, what a locked sigcord says and does, and what each system can hide
 - [Broken sessions and retry receipts (guild-presage `session_lock.rs`, `retry.rs`, `send_log.rs`, `tap.rs`, `sessions_tests.rs`)](docs/design/broken-sessions.md) (cited as "Broken sessions and retry receipts")
+- [The phone's block list (guild-presage, libsignal-service and presage, each `block_list.rs`)](docs/design/block-lists.md): Signal's old and new fields, what counts as an empty list, and why we never send one
 - [Android updates through a Signal group (`lib/updates.dart`, `Updater.kt`)](docs/design/updates.md#android-updates-through-a-signal-group-libupdatesdart-updaterkt) (cited as "Updates")
   - [One watcher, in core (`crates/guild-core/src/updates.rs`)](docs/design/updates.md#one-watcher-in-core-cratesguild-coresrcupdatesrs): reading posts and update.json, joining, hiding, looking and downloading, once for every app
   - [Installing by itself (`AutoUpdate.kt`)](docs/design/updates.md#installing-by-itself-autoupdatekt): with no tap where Android allows it, when nobody loses anything

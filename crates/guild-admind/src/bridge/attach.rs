@@ -439,7 +439,7 @@ mod tests {
         let admin = Rights::of(&hall(Permissions::ADMINISTRATOR), &me());
         assert!(admin.blocking("Lantern Hall").is_none() && admin.missing().is_empty());
         let mut hosted = hall(Permissions::NONE);
-        hosted.bridges.push(guild_core::manifest::Bridge { id: "b".into(), name: "Discord".into(), host: me(), created_by: me(), channels: None });
+        hosted.bridges.push(guild_core::manifest::Bridge { id: "b".into(), name: "Discord".into(), host: me(), created_by: me(), channels: None, guests: Default::default() });
         assert!(Rights::of(&hosted, &me()).blocking("x").is_none(), "its bridge is there already");
 
         let m = hall(Permissions::NONE);

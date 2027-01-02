@@ -491,8 +491,8 @@ pub struct GuildApp {
     view_once: bool,
     /// Which of the channel's messages we hold (held.rs).
     held: held::Held,
-    /// An ask for older shared history, while we wait for it.
-    older: Option<older::OlderAsk>,
+    /// What's above the open chat's first message, as last read (older.rs).
+    above: guild_core::above::Above,
     /// GIFs saved to favourites from here (their stars stay lit).
     gifs_saved: HashSet<String>,
     /// The Forward picker opened last (app/forward.rs), told how its files
@@ -781,7 +781,7 @@ impl GuildApp {
             super_mode: false,
             view_once: false,
             held: Default::default(),
-            older: None,
+            above: guild_core::above::Above::Start,
             buttons_pressed: Default::default(),
             last_form: None,
             gifs_saved: HashSet::new(),
@@ -902,7 +902,7 @@ impl GuildApp {
         if !fresh && !moved && self.jumps.want.is_none() {
             self.let_go(follow);
         }
-        self.older_arrived();
+        self.above = self.client.above(&g);
         self.typing = self.client.typing(&g);
         if self.jumps.want.is_some() {
             // A jump is waiting for the next draw: leave it be.
@@ -3266,7 +3266,11 @@ impl GuildApp {
                     this.at_top(cx);
                 }
             }));
-        let mut welcome = channel.as_ref().map(|ch| {
+        let top = self.top();
+        let mut head = channel.as_ref().map(|ch| {
+            if !top.as_ref().is_some_and(|t| t.begins) {
+                return older::not_the_start(top.as_ref());
+            }
             // Core's words, the phone's too.
             let welcome = guild_core::chat_words::welcome(&ch.kind, &ch.name, ch.note_to_self, ch.locked);
             chat_style::cards::welcome(
@@ -3298,6 +3302,7 @@ impl GuildApp {
                     .child(div().text_color(t::muted()).child(SharedString::from(welcome.body)))
                     .children(self.render_dm_in_common(ch, cx)),
             )
+            .into_any_element()
         });
         let msgs = self.messages.clone();
         // History an admin shared when we joined: dimmed, and marked off
@@ -3309,7 +3314,7 @@ impl GuildApp {
         let grouped = |ix: usize| msgs[ix].grouped && Some(ix) != divider_at && Some(ix) != new_at;
         // Only the rows in view and round it are made (rows.rs).
         let scroll = self.scroll.clone();
-        let others = welcome.iter().map(|_| (0, rows::HEAD)).chain(divider_at.map(|d| (d + 1, rows::DIVIDER)));
+        let others = head.iter().map(|_| (0, rows::HEAD)).chain(divider_at.map(|d| (d + 1, rows::DIVIDER)));
         scroll.hold(&msgs, others.collect());
         let keep = self.kept_rows(&msgs, false, |ix| older::item_at(ix, divider_at));
         let mut cards = t::card().map(|c| chat_style::cards::Cards::new(c, scroll.cards()));
@@ -3334,7 +3339,7 @@ impl GuildApp {
             let mut begins = true;
             for row in made.clone() {
                 let Some(ix) = scroll.message(row) else {
-                    let el = welcome.take().filter(|_| row == 0).map_or_else(imported_divider, IntoElement::into_any_element);
+                    let el = head.take().filter(|_| row == 0).unwrap_or_else(imported_divider);
                     list = list.child(scroll.made(row, el));
                     continue;
                 };
@@ -3501,7 +3506,7 @@ impl GuildApp {
         drop(on_paper);
         // What floats over the messages is its tint, and solid.
         let on_paper = t::beside_paper(&look);
-        let (older_note, jump_note, present_bar) = (self.render_older_note(), self.render_jump_note(), self.render_present_bar(cx));
+        let (jump_note, present_bar) = (self.render_jump_note(), self.render_present_bar(cx));
         drop(on_paper);
         let pins = self.render_pins(window, cx);
         // Under the header's button, as pins are.
@@ -3526,9 +3531,8 @@ impl GuildApp {
         div().relative().flex_1().min_w(px(0.)).h_full().flex().flex_col().bg(if tint { t::beside(&look) } else { t::chat() }).map(t::nest_pane).key_context(Part::Messages.context()).children(behind).child(header).children(call_top.map(on_bar)).children(history_card.map(on_bar)).children(safety.map(on_bar)).children(live.map(on_bar)).child(match (age_gate, forum) {
             (Some(g), _) => g,
             (None, Some(f)) => f,
-            // The older-history note floats over the top of the messages,
-            // and Jump to Present over their bottom; the unread bar sits
-            // above them.
+            // Jump to Present floats over the messages' bottom; the unread
+            // bar sits above them.
             (None, None) => div()
                 .relative()
                 .flex_1()
@@ -3546,7 +3550,6 @@ impl GuildApp {
                         .child(self.jumps.place.list(&self.scroll, list))
                         .child(self.jumps.hold.after(&self.scroll))
                         .child(self.part(Part::Messages, cx))
-                        .children(older_note)
                         .children(jump_note)
                         .children(present_bar),
                 )

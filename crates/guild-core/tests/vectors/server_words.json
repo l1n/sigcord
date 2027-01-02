@@ -266,6 +266,8 @@
     "animated": "Animated",
     "cant_upload": "This account can't upload sticker packs",
     "choose": "Choose PNG, APNG or WebP images",
+    "guests_heading": "FROM OTHER DISCORD SERVERS",
+    "guests_note": "In messages that came from Discord. They aren't in anyone's emoji picker. One you remove shows as its name, and doesn't come back.",
     "name": "Emoji's name",
     "name_hint": "name",
     "name_rule": "2–32 lowercase letters, digits or _",

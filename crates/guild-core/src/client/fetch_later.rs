@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::backend::Attachment;
+use crate::engine::above::Page;
 
 /// The longest wait between tries.
 const MAX_WAIT: Duration = Duration::from_secs(600);
@@ -36,7 +37,7 @@ impl Client {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn fetch_history(&self, groups: Vec<GroupId>, sender: Aci, attachment: Attachment, sha256: String, id: String, key: String, secret: [u8; 32]) {
+    pub(super) fn fetch_history(&self, groups: Vec<GroupId>, sender: Aci, attachment: Attachment, sha256: String, id: String, key: String, secret: [u8; 32], page: Page, all: Vec<GroupId>) {
         let c = self.clone();
         tokio::spawn(async move {
             let Some(bytes) = c.download_until("history", &attachment.id, || true).await else { return };
@@ -48,13 +49,8 @@ impl Client {
                 Ok(Ok(chans)) => {
                     // Not translated: for the log.
                     tracing::info!("the history of {} channels came", chans.len());
-                    let mut ch = vec![];
-                    {
-                        let mut e = c.inner.engine.lock().unwrap();
-                        for h in chans.into_iter().filter(|h| groups.contains(&h.group)) {
-                            ch.extend(e.history_arrived(h.group, &sender, h.items));
-                        }
-                    }
+                    let ours = chans.into_iter().filter(|h| groups.contains(&h.group)).collect();
+                    let ch = c.inner.engine.lock().unwrap().answer_came(&sender, page, ours, &all);
                     c.emit(ch);
                 }
                 Ok(Err(e)) => tracing::warn!("history answer didn't open: {e}"),

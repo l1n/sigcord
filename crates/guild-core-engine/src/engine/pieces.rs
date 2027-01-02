@@ -23,6 +23,7 @@ impl Engine {
                 None
             }
             Err(e) => {
+                id.and_then(|id| self.piece_files.remove(&id));
                 tracing::debug!("bad control message from {author:?}: {e}");
                 None
             }
@@ -55,8 +56,8 @@ mod tests {
     fn answer(e: &Engine) -> [BackendEvent; 2] {
         let id = e.history_asked.keys().next().unwrap().clone();
         let many = (0..40).map(|_| GroupId(rand_id()));
-        let mine: Vec<GroupId> = e.history_asked[&id].0.iter().copied().collect();
-        let head = ControlEvent::HistoryRef { groups: mine.into_iter().chain(many).collect(), id, key: "k".into(), count: 1, sha256: String::new() };
+        let mine: Vec<GroupId> = e.history_asked[&id].left.iter().copied().collect();
+        let head = ControlEvent::HistoryRef { groups: mine.into_iter().chain(many).collect(), id, key: "k".into(), count: 1, sha256: String::new(), all: vec![] };
         let bodies = control::encode(&head);
         assert_eq!(bodies.len(), 2);
         let file: Attachment = serde_json::from_value(serde_json::json!({"id": "f", "content_type": "x"})).unwrap();
@@ -103,6 +104,19 @@ mod tests {
         assert_eq!(fetched(&e.handle(last).1), 0);
         assert_eq!(fetched(&e.handle(first).1), 1);
         assert!(e.piece_files.is_empty());
+    }
+
+    /// Whole, and nothing we can read: its file isn't kept.
+    #[test]
+    fn what_cant_be_read_leaves_nothing() {
+        let (mut e, _) = joined(2);
+        let [first, last] = answer(&e);
+        let BackendEvent::Message { body, attachments, .. } = last else { unreachable!() };
+        let id = control::message_id(&body).unwrap().to_string();
+        assert!(e.control_piece(&aci(2), &body, attachments).is_none() && e.piece_files.len() == 1);
+        assert!(e.control_piece(&aci(2), &format!("{}{id} 1/2 !", control::PREFIX), vec![]).is_none());
+        assert!(e.piece_files.is_empty() && e.pieces_lost().is_empty());
+        drop(first);
     }
 
     /// One that never comes: the log says so, and the history is asked for

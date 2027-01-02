@@ -264,7 +264,7 @@ impl EmojiUse {
             .filter_map(|e| match &e.server {
                 None => Some(RecentEmoji::Unicode { emoji: e.emoji.clone(), files: twemoji_files(&e.emoji), shortcode: shortcode_of(&e.emoji).map(String::from) }),
                 Some(s) if Some(s) == server => {
-                    let ce = manifest?.emoji_named(&e.emoji)?;
+                    let ce = manifest?.own_emoji().find(|x| x.name == e.emoji)?;
                     match custom_segment(ce) {
                         Segment::Custom { name, pack_id, pack_key, sticker_id, fallback } => Some(RecentEmoji::Custom { name, pack_id, pack_key, sticker_id, fallback }),
                         _ => None,

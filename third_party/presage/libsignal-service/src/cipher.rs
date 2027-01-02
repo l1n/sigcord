@@ -527,7 +527,9 @@ where
             },
         };
 
-        let message = crate::proto::Content::decode(parts.data.as_slice())?;
+        let mut message = crate::proto::Content::decode(parts.data.as_slice())?;
+        // sigcord:
+        crate::block_list::leave_out_unread(&mut message, &parts.data);
         let pni_verified = if let Some(msg) = &message.pni_signature_message {
             self.verify_pni_signature(parts.sender, parts.sender_device, msg)
                 .await

@@ -5,6 +5,7 @@
 //! on a phone), and `linus` only has the official Signal app: we look at
 //! the raw events his account receives.
 
+use guild_core::above::Above;
 use guild_core::backend::*;
 use guild_core::client::{ChannelEdit, Client, ClientOptions, NewEmoji, OpenRead};
 use guild_core::control::{self, ControlEvent, ReactionEmoji};
@@ -20,7 +21,7 @@ mod support;
 use support::*;
 
 fn opts() -> ClientOptions {
-    ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(50), crosspost_wait: Duration::from_millis(400), ..Default::default() }
+    ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(50), history_spread: Duration::ZERO, crosspost_wait: Duration::from_millis(400), ..Default::default() }
 }
 
 async fn client(b: &MockBackend) -> Client {
@@ -2053,18 +2054,20 @@ async fn an_expired_message_stays_gone_when_it_comes_again() {
     assert_eq!(unread(&mo), Some(2));
 
     // A member's app changed to share disappearing messages (ours never
-    // do): the owner's other device answers Mo's ask for older history
-    // with a copy, beside an older message that's taken.
+    // do): told that there's history, Mo's computer asks, and the owner's
+    // other device answers with a copy, beside an older message that's
+    // taken.
+    w.mobile.shutdown();
     let spy = w.net.link_device(&w.owner_b);
     let control_g = w.owner.manifest(&w.sid).unwrap().control_group.id;
-    assert!(mo.load_older_history(&g, after).await.unwrap());
+    w.owner.announce_history(&w.sid, vec![g]).await.unwrap();
     let re = std::cell::RefCell::new(control::Reassembler::default());
     let asked = std::cell::RefCell::new(None);
     until("the owner's device sees the ask", || {
         for ev in spy.drain() {
             if let BackendEvent::Message { author, body, .. } = ev {
                 if let Ok(Some(ControlEvent::HistoryRequest { groups, id, key, before })) = re.borrow_mut().push(&author, &body, 0) {
-                    if author == mo.me() && groups == [g] && before == after {
+                    if author == mo.me() && groups == [g] && before == u64::MAX {
                         *asked.borrow_mut() = Some((id, key));
                     }
                 }
@@ -2084,8 +2087,8 @@ async fn an_expired_message_stays_gone_when_it_comes_again() {
     let (theirs, data) = guild_core::history::seal(&key, &id, &items).unwrap();
     let file = std::env::temp_dir().join(format!("sg-erased-answer-{}.bin", uuid_like()));
     std::fs::write(&file, &data).unwrap();
-    let head = ControlEvent::HistoryRef { groups: vec![g], id, key: theirs, count: 2, sha256: control::sha256_hex(&data) };
-    let body = control::encode(&head).remove(0);
+    let head = ControlEvent::HistoryRef { groups: vec![g], id, key: theirs, count: 2, sha256: control::sha256_hex(&data), all: vec![] };
+    let body = control::encode_one(&head).unwrap();
     spy.send(&control_g, OutgoingMessage { body, attachments: vec![file.to_string_lossy().into_owned()], ..Default::default() }).await.unwrap();
     until("Mo's computer takes the rest of the share", || mo.messages(&g, 10, None).iter().any(|m| m.body == "from long ago" && m.imported)).await;
     assert!(!has(&mo, t), "a shared copy doesn't bring it back");
@@ -4592,8 +4595,8 @@ async fn older_history_by_page() {
     until("Zed gets the latest 200", || shared(&zed) == 200).await;
     let oldest = zed.messages(&g, 500, None).into_iter().find(|m| m.body.starts_with("m ")).unwrap();
     assert_eq!(oldest.body, "m 30");
-    assert!(zed.load_older_history(&g, oldest.sent_at).await.unwrap());
-    assert!(!zed.load_older_history(&g, oldest.sent_at).await.unwrap(), "not twice at once");
+    assert_eq!(zed.above(&g), Above::More);
+    assert_eq!(zed.reached_top(&g), Above::Asking);
     until("and the 30 before them", || shared(&zed) == 230).await;
     assert_eq!(zed.messages(&g, 500, None).into_iter().find(|m| m.body.starts_with("m ")).unwrap().body, "m 0");
 }

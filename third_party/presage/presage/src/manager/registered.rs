@@ -16,7 +16,6 @@ use libsignal_service::{
     cipher,
     configuration::{ServiceConfiguration, SignalServers},
     content::{Content, ContentBody, Metadata},
-    encrypt_device_name,
     groups_v2::{decrypt_group, GroupsManager, InMemoryCredentialsCache},
     messagepipe::{AckHandle, Incoming, MessagePipe, ServiceCredentials},
     prelude::{phonenumber::PhoneNumber, MessageSenderError, ProtobufMessage, ServiceError, Uuid},
@@ -42,7 +41,7 @@ use libsignal_service::{
     utils::TryIntoE164,
     websocket::{
         self,
-        account::{AccountAttributes, DeviceCapabilities, DeviceInfo, WhoAmIResponse},
+        account::{DeviceCapabilities, DeviceInfo, WhoAmIResponse},
         calling::TurnServer,
         SignalWebSocket,
     },
@@ -64,6 +63,7 @@ use tracing::{debug, error, info, trace, warn};
 use url::Url;
 
 use super::again::Again;
+use super::block_list::block_list_answer;
 use super::contact_seen::{contact_seen, ContactSaved};
 use crate::model::contacts::Contact;
 use crate::model::previews;
@@ -721,19 +721,16 @@ impl<S: Store> Manager<S, Registered> {
         );
 
         let store_inner = self.store.clone();
-        let registration_data_inner = self.registration_data().clone();
 
-        // We make a task to update the account attributes and refresh pre keys as needed that will
+        // We make a task to declare our capabilities and refresh pre keys as needed that will
         // only yield a value if one of the two operations fail (stop signal).
         //
         // This is necessary because in this context, we can't do the classic tokio::spawn with a
         // oneshot::channel() or CancellationToken because of !Send constraints in the Store.
         let refresh_registration_task = async move {
-            if let Err(error) =
-                set_account_attributes(&mut account_manager, &store_inner, &registration_data_inner)
-                    .await
-            {
-                error!(%error, "failed to set account attributes, this is problematic and should never happen!");
+            // sigcord: not the account's attributes, which are the phone's (see there).
+            if let Err(error) = declare_capabilities(&mut account_manager).await {
+                error!(%error, "failed to declare what this device can do");
             }
 
             if let Err(error) = register_pre_keys(&store_inner, &mut account_manager).await {
@@ -942,25 +939,21 @@ impl<S: Store> Manager<S, Registered> {
                                                 });
                                             }
                                             RequestType::Blocked => {
-                                                let blocked = match state
-                                                    .manager
-                                                    .store
-                                                    .blocked()
-                                                    .await
-                                                {
-                                                    Ok(blocked) => blocked,
-                                                    Err(error) => {
-                                                        warn!(%error, "failed to load blocked contacts and groups");
-                                                        Vec::new()
-                                                    }
-                                                };
+                                                // sigcord: only the primary device answers.
+                                                let answer = block_list_answer(
+                                                    state.manager.state.device_id(),
+                                                    state.manager.store.blocked().await,
+                                                );
                                                 let mut message_sender =
                                                     state.message_sender.clone();
                                                 tokio::task::spawn_local(async move {
+                                                    let Some(blocked) = answer else {
+                                                        return;
+                                                    };
                                                     let result = message_sender
                                                         .send_sync_message(SyncMessage {
                                                             content: Some(SyncContent::Blocked(
-                                                                blocked_sync_message(&blocked),
+                                                                blocked,
                                                             )),
                                                             ..SyncMessage::with_padding(
                                                                 &mut rand::rng(),
@@ -2708,28 +2701,6 @@ async fn is_blocked<S: Store>(store: &S, content: &Content) -> Result<bool, S::E
     }
 }
 
-fn blocked_sync_message(blocked: &[Thread]) -> sync_message::Blocked {
-    let mut message = sync_message::Blocked::default();
-    for thread in blocked {
-        match thread {
-            Thread::Contact(service_id) => {
-                message.acis.push(service_id.service_id_string());
-                message
-                    .acis_binary
-                    .push(service_id.raw_uuid().into_bytes().to_vec());
-            }
-            Thread::Group(master_key) => {
-                let params =
-                    GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*master_key));
-                message
-                    .group_ids
-                    .push(params.get_group_identifier().to_vec());
-            }
-        }
-    }
-    message
-}
-
 /// Save a message into the store.
 /// Note that `override_thread` can be used to specify the thread the message will be stored in.
 /// This is required when storing outgoing messages, as in this case the appropriate storage place cannot be derived from the message itself.
@@ -3035,53 +3006,23 @@ async fn save_story<S: Store>(
     Ok(())
 }
 
-async fn set_account_attributes<S: Store>(
+/// sigcord: all that a connection says of us: what this device can do. Upstream sent the whole
+/// account's attributes here (`PUT /v1/accounts/attributes`), with no registration lock and
+/// "findable by number" as fixed values, and the server takes those from a linked device too:
+/// each connection switched off what the person had set on their phone.
+async fn declare_capabilities(
     account_manager: &mut AccountManager,
-    store: &S,
-    data: &RegistrationData,
-) -> Result<(), Error<S::Error>> {
-    trace!("setting account attributes");
-
-    let pni_registration_id = data.pni_registration_id.ok_or(Error::RelinkNecessary)?;
-
-    let name = if let Some(device_name) = data.device_name() {
-        let aci_key_pair = store.aci_protocol_store().get_identity_key_pair().await?;
-        let mut rng = rng();
-        Some(encrypt_device_name(
-            &mut rng,
-            device_name,
-            aci_key_pair.identity_key(),
-        )?)
-    } else {
-        None
-    };
-
+) -> Result<(), libsignal_service::push_service::ServiceError> {
     account_manager
-        .set_account_attributes(AccountAttributes {
-            fetches_messages: true,
-            registration_id: data.registration_id,
-            pni_registration_id,
-            name,
-            registration_lock: None,
-            unidentified_access_key: Some(data.profile_key.derive_access_key().to_vec()),
-            unrestricted_unidentified_access: false,
-            capabilities: Some(DeviceCapabilities {
-                storage: true,
-                transfer: false,
-                attachment_backfill: false,
-                spqr: true,
-                profiles_v2: false,
-                username_change_sync_message: true,
-            }),
-            discoverable_by_phone_number: true,
-            recovery_password: None,
-            video: false,
-            voice: false,
+        .set_device_capabilities(&DeviceCapabilities {
+            storage: true,
+            transfer: false,
+            attachment_backfill: false,
+            spqr: true,
+            profiles_v2: false,
+            username_change_sync_message: true,
         })
-        .await?;
-
-    trace!("done setting account attributes");
-    Ok(())
+        .await
 }
 
 async fn register_pre_keys<S: Store>(

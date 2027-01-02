@@ -112,7 +112,6 @@ pub(crate) const NET: &[&str] = &[
     "answer_request",
     "set_blocked",
     "set_dm_timer",
-    "load_older_history",
     "answer_challenge",
     "debug_log_send",
     // servers
@@ -294,6 +293,7 @@ const LOCAL: &[(&str, &str)] = &[
     ("demo_extras", "the demo's in-process network; the app's call doesn't wait for it"),
     ("demo_post", "the demo's in-process network"),
     ("demo_discord_posts", "the demo's in-process network"),
+    ("demo_past", "the demo's in-process network"),
     ("demo_react", "the demo's in-process network"),
     ("demo_ours", "the demo's in-process network"),
     ("start_sticker", "queued in the outbox"),
@@ -327,6 +327,7 @@ const BY_NAME: &[&str] = &[
     "demo_block_files",
     "demo_post",
     "demo_discord_posts",
+    "demo_past",
     "update_fetch",
     // plain_group.rs
     "plain_group_candidates",

@@ -6,6 +6,7 @@
 //! message, and what turns an emoji's markup on one side into the other's.
 
 use super::cards::CardKept;
+use super::proto::LinkIn;
 use guild_core::ids::*;
 use guild_core::manifest::Visibility;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -53,6 +54,10 @@ pub struct Placed {
     pub copied: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+    /// What stands in our live post for files that couldn't go with it: an
+    /// edit's words have it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead: Option<LinkIn>,
 }
 
 impl Placed {
@@ -322,6 +327,12 @@ pub struct Unnamed {
 }
 
 impl State {
+    /// The channels that were there before we bridged them: what was said in
+    /// them until then isn't ours to know.
+    pub fn there_before(&self) -> BTreeSet<GroupId> {
+        self.guilds.values().flat_map(|g| g.channels.values()).filter(|c| c.attached).map(|c| c.group).collect()
+    }
+
     /// The guild and channel (Discord) a sigcord group mirrors.
     pub fn by_group(&self, g: &GroupId) -> Option<(u64, u64)> {
         self.guilds.iter().find_map(|(gid, s)| s.channels.iter().find(|(_, c)| &c.group == g && !c.off).map(|(cid, _)| (*gid, *cid)))
@@ -704,7 +715,7 @@ mod tests {
                 },
             );
             s.save_state(&st).unwrap();
-            let ours = Placed { group: g, author: None, sent_at: 100, channel: 5, thread: None, copied: true, deleted: false };
+            let ours = Placed { group: g, author: None, sent_at: 100, channel: 5, thread: None, copied: true, deleted: false, instead: None };
             let theirs = Placed { author: Some(Aci::new("ada")), sent_at: 100, copied: false, ..ours.clone() };
             s.put(&[(10, ours), (11, theirs)]).unwrap();
             s.set_reactors(10, "d", "👍", &["7".into()]).unwrap();

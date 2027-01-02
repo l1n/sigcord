@@ -59,6 +59,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # An HTTPS server to make link cards from (link_cards/tests.rs): the rustls
 # reqwest uses, already in the lock.
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+# That one's certificates in tests/signal_roots.rs, made up as it runs.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 # The websocket code libsignal-service reads frames with, for spam_token.rs's tests.
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 # The server sessions_tests.rs sends to, on this computer; all in the lock.

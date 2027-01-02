@@ -241,23 +241,12 @@ impl SignalWebSocket<websocket::Identified> {
         }
     }
 
-    pub async fn set_account_attributes(
-        &mut self,
-        attributes: AccountAttributes,
-    ) -> Result<(), ServiceError> {
-        self.http_request(Method::PUT, "/v1/accounts/attributes")?
-            .send_json(&attributes)
-            .await?
-            .service_error_for_status()
-            .await?;
-
-        Ok(())
-    }
+    // sigcord: no `set_account_attributes` (`PUT /v1/accounts/attributes`). The
+    // server takes its registration lock, discoverability by number and access
+    // key for the whole account from any device, and only the phone knows them
+    // (../SIGCORD-PATCH.md).
 
     /// Replace this device's capabilities, leaving the account's attributes alone.
-    ///
-    /// A linked device uses this instead of `set_account_attributes`, whose
-    /// registration lock, discoverability and access key apply to the whole account.
     pub async fn set_device_capabilities(
         &mut self,
         capabilities: &DeviceCapabilities,

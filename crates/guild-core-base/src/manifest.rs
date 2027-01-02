@@ -674,6 +674,11 @@ pub struct Bridge {
     /// app doesn't see it (see DESIGN.md, Bridges).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<BTreeSet<ChannelId>>,
+    /// The sticker packs of emoji that aren't its Discord server's own
+    /// (`guest_emoji.rs`), by id. Outside every snapshot's id too: an older
+    /// app doesn't see it, and offers them with the server's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub guests: BTreeSet<String>,
 }
 
 impl Bridge {
@@ -2237,7 +2242,7 @@ mod tests {
         // Only what the author may mention.
         assert!(at(&m, &mod_, "@everyone @Night Shift").is_empty());
         // A bridge posts for people without its rights, the owner's here.
-        m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: owner.clone(), created_by: owner.clone(), channels: None });
+        m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: owner.clone(), created_by: owner.clone(), channels: None, guests: Default::default() });
         assert!(at(&m, &owner, "@everyone @Night Shift").is_empty());
         m.roles.iter_mut().find(|r| r.id == r_mod).unwrap().mentionable = true;
         assert_eq!(at(&m, &owner, "@everyone @Night Shift"), [("@Night Shift".to_string(), GroupTarget::Role(r_mod.clone()))]);

@@ -138,7 +138,7 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
                         size: u(x, "size").unwrap_or(0),
                         width: u(x, "width").unwrap_or(0) as u32,
                         height: u(x, "height").unwrap_or(0) as u32,
-                        voice: x.get("voiceNote").and_then(Value::as_bool).unwrap_or(false),
+                        voice: x.get("isVoiceNote").and_then(Value::as_bool).unwrap_or(false),
                         ..Default::default()
                     })
                 })
@@ -324,7 +324,8 @@ mod tests {
                 "timestamp": 1000, "message": "hi :party_parrot:",
                 "groupInfo": {"groupId": G, "groupName": "x", "revision": 3, "type": "DELIVER"},
                 "quote": {"id": 900, "authorNumber": "+1", "authorUuid": "bbbb", "text": "earlier", "attachments": []},
-                "attachments": [{"contentType": "image/png", "filename": "a.png", "id": "att1", "size": 10, "width": 2, "height": 3}],
+                "attachments": [{"contentType": "image/png", "filename": "a.png", "id": "att1", "size": 10, "width": 2, "height": 3, "isVoiceNote": false},
+                    {"contentType": "audio/aac", "filename": null, "id": "att2", "size": 10, "isVoiceNote": true}],
                 "sticker": {"packId": "abcd", "stickerId": 2}
             }
         });
@@ -338,6 +339,7 @@ mod tests {
         assert_eq!(quote.as_ref().unwrap().sent_at, 900);
         assert_eq!(sticker.as_ref().unwrap().sticker_id, 2);
         assert_eq!(attachments[0].id, "att1");
+        assert_eq!(attachments.iter().map(|a| a.voice).collect::<Vec<_>>(), [false, true]);
         assert!(edit_of.is_none());
     }
 

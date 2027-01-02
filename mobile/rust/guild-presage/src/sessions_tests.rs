@@ -248,12 +248,22 @@ impl World {
 
     /// It writes to us in the open; the message is on its way.
     async fn they_write(&self, d: &Device, text: &str) -> CiphertextMessage {
-        let content = ContentBody::DataMessage(DataMessage { body: Some(text.into()), ..Default::default() }).into_proto().encode_to_vec();
-        d.encrypt(&me(), &crate::stories::pad(4, &content)).await.unwrap()
+        self.they_send(d, &ContentBody::DataMessage(DataMessage { body: Some(text.into()), ..Default::default() }).into_proto().encode_to_vec()).await
+    }
+
+    async fn they_send(&self, d: &Device, content: &[u8]) -> CiphertextMessage {
+        d.encrypt(&me(), &crate::stories::pad(4, content)).await.unwrap()
     }
 
     /// It arrives: what the app gets.
     async fn arrives(&mut self, d: &Device, m: &CiphertextMessage) -> Result<String, String> {
+        match self.opens(d, m).await? {
+            ContentBody::DataMessage(d) => Ok(d.body.unwrap()),
+            other => Err(format!("{other:?}")),
+        }
+    }
+
+    async fn opens(&mut self, d: &Device, m: &CiphertextMessage) -> Result<ContentBody, String> {
         let kind = match m.message_type() {
             CiphertextMessageType::PreKey => envelope::Type::PrekeyMessage,
             _ => envelope::Type::DoubleRatchet,
@@ -268,10 +278,7 @@ impl World {
             content: Some(m.serialize().to_vec()),
             ..Default::default()
         };
-        match self.cipher.open_envelope(e, &mut rand::rng()).await.map_err(|e| e.to_string())?.unwrap().body {
-            ContentBody::DataMessage(d) => Ok(d.body.unwrap()),
-            other => Err(format!("{other:?}")),
-        }
+        Ok(self.cipher.open_envelope(e, &mut rand::rng()).await.map_err(|e| e.to_string())?.unwrap().body)
     }
 
     /// We write to the friend.
@@ -501,6 +508,38 @@ fn an_unreadable_session_is_replaced() {
             assert_eq!(w.we_write("after").await, Ok(vec![1]));
             assert_eq!(w.they_read().await, [(1, "after".to_owned())]);
             assert!(w.active(&friend).await);
+        }
+    });
+}
+
+/// A block list from our phone, as its bytes come: one that's empty says
+/// nobody is blocked, and one with nothing we know in it says nothing (see
+/// docs/design/block-lists.md).
+#[test]
+fn a_block_list_in_a_newer_format_isnt_taken_for_an_empty_one() {
+    use presage::proto::sync_message::{blocked::BlockedGroup, Blocked, Content as SyncContent};
+    fn field(tag: u8, bytes: &[u8]) -> Vec<u8> {
+        [&[tag << 3 | 2, bytes.len().try_into().unwrap()], bytes].concat()
+    }
+    run(async {
+        let mut w = World::new("block-list").await;
+        let phone = Device::new(&ME.to_string(), 1);
+        w.they_start(&phone).await;
+        let someone = [0xad; 16];
+        let (newer, group) = (field(8, &field(1, &someone)), Blocked { blocked_groups: vec![BlockedGroup { group_id: Some(vec![7; 32]), timestamp: Some(0) }], ..Default::default() });
+        let named = Blocked { acis_binary: vec![someone.to_vec()], ..Default::default() };
+        for (list, want) in [
+            (vec![], Some(Blocked::default())),
+            (newer.clone(), None),
+            (group.encode_to_vec(), Some(group.clone())),
+            ([group.encode_to_vec(), newer.clone()].concat(), None),
+            // Somebody's named: it's read, whatever else there is.
+            ([named.encode_to_vec(), newer].concat(), Some(named)),
+        ] {
+            // Content, its SyncMessage, and the list in that.
+            let m = w.they_send(&phone, &field(2, &field(6, &list))).await;
+            let ContentBody::SynchronizeMessage(s) = w.opens(&phone, &m).await.unwrap() else { panic!("not a sync message") };
+            assert_eq!(s.content, want.map(SyncContent::Blocked), "{list:?}");
         }
     });
 }

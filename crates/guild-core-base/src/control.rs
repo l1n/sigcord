@@ -91,8 +91,19 @@ pub enum ControlEvent {
     HistoryRequest { groups: Vec<GroupId>, id: String, key: String, before: u64 },
     /// An answer for some of those channels: their history, encrypted to
     /// the request's key, is this message's attachment. `key` is the
-    /// answerer's public key.
-    HistoryRef { groups: Vec<GroupId>, id: String, key: String, count: u32, sha256: String },
+    /// answerer's public key. Of `all`, nothing is older than what's in
+    /// here, or, those not in `groups`, than what was asked for: then the
+    /// message may have no attachment. Only a bridge says so, of what it
+    /// carries; an older one never does.
+    HistoryRef {
+        groups: Vec<GroupId>,
+        id: String,
+        key: String,
+        count: u32,
+        sha256: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        all: Vec<GroupId>,
+    },
     /// "These channels' history just grew below what you have" (a bridge
     /// finished copying a Discord channel's past): ask again. Only their
     /// Signal admins are heeded.

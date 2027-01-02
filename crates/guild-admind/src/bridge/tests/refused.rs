@@ -140,6 +140,55 @@ async fn a_refused_post_goes_when_theres_room() {
     t.end().await;
 }
 
+/// A file that can't go (it's damaged, so there's no telling what it says of
+/// where it was taken) is its name and a link to the post on Discord, beside
+/// the words and files that do; and so it stays when the words are edited.
+#[tokio::test]
+async fn a_file_that_cant_go_is_a_link() {
+    let t = on_cli().await;
+    let bad = |name: &str| json!({"path": written(&t.dir, name, b"OggS\x09, a version that nobody knows"), "filename": name});
+    let mut alone = t.post(1001, "", 0);
+    alone["files"] = json!([bad("hoot.ogg")]);
+    t.s.call("post", alone).await;
+    let mut beside = t.post(1002, "a barn owl", 2);
+    beside["files"].as_array_mut().unwrap().insert(1, bad("barn owl.ogg"));
+    beside["links"] = json!([{"filename": "night.mov", "size": 300 << 20, "url": "https://discord.com/channels/1/20/1002"}]);
+    t.s.call("post", beside).await;
+    // The same for one that there was no room for.
+    t.room(0, 60.0).await;
+    t.s.call("post", t.post(1003, "an owl", 1)).await;
+    let size = photo().len() as f64 / 1024.0;
+    for (id, text) in [(1001, "it hoots"), (1002, "a tawny owl"), (1003, "my owl")] {
+        let links = if id == 1002 { json!([{"filename": "night.mov", "size": 300 << 20, "url": "https://discord.com/channels/1/20/1002"}]) } else { json!([]) };
+        t.s.call("edit", json!({"id": id, "author": {"name": "Dee"}, "content": text, "links": links})).await;
+    }
+    let on = |id: u64| format!("https://discord.com/channels/1/20/{id}");
+    let hoot = format!("📎 hoot.ogg (34 B): {}", on(1001));
+    let barn = format!("📎 night.mov (300.0 MB): {}\n📎 barn owl.ogg (34 B): {}", on(1002), on(1002));
+    let owl = format!("📎 owl0.png ({size:.1} KB): {}", on(1003));
+    let want = [(hoot.clone(), 0), (format!("a barn owl\n{barn}"), 2), (format!("an owl\n{owl}"), 0), (format!("it hoots\n{hoot}"), 0), (format!("a tawny owl\n{barn}"), 0), (format!("my owl\n{owl}"), 0)];
+    assert_eq!(t.there().await, want);
+    t.end().await;
+}
+
+/// A voice message on Discord is one on Signal too, as signal-cli marks a
+/// whole message.
+#[tokio::test]
+async fn a_voice_message_is_one() {
+    let t = on_cli().await;
+    let post = |id: u64, text: &str, files: &[(&str, bool)]| {
+        let files: Vec<Value> = files.iter().map(|(name, voice)| json!({"path": written(&t.dir, name, &photo()), "filename": name, "voice": voice})).collect();
+        json!({"channel": 20, "id": id, "author": {"name": "Dee"}, "content": text, "files": files})
+    };
+    for p in [post(1001, "a hoot", &[("voice-message.ogg", true)]), post(1002, "a song", &[("hoot.ogg", false)]), post(1003, "both", &[("voice-message.ogg", true), ("owl.png", false)])] {
+        t.s.call("post", p).await;
+    }
+    let all = t.cli.call("fakeSent", Value::Null, WAIT).await.unwrap();
+    let here = all.as_array().unwrap().iter().filter(|m| m["to"] == t.general.to_base64());
+    assert_eq!(here.map(|m| m["voice"] == true).collect::<Vec<_>>(), [true, false, false]);
+    t.end().await;
+}
+
 /// With no room for longer than a post can wait, it goes at once as words,
 /// with a link to it on Discord; words too long for a message, and an edit
 /// to such words, are cut. Who replies to it still finds it.

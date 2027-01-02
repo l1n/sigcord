@@ -524,8 +524,10 @@ class _ChannelViewState extends State<ChannelView> {
             unread: store.unreadDismissed ? null : marker,
             onMarkRead: store.dismissUnread,
             end: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              OwnCard(child: _ChannelIntro(store: store, channel: ch)),
-              if (store.historyState != null) OwnCard(pill: true, child: HistoryPagingRow(asking: store.historyState == 'asking')),
+              if (store.above case {'begins': true})
+                OwnCard(child: _ChannelIntro(store: store, channel: ch))
+              else if (store.above case {'line': final String line, 'asking': final bool asking})
+                OwnCard(pill: true, child: HistoryPagingRow(line: line, asking: asking)),
             ]),
             row: (context, idx) {
               final m = msgs[idx];
@@ -1936,10 +1938,11 @@ class _BotButtonsState extends State<BotButtons> {
   }
 }
 
-/// At the top of a channel's shared history: asking for the page before,
-/// or nothing more came.
+/// Above the first message here of a channel that may not begin there:
+/// core's [line], and whether we've asked for more.
 class HistoryPagingRow extends StatelessWidget {
-  const HistoryPagingRow({super.key, required this.asking});
+  const HistoryPagingRow({super.key, required this.line, required this.asking});
+  final String line;
   final bool asking;
 
   @override
@@ -1951,8 +1954,7 @@ class HistoryPagingRow extends StatelessWidget {
           else
             Icon(Icons.history_rounded, size: 16, color: Palette.muted),
           const SizedBox(width: 8),
-          Text(asking ? Pure.chat('message', 'asking_older') : Pure.chat('message', 'all_shared'),
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
+          Flexible(child: Text(line, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted))),
         ]),
       );
 }

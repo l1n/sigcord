@@ -47,6 +47,7 @@ mod moving_emoji;
 mod name_tag;
 mod names;
 mod new_group;
+mod older;
 mod own_username;
 mod pane_handle;
 mod people;

@@ -52,6 +52,7 @@ pub mod arrive;
 mod deleted;
 mod announce_only;
 mod erased;
+pub mod above;
 pub mod files_again;
 mod history_again;
 mod early_asks;
@@ -128,7 +129,8 @@ pub enum Command {
     CrosspostChange { target: GroupId, copy_sent_at: u64, header: String, edit: Option<String>, wait: CrosspostWait, at: u64 },
     /// Download, check and open a history answer meant for us, keeping
     /// only the channels `sender` may vouch for.
-    FetchHistory { groups: Vec<GroupId>, sender: Aci, attachment: Attachment, sha256: String, id: String, key: String, secret: [u8; 32] },
+    /// It's `page` of each; `all`: those whose beginning is in it.
+    FetchHistory { groups: Vec<GroupId>, sender: Aci, attachment: Attachment, sha256: String, id: String, key: String, secret: [u8; 32], page: above::Page, all: Vec<GroupId> },
     Send { group: GroupId, msg: OutgoingMessage },
     React { group: GroupId, target: MessageRef, emoji: String, remove: bool },
     /// Re-run membership reconciliation for this server if we can.
@@ -464,6 +466,10 @@ pub struct EngineSnapshot {
     /// Bridges' held-back history and pictures (see `engine/bridge.rs`).
     #[serde(default)]
     pub bridge: bridge::BridgeState,
+    /// Where channels begin, and what of theirs never came (see
+    /// `engine/above.rs`).
+    #[serde(default)]
+    pub above: above::AboveState,
     /// Unopened view-once media, to expire (see `engine/view_once.rs`).
     #[serde(default)]
     pub view_once: view_once::OnceIndex,
@@ -560,10 +566,10 @@ pub struct Engine {
     identities: HashMap<Aci, String>,
     safety_changed: BTreeSet<Aci>,
     reminded: BTreeSet<String>,
-    /// History we asked for (id → channels not yet answered, secret,
-    /// when), when we last asked per channel, and which channels of which
-    /// requests someone has answered.
-    history_asked: HashMap<String, (BTreeSet<GroupId>, [u8; 32], u64)>,
+    /// History we asked for (by id), when we last asked per channel, and
+    /// which channels of which requests someone has answered: whether only
+    /// the bridge that carries it has.
+    history_asked: HashMap<String, above::Request>,
     history_last_ask: HashMap<GroupId, u64>,
     /// Channels whose history hasn't come, how often we've asked for it
     /// again, and the first wait, ms (engine/history_again.rs).
@@ -572,9 +578,11 @@ pub struct Engine {
     /// What we were told there's history in, and when we'll ask; within how
     /// long that is, ms; and the chat opened last.
     history_soon: Vec<(u64, Vec<GroupId>)>,
+    /// Channels we were just let into, whose past we haven't asked for yet.
+    history_let_in: Vec<history_again::LetIn>,
     history_spread: u64,
     history_opened: Option<GroupId>,
-    history_answered: BTreeSet<(String, GroupId)>,
+    history_answered: BTreeMap<(String, GroupId), bool>,
     early_asks: Vec<early_asks::Early>,
     /// What others share, and our own choices.
     presence: HashMap<Aci, crate::presence::Presence>,
@@ -631,8 +639,6 @@ pub struct Engine {
     /// People who said which of our invite codes brought them, before
     /// their request to join reached us: who → (server, code, when).
     invite_claims: HashMap<Aci, (ServerId, String, u64)>,
-    /// Per channel, the last older page we asked for, and when.
-    history_older: HashMap<GroupId, (u64, u64)>,
     /// AutoMod's spam rule: what each author sent lately, and what it
     /// flagged (in memory only).
     spam: crate::spam::SpamTracker,
@@ -640,6 +646,7 @@ pub struct Engine {
     /// Who hosts webhooks for each server, and where; and where we do.
     webhook_hosts: BTreeMap<ServerId, BTreeMap<Aci, String>>,
     bridge: bridge::BridgeState,
+    above: above::AboveState,
     view_once: view_once::OnceIndex,
     early_views: viewed::EarlyViews,
     early_unpins: from_phone::EarlyUnpins,
@@ -752,9 +759,10 @@ impl Engine {
             history_awaited: HashMap::new(),
             history_retry: 600_000,
             history_soon: vec![],
+            history_let_in: vec![],
             history_spread: 60_000,
             history_opened: None,
-            history_answered: BTreeSet::new(),
+            history_answered: BTreeMap::new(),
             early_asks: vec![],
             presence: HashMap::new(),
             my_presence: Default::default(),
@@ -782,11 +790,11 @@ impl Engine {
             vanity_asks: HashMap::new(),
             vanity_recent: std::collections::VecDeque::new(),
             invite_claims: HashMap::new(),
-            history_older: HashMap::new(),
             spam: Default::default(),
             spam_flagged: HashSet::new(),
             webhook_hosts: BTreeMap::new(),
             bridge: Default::default(),
+            above: Default::default(),
             view_once: Default::default(),
             early_views: Default::default(),
             early_unpins: Default::default(),
@@ -870,6 +878,7 @@ impl Engine {
             my_name: self.my_name.clone(),
             app_groups: self.app_groups.iter().copied().collect(),
             bridge: self.bridge.clone(),
+            above: self.above.clone(),
             view_once: self.view_once.clone(),
             stories: self.stories.clone(),
             deleted: self.deleted.clone(),
@@ -917,6 +926,8 @@ impl Engine {
         self.my_name = s.my_name;
         self.app_groups = s.app_groups.into_iter().collect();
         self.bridge = s.bridge;
+        self.above = s.above;
+        self.above_restored();
         self.view_once = s.view_once;
         self.stories = s.stories;
         self.deleted = s.deleted;
@@ -1850,7 +1861,7 @@ impl Engine {
                     }
                     // Newly in a channel: ask for what came before.
                     if !self.is_control_group(&gid) && now_member && !was_member {
-                        cmds.extend(self.ask_history(vec![gid]));
+                        cmds.extend(self.let_into(gid));
                     }
                 } else if now_member && !was_member && self.looks_like_control(&gid) {
                     // A control group of a server we don't know yet.
@@ -2455,19 +2466,28 @@ impl Engine {
             ControlEvent::HistoryRequest { groups, id, key, before } => {
                 cmds.extend(self.history_request(group, sender, groups, id, key, before));
             }
-            ControlEvent::HistoryRef { groups, id, key, count: _, sha256 } => {
+            ControlEvent::HistoryRef { groups, id, key, count: _, sha256, all } => {
                 if self.history_answered.len() > 4096 {
                     self.history_answered.clear();
                 }
                 for g in &groups {
                     // But what we carry from elsewhere they haven't got.
                     if !self.carries(&self.me, g) {
-                        self.history_answered.insert((id.clone(), *g));
+                        *self.history_answered.entry((id.clone(), *g)).or_insert(true) &= self.carries(sender, g);
                     }
                 }
                 let Some((s, None)) = self.locate(&group) else { return (changes, cmds) };
                 let owner = s.manifest.owner == *sender;
-                let Some((left, secret, _)) = self.history_asked.get_mut(&id) else { return (changes, cmds) };
+                let all: Vec<GroupId> = all.into_iter().filter(|g| self.carries(sender, g)).collect();
+                let Some(above::Request { left, .. }) = self.history_asked.get_mut(&id) else { return (changes, cmds) };
+                // Nothing of these comes with it: we have it all already.
+                let none: Vec<GroupId> = all.iter().filter(|g| !groups.contains(g) && left.remove(g)).copied().collect();
+                if left.is_empty() {
+                    self.history_asked.remove(&id);
+                }
+                changes.extend(none.into_iter().flat_map(|g| self.starts_here(g)).collect::<Vec<_>>());
+                let heard: Vec<GroupId> = groups.iter().filter(|g| self.heard_all(sender, g)).copied().collect();
+                let Some(above::Request { left, secret, page, .. }) = self.history_asked.get_mut(&id) else { return (changes, cmds) };
                 let Some(attachment) = attachments.first().cloned() else {
                     // Not translated: for the log.
                     tracing::warn!("an answer with the history of {} channels came without its file", groups.len());
@@ -2484,14 +2504,14 @@ impl Engine {
                 if vouched.is_empty() {
                     return (changes, cmds);
                 }
-                for g in &vouched {
+                let (secret, page) = (*secret, *page);
+                for g in &heard {
                     left.remove(g);
                 }
-                let secret = *secret;
                 if left.is_empty() {
                     self.history_asked.remove(&id);
                 }
-                cmds.push(Command::FetchHistory { groups: vouched, sender: sender.clone(), attachment, sha256, id, key, secret });
+                cmds.push(Command::FetchHistory { groups: vouched, sender: sender.clone(), attachment, sha256, id, key, secret, page, all });
             }
             ControlEvent::FilesWanted { id, key, at, files, except } => cmds.extend(self.files_wanted(group, sender, id, key, at, files, except)),
             ControlEvent::FilesAgain { id, key, files, coming, data } => cmds.extend(self.files_said(group, sender, id, key, files, coming, data)),
@@ -4639,21 +4659,6 @@ impl Engine {
         Some(cmd)
     }
 
-    /// Ask for a channel's messages from before `before` (the oldest one
-    /// the user has scrolled to): the same page at most every ten minutes,
-    /// any page at most every 10 seconds.
-    pub fn ask_older_history(&mut self, g: &GroupId, before: u64) -> Option<Command> {
-        let now = self.wall();
-        if let Some((b, at)) = self.history_older.get(g) {
-            if now < at + 10_000 || (*b == before && now < at + 600_000) {
-                return None;
-            }
-        }
-        let cmd = self.ask_history_before(vec![*g], before)?;
-        self.history_older.insert(*g, (before, now));
-        Some(cmd)
-    }
-
     fn ask_history_before(&mut self, groups: Vec<GroupId>, before: u64) -> Option<Command> {
         let (s, _) = self.locate(groups.first()?)?;
         let sid = s.manifest.server_id.clone();
@@ -4671,15 +4676,9 @@ impl Engine {
         tracing::info!("asking for the history of {} channels{}", groups.len(), if before == u64::MAX { "" } else { ", a page further back" });
         let (secret, key) = crate::history::new_key().ok()?;
         let id = uuid::Uuid::new_v4().simple().to_string();
-        self.history_asked.retain(|_, (_, _, at)| now < *at + 3_600_000);
-        self.history_asked.insert(id.clone(), (groups.iter().copied().collect(), secret, now));
+        self.history_asked.retain(|_, r| now < r.at + 3_600_000);
+        self.history_asked.insert(id.clone(), above::Request { left: groups.iter().copied().collect(), secret, at: now, page: above::Page { before, most: crate::history::per_channel(groups.len()) } });
         Some(Command::SendControl { group: control, event: ControlEvent::HistoryRequest { groups, id, key, before } })
-    }
-
-    /// Of `groups`, those nobody has answered `id` for yet; marks them
-    /// answered (by us).
-    pub fn claim_history(&mut self, id: &str, groups: Vec<GroupId>) -> Vec<GroupId> {
-        groups.into_iter().filter(|g| self.history_answered.insert((id.to_string(), *g))).collect()
     }
 
     /// Up to `limit` messages from before `before`, as history to share:
@@ -5590,7 +5589,7 @@ impl Engine {
     pub fn emoji_view(&self, server: &str) -> Vec<Segment> {
         self.servers
             .get(&ServerId(server.to_string()))
-            .map(|s| s.manifest.emoji.iter().map(emoji::custom_segment).collect())
+            .map(|s| s.manifest.own_emoji().map(emoji::custom_segment).collect())
             .unwrap_or_default()
     }
 

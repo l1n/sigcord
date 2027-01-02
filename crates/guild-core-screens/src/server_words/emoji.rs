@@ -28,6 +28,10 @@ pub struct Words {
     pub no_gifs: Word,
     pub name_rule: Word,
 
+    /// Over those of other servers (`guest_emoji.rs`).
+    pub guests_heading: Heading,
+    pub guests_note: Word,
+
     // Its sticker packs.
     pub packs_heading: Heading,
     pub packs_note: Word,
@@ -59,6 +63,9 @@ pub const WORDS: Words = Words {
     choose: word!("Choose PNG, APNG or WebP images", in "over the window where files are picked"),
     no_gifs: word!("Animated GIFs need converting to APNG or animated WebP first: Signal stickers can't be GIFs."),
     name_rule: word!("2–32 lowercase letters, digits or _", in "an emoji's name"),
+
+    guests_heading: Heading(word!("From other Discord servers", in "a heading: over emoji")),
+    guests_note: word!("In messages that came from Discord. They aren't in anyone's emoji picker. One you remove shows as its name, and doesn't come back."),
 
     // Its sticker packs.
     packs_heading: Heading(word!("Sticker packs", in "a heading")),

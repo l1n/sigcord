@@ -21,6 +21,10 @@ pub struct BridgeState {
     /// messages there's a gap a member who got part of it would never fill.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub holds: BTreeMap<GroupId, u64>,
+    /// As the bridge: channels that were there before it, where others may
+    /// have a past that it hasn't.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub theirs: BTreeSet<GroupId>,
     /// Per server, `persona_key(host, name)` → the picture and when we
     /// learned it. (String keys: the snapshot is JSON.)
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -94,6 +98,12 @@ impl Engine {
         }
     }
 
+    /// Which channels were there before us, the bridge.
+    pub fn set_there_before(&mut self, groups: BTreeSet<GroupId>) {
+        self.state_dirty |= self.bridge.theirs != groups;
+        self.bridge.theirs = groups;
+    }
+
     pub fn history_hold(&self, g: &GroupId) -> Option<u64> {
         self.bridge.holds.get(g).copied()
     }
@@ -133,9 +143,9 @@ impl Engine {
         for g in &groups {
             self.history_last_ask.remove(g);
             self.history_awaited.remove(g);
-            self.history_older.remove(g);
+            self.past_grew(g);
         }
-        self.ask_history_soon(groups).into_iter().collect()
+        self.ask_history_soon(groups)
     }
 
     /// What a channel is bridged with, if it is: as its bridge says, or,

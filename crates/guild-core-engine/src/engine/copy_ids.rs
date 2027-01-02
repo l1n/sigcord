@@ -253,7 +253,7 @@ mod tests {
                 Thread { id: tid.into(), channel: ChannelId(ch.into()), root_author: aci(ADA), root_sent_at: at, name: tid.into(), created_by: aci(ADA), created_at: at, archived: false, tags: BTreeSet::new() },
             );
         }
-        m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: aci(BRIDGE), created_by: aci(ME), channels: None });
+        m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: aci(BRIDGE), created_by: aci(ME), channels: None, guests: Default::default() });
         m.vanity = Some(Vanity { name: "nightowls.01".into(), host: aci(ADA) });
         for a in [ADA, BRIDGE] {
             m.members.insert(aci(a), Member { sync: true, ..Default::default() });

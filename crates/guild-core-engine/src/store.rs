@@ -241,6 +241,10 @@ pub trait MessageSource: Send + Sync {
     /// Up to `limit` messages before `before` (exclusive; `None` = newest),
     /// oldest first.
     fn recent(&self, group: &GroupId, before: Option<(u64, &Aci)>, limit: usize) -> Vec<StoredMessage>;
+    /// A group's first message that `want` is true of, and that `who` wrote.
+    fn first(&self, _group: &GroupId, _who: Option<&Aci>, _want: &dyn Fn(&StoredMessage) -> bool) -> Option<StoredMessage> {
+        None
+    }
     fn get(&self, r: &MessageRef) -> Option<StoredMessage>;
     fn reactions(&self, refs: &[MessageRef]) -> Vec<(MessageRef, ReactionState)>;
     fn activity(&self) -> Vec<(GroupId, Activity)>;
@@ -1032,6 +1036,19 @@ impl MessageSource for Store {
             tracing::warn!("{e}");
             vec![]
         })
+    }
+
+    fn first(&self, group: &GroupId, who: Option<&Aci>, want: &dyn Fn(&StoredMessage) -> bool) -> Option<StoredMessage> {
+        let t = self.db.begin_read().ok()?.open_table(MESSAGES).ok()?;
+        let g = &group.0[..];
+        let found = t.range((g, 0u64, "")..=group_end(g)).ok()?.find_map(|e| {
+            let (k, v) = e.ok()?;
+            if who.is_some_and(|w| k.value().2 != w.0) {
+                return None;
+            }
+            serde_json::from_slice(v.value()).ok().filter(|m| want(m))
+        });
+        found
     }
 
     fn get(&self, r: &MessageRef) -> Option<StoredMessage> {

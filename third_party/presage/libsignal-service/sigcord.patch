@@ -9,6 +9,124 @@ diff -ruN a/protobuf/SignalService.proto b/protobuf/SignalService.proto
    }
  
    message Sticker {
+@@ -579,10 +580,31 @@
+   }
+ 
+   message Blocked {
+-    repeated string numbers = 1;
++    repeated string numbers = 1; // deprecated: this field will be removed in a future release.
+     repeated string acis = 3;
+-    repeated bytes groupIds = 2;
+-    repeated bytes acisBinary = 4; // 16-byte UUID
++    repeated bytes groupIds = 2; // deprecated: this field will be removed in a future release.
++    repeated bytes acisBinary = 4; // deprecated: this field will be removed in a future release.
++
++    // sigcord: from here on as in Signal's own file, which has had it since
++    // late 2026.
++    message BlockedE164 {
++      optional string e164 = 1;
++      optional uint64 timestamp = 2;
++    }
++
++    message BlockedAci {
++      optional bytes aciBinary = 1; // 16-byte UUID
++      optional uint64 timestamp = 2;
++    }
++
++    message BlockedGroup {
++      optional bytes groupId = 1;
++      optional uint64 timestamp = 2;
++    }
++
++    repeated BlockedE164 blockedE164s = 5;
++    repeated BlockedAci blockedAcis = 6;
++    repeated BlockedGroup blockedGroups = 7;
+   }
+ 
+   message Request {
+diff -ruN a/src/account_manager.rs b/src/account_manager.rs
+--- a/src/account_manager.rs
++++ b/src/account_manager.rs
+@@ -38,9 +38,7 @@
+ };
+ use crate::service_address::ServiceIdExt;
+ use crate::utils::BASE64_RELAXED;
+-use crate::websocket::account::{
+-    AccountAttributes, DeviceCapabilities, DeviceInfo,
+-};
++use crate::websocket::account::{DeviceCapabilities, DeviceInfo};
+ use crate::websocket::registration::CaptchaAttributes;
+ use crate::websocket::{self, SignalWebSocket};
+ 
+@@ -631,16 +629,6 @@
+             .await?)
+     }
+ 
+-    /// Set profile attributes
+-    ///
+-    /// Signal Android does not allow unsetting voice/video.
+-    pub async fn set_account_attributes(
+-        &mut self,
+-        attributes: AccountAttributes,
+-    ) -> Result<(), ServiceError> {
+-        self.websocket.set_account_attributes(attributes).await
+-    }
+-
+     /// Replace this device's capabilities, as Signal-Desktop does after linking:
+     /// <https://github.com/signalapp/Signal-Desktop/blob/main/ts/background.preload.ts>
+     /// (`registerCapabilities`).
+diff -ruN a/src/block_list.rs b/src/block_list.rs
+--- a/src/block_list.rs
++++ b/src/block_list.rs
+@@ -0,0 +1,48 @@
++//! sigcord: a file of ours (see SIGCORD-PATCH.md). A block list we can't read
++//! isn't an empty one.
++
++use prost::Message;
++
++use crate::proto::{content, sync_message, Content};
++
++/// The way to a block list's own bytes, past what we know of it.
++#[derive(Clone, PartialEq, Message)]
++struct Outer {
++    #[prost(message, optional, tag = "2")]
++    sync_message: Option<Sync>,
++}
++
++#[derive(Clone, PartialEq, Message)]
++struct Sync {
++    #[prost(bytes = "vec", optional, tag = "6")]
++    blocked: Option<Vec<u8>>,
++}
++
++/// Takes a block list out of `message` (which `data` holds) if it names no
++/// one and has something in it that we don't know. Signal has moved the list
++/// to new fields before, and will drop the old ones: read by those alone, the
++/// next such list would say that nobody is blocked. One with nothing in it at
++/// all does say so: it's what a phone sends after its last unblock.
++pub(crate) fn leave_out_unread(message: &mut Content, data: &[u8]) {
++    let Some(content::Content::SyncMessage(sync)) = &mut message.content
++    else {
++        return;
++    };
++    let Some(sync_message::Content::Blocked(list)) = &sync.content else {
++        return;
++    };
++    if !(list.acis.is_empty()
++        && list.acis_binary.is_empty()
++        && list.blocked_acis.is_empty())
++    {
++        return;
++    }
++    let whole = Outer::decode(data)
++        .ok()
++        .and_then(|outer| outer.sync_message?.blocked)
++        .is_some_and(|raw| raw.len() == list.encoded_len());
++    if !whole {
++        tracing::warn!("a block list in a format we don't know: left out");
++        sync.content = None;
++    }
++}
 diff -ruN a/src/cipher.rs b/src/cipher.rs
 --- a/src/cipher.rs
 +++ b/src/cipher.rs
@@ -62,7 +180,18 @@ diff -ruN a/src/cipher.rs b/src/cipher.rs
                  DecryptedPayload {
                      data,
                      sender: source_service_id,
-@@ -696,23 +676,6 @@
+@@ -547,7 +527,9 @@
+             },
+         };
+ 
+-        let message = crate::proto::Content::decode(parts.data.as_slice())?;
++        let mut message = crate::proto::Content::decode(parts.data.as_slice())?;
++        // sigcord:
++        crate::block_list::leave_out_unread(&mut message, &parts.data);
+         let pni_verified = if let Some(msg) = &message.pni_signature_message {
+             self.verify_pni_signature(parts.sender, parts.sender_device, msg)
+                 .await
+@@ -696,23 +678,6 @@
      }
  }
  
@@ -89,7 +218,26 @@ diff -ruN a/src/cipher.rs b/src/cipher.rs
 diff -ruN a/src/configuration.rs b/src/configuration.rs
 --- a/src/configuration.rs
 +++ b/src/configuration.rs
-@@ -25,7 +25,8 @@
+@@ -11,7 +11,7 @@
+ 
+ use crate::push_service::{HttpAuth, DEFAULT_DEVICE_ID};
+ 
+-const SIGNAL_ROOT_CERTIFICATE_AUTHORITIES: [&str; 2] = [
++const SIGNAL_ROOT_CERTIFICATE_AUTHORITIES: [&str; 3] = [
+     include_str!(concat!(
+         env!("CARGO_MANIFEST_DIR"),
+         "/certs/signal-root-ca-2022-01-26.pem"
+@@ -20,12 +20,18 @@
+         env!("CARGO_MANIFEST_DIR"),
+         "/certs/signal-root-ca-2026-06-16.pem"
+     )),
++    // sigcord: the ML-DSA-87 one, from libsignal (../SIGCORD-PATCH.md).
++    include_str!(concat!(
++        env!("CARGO_MANIFEST_DIR"),
++        "/certs/signal-root-ca-2026-12-04.pem"
++    )),
+ ];
+ 
  #[derive(Clone)]
  pub struct ServiceConfiguration {
      service_url: Url,
@@ -99,6 +247,17 @@ diff -ruN a/src/configuration.rs b/src/configuration.rs
      storage_url: Url,
      cdn_urls: HashMap<u32, Url>,
      pub certificate_authorities: Vec<String>,
+diff -ruN a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -5,6 +5,7 @@
+ 
+ mod account_manager;
+ pub mod attachment_cipher;
++mod block_list; // sigcord
+ pub mod cipher;
+ pub mod profile_cipher;
+ pub mod sticker_cipher;
 diff -ruN a/src/messagepipe.rs b/src/messagepipe.rs
 --- a/src/messagepipe.rs
 +++ b/src/messagepipe.rs
@@ -318,6 +477,61 @@ diff -ruN a/src/push_service/cdn.rs b/src/push_service/cdn.rs
      #[tracing::instrument(skip(self))]
      pub(crate) async fn get_from_cdn(
          &mut self,
+diff -ruN a/src/push_service/mod.rs b/src/push_service/mod.rs
+--- a/src/push_service/mod.rs
++++ b/src/push_service/mod.rs
+@@ -85,32 +85,40 @@
+         user_agent: impl AsRef<str>,
+     ) -> Self {
+         let cfg: ServiceConfiguration = env.into();
++        let client = Self::http_client(&cfg, user_agent.as_ref());
+ 
++        Self {
++            servers: env,
++            cfg,
++            credentials: credentials.and_then(|c| c.authorization()),
++            client,
++            user_agent: user_agent.as_ref().to_owned(),
++        }
++    }
++
++    // sigcord: `new`'s client, on its own and public, for a test to have it
++    // trust a root of its own.
++    pub fn http_client(
++        cfg: &ServiceConfiguration,
++        user_agent: &str,
++    ) -> reqwest::Client {
+         // Use the aws-lc-rs provider except if the application already installed one.
+         if rustls::crypto::CryptoProvider::get_default().is_none() {
+             let _ =
+                 rustls::crypto::aws_lc_rs::default_provider().install_default();
+         }
+ 
+-        let client = reqwest::ClientBuilder::new()
++        reqwest::ClientBuilder::new()
+             .tls_certs_only(cfg.certificate_authorities.iter().map(|ca| {
+                 reqwest::Certificate::from_pem(ca.as_bytes()).unwrap()
+             }))
+             .connect_timeout(Duration::from_secs(10))
+             // Not a total timeout: attachments take as long as they take to transfer.
+             .read_timeout(Duration::from_secs(65))
+-            .user_agent(user_agent.as_ref())
++            .user_agent(user_agent)
+             .http1_only()
+             .build()
+-            .unwrap();
+-
+-        Self {
+-            servers: env,
+-            cfg,
+-            credentials: credentials.and_then(|c| c.authorization()),
+-            client,
+-            user_agent: user_agent.as_ref().to_owned(),
+-        }
++            .unwrap()
+     }
+ 
+     #[tracing::instrument(skip(self), fields(endpoint = %endpoint))]
 diff -ruN a/src/sender.rs b/src/sender.rs
 --- a/src/sender.rs
 +++ b/src/sender.rs
@@ -551,3 +765,34 @@ diff -ruN a/src/session_store.rs b/src/session_store.rs
      async fn compute_safety_number(
          &self,
          local_address: &ServiceId,
+diff -ruN a/src/websocket/account.rs b/src/websocket/account.rs
+--- a/src/websocket/account.rs
++++ b/src/websocket/account.rs
+@@ -241,23 +241,12 @@
+         }
+     }
+ 
+-    pub async fn set_account_attributes(
+-        &mut self,
+-        attributes: AccountAttributes,
+-    ) -> Result<(), ServiceError> {
+-        self.http_request(Method::PUT, "/v1/accounts/attributes")?
+-            .send_json(&attributes)
+-            .await?
+-            .service_error_for_status()
+-            .await?;
+-
+-        Ok(())
+-    }
++    // sigcord: no `set_account_attributes` (`PUT /v1/accounts/attributes`). The
++    // server takes its registration lock, discoverability by number and access
++    // key for the whole account from any device, and only the phone knows them
++    // (../SIGCORD-PATCH.md).
+ 
+     /// Replace this device's capabilities, leaving the account's attributes alone.
+-    ///
+-    /// A linked device uses this instead of `set_account_attributes`, whose
+-    /// registration lock, discoverability and access key apply to the whole account.
+     pub async fn set_device_capabilities(
+         &mut self,
+         capabilities: &DeviceCapabilities,

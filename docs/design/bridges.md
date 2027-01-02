@@ -111,11 +111,19 @@ bridge asks no site for anything.
   link.
 * **Nobody waits for it.** The words go at once. An embed that Discord adds
   later comes as one edit, which our apps don't mark "edited", as no word
-  changed (`Patch::Edit`); Signal's own do. With no room on Signal's servers
-  the card goes without its picture, and the video waits for its turn, after
-  people's photos and before old files (`FilesTurn::Video`), ten minutes at
-  most. Nor does a stop wait for it: the next sidecar is asked for it, and
-  one that had gone already goes as the same message again, by its time.
+  changed (`Patch::Edit`); Signal's own do. With no room on Signal's
+  servers, or while another file is asking for its place there (3 s at
+  most), the card goes without its picture, and the video waits for its
+  turn, after people's photos and before old files (`FilesTurn::Video`), ten
+  minutes at most. Nor does a stop wait for it: the next sidecar is asked
+  for it, and one that had gone already goes as the same message again, by
+  its time.
+* **What waits is kept.** Fletcher has the videos that are still to go in its
+  state file (`videos`), and their files in the outbox, so neither a reload
+  or restart of it nor a sidecar that's away for long loses one: each start
+  of either takes them up again, for a day. One is lost if Discord doesn't
+  give us its copy when we ask, which we do once, or if sending it fails for
+  another reason than no room. The card stays, with its picture and link.
 * **Taken away on Discord, taken away here:** the sidecar keeps which card a
   post has (`bridge.redb`, `cards`). When it's another or none, or the post is
   deleted, the video goes first, so it never stands alone. A video that was
@@ -202,7 +210,11 @@ rule is above the others: nobody reads more here than on Discord.
   sidecar that went didn't answer is asked of the next one, and isn't posted
   twice: it saves where a Discord message went (`D2S`) as soon as Signal has
   taken it, before it answers. Only one killed in the instant between can't
-  know: then the post comes twice, rather than perhaps not at all. A stop
+  know: then the post comes twice, rather than perhaps not at all. Our own
+  copy, which new members have their past from, is on disk before the answer
+  too. (Until 2027-01-02 it was saved every 1.5 s, so what was posted just
+  before a sidecar was killed was missing there, and what was deleted wasn't.)
+  A stop
   waits for what was asked, and begins nothing that comes after it, which the
   next one is asked for. Reactions made meanwhile are lost.
 * **What never gets an answer** is asked for once only, for the sidecar does
@@ -428,6 +440,16 @@ done, and nobody saw it.
   channels too, and Fletcher gives each 120 s. So live posts wait for 75 s in
   all within any two minutes. Files going up don't count: Fletcher gives
   their time on top, and a big one ahead costs nobody their wait.
+* **A file that can't go at all,** as one that's damaged, so that its notes
+  (where a photo was taken) can't be taken out, is its name and the same
+  link, beside the words and the files that do. An edit keeps that line
+  (`Placed::instead`). The other way, Discord is told that a member's file
+  is missing (`files_out.rs`).
+* **A voice message on Discord is one on Signal,** in Signal's own apps too:
+  signal-cli is told (`voiceNote`). It marks a whole message, so one with
+  other files goes as they do. A member's is a sound file on Discord.
+* **How many were live posts** is in the log: `Signal took N messages with
+  files (M of them live posts; …)`, every ten minutes if it has changed.
 * **History, for just under ten minutes,** when the app may ask again. If it's
   lost after all, in whatever trouble, the apps are told once more that
   there's history (`HistoryReady`), which makes them ask: each channel every
@@ -477,7 +499,8 @@ already, and it never fails what Fletcher asked for.
 * **Empty isn't absent.** A bridge that carries nothing says `[]`. Left
   out, the field means a bridge from before it said, which is guessed at
   (below).
-* **Older apps** drop the field, so it sits outside a change's id, and a
+* **Older apps** drop the field (and `guests`, from [other servers'
+  emoji](bridges-fletcher-emoji.md)), so it sits outside a change's id, and a
   snapshot's, as a moderator's reason does (Control group protocol): in it,
   they'd refuse the bridge's edit and everything after it. So they take the
   edit, show what they did before, and what they change themselves says
@@ -551,3 +574,15 @@ to them on sigcord is undone at the next sync.
   carry always was. A member's reaction with one goes out as its markup,
   with `custom: {id, name, animated}` for Fletcher; with the server's own
   emoji, as its fallback, as before.
+* **Who reacted.** On either side all of the other's reactions are one
+  account's. On Discord, Fletcher's List Reactions (`!reactions`) says who
+  on sigcord is behind them: by the names they have here, each emoji as
+  Discord has it. It asks the sidecar (`reactions`), which keeps both of
+  Signal's layers per message. What's in a private channel is told only to
+  who reads that channel on Discord. If the sidecar is away, or from before
+  this, Fletcher says so.
+
+  In our apps the list of who reacted has the bridge's account for everyone
+  on Discord. The sidecar has their ids, but each member's app would need a
+  name for each: a control message for every Discord reaction, where now
+  only an emoji's first and last make one. Not done.

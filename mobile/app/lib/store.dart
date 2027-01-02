@@ -600,18 +600,12 @@ class GuildStore extends ChangeNotifier {
     }
   }
 
-  /// Older shared history for the open channel: 'asking' just after asking
-  /// for the page before the oldest shown, 'done' if nothing came.
-  String? historyState;
-  final _historyAsked = <String, int>{};
+  /// What's above the first message of the open chat: null while older ones
+  /// that are kept here are still to show.
+  Json? get above => _held?.full == true ? null : _held?.above;
 
-  /// How long to wait for an older page before saying that's everything
-  /// (core's, the desktop's too).
-  late Duration historyWait = Duration(seconds: Pure.limits['history_wait_secs'] as int);
-  Timer? _historyTimer;
-
-  /// Scrolled to the top: show more of what's kept here, or else (when the
-  /// oldest message is shared history) ask for the page before it.
+  /// Scrolled to the top: show more of what's kept here, or else ask for
+  /// what others may have from before it.
   bool _paging = false;
   Future<void> reachedTop() async {
     if (_paging) return;
@@ -624,38 +618,11 @@ class GuildStore extends ChangeNotifier {
   }
 
   Future<void> _reachedTop() async {
-    final g = group;
-    if (g == null || historyState == 'asking') return;
-    if (_held?.full == true) return _show((h) => h.older(scrollSpots.reading));
-    final oldest = messages.firstOrNull;
-    if (isHome || oldest == null || oldest['imported'] != true) return;
-    final before = oldest['sent_at'] as int;
-    bool asked;
-    try {
-      asked = await guild.call('load_older_history', {'group': g, 'before': before}) == true;
-    } catch (_) {
-      return;
-    }
-    if (!asked) {
-      // Just asked for this page, and it hasn't come.
-      if (_historyAsked[g] == before && historyState == null) {
-        historyState = 'done';
-        notifyListeners();
-      }
-      return;
-    }
-    _historyAsked[g] = before;
-    _held?.room();
-    historyState = 'asking';
+    final h = _held;
+    if (h == null) return;
+    if (h.full) return _show((h) => h.older(scrollSpots.reading));
+    await h.reachedTop();
     notifyListeners();
-    _historyTimer?.cancel();
-    _historyTimer = Timer(historyWait, () async {
-      if (group != g) return;
-      await _loadMessages();
-      final now = messages.firstOrNull;
-      historyState = now != null && (now['sent_at'] as int) < before ? null : 'done';
-      notifyListeners();
-    });
   }
 
   /// [go]: other ones of them than are held now (held_messages.dart).
@@ -901,8 +868,6 @@ class GuildStore extends ChangeNotifier {
       _held = held;
     }
     if (fresh) {
-      historyState = null;
-      _historyTimer?.cancel();
       // Opened by hand: Back opens the channel list again (a jump sets
       // it after its own open).
       backTo = null;

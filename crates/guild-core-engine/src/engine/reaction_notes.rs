@@ -233,6 +233,10 @@ impl Engine {
         }
         let (g, sent_at) = (target.group, target.sent_at);
         if self.reaction_notes.at(&g, sent_at).is_none() {
+            // The picture of an emoji whose stand-in they had here already
+            // (a bridge's: bridges-fletcher-emoji.md) isn't news.
+            let m = self.server_of_group(&g);
+            fresh.retain(|e| matches!(e, ReactionEmoji::Unicode(_)) || !before.contains(&ReactionEmoji::Unicode(fallback_for(e, m))));
             if fresh.is_empty() {
                 return;
             }
