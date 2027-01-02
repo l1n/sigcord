@@ -81,7 +81,7 @@ void main() {
 
   testWidgets('a group’s mark says who; a tap lists everyone', (tester) async {
     final people = [for (final n in ['Ada', 'Bo', 'Cy']) {'aci': n.toLowerCase(), 'name': n, 'me': false}];
-    final viewed = {'played': false, 'label': 'Viewed by Ada and 2 others', 'by': ['Ada', 'Bo', 'Cy'], 'people': people};
+    final viewed = {'played': false, 'label': 'Viewed by Ada and 2 others', 'spoken': 'Viewed by Ada, Bo, Cy', 'by': ['Ada', 'Bo', 'Cy'], 'people': people};
     await _show(tester, ViewedMark(store: _Store(_Guild()), msg: {'viewed': viewed}, viewed: viewed));
     expect(find.text('Viewed by Ada and 2 others'), findsOneWidget);
     expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);

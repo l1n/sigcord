@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart';
+import 'native.dart' show NativeError;
 import 'player.dart';
 import 'pure.dart';
 import 'store.dart';
@@ -29,6 +30,10 @@ class Downloads extends ChangeNotifier {
   final _says = <String, bool>{};
   final _asking = <String, Future<bool>>{};
   final _tapped = <String>{};
+
+  /// Of files that Signal has deleted, what their boxes say
+  /// (guild_core::files_again::AgainView; files_again.dart).
+  final _gone = <String, Json>{};
 
   /// Once core knows the connection. No file is asked about before: core
   /// would take it for Wi-Fi.
@@ -87,6 +92,7 @@ class Downloads extends ChangeNotifier {
     try {
       await _told;
       yes = await _store.guild.call('file_comes', {'attachment': a, if (group != null) 'group': group}) != false;
+      await look(id);
     } catch (_) {
       // Nobody to ask: fetching it says what's wrong.
     }
@@ -104,10 +110,39 @@ class Downloads extends ChangeNotifier {
   Future<void> _ahead(Json a, String? group) async {
     try {
       await _store.guild.call('fetch_ahead', {'attachment': a, if (group != null) 'group': group});
-    } catch (_) {
+    } catch (e) {
+      if (e is NativeError && e.code == 'gone') await look(a['id'] as String?);
       // Fetched when it's opened, which says why it can't be.
     }
   }
+
+  /// What [a]'s box says, if Signal has deleted it and it isn't here.
+  Json? gone(Json a) => _gone[a['id']];
+
+  /// Asks how a file that Signal has deleted stands: at the `file` event, or
+  /// once a fetch has found it gone. Here at last, it's drawn as any other.
+  Future<void> look(String? id) async {
+    if (id == null) return;
+    final Object? now;
+    try {
+      now = await _store.guild.call('file_again', {'id': id});
+    } catch (_) {
+      return;
+    }
+    final was = _gone.remove(id);
+    if (now is Map) {
+      _gone[id] = now.cast<String, dynamic>();
+    } else if (was == null) {
+      return;
+    } else {
+      _says.remove(id);
+    }
+    notifyListeners();
+  }
+
+  /// Its button: our phone is asked, and a server's members. The `file`
+  /// event says so.
+  void askAgain(Json a) => unawaited(_store.guild.call('ask_for_file', {'id': a['id']}).catchError((_) => null));
 
   /// Someone wants to see it.
   void ask(Json a) {
@@ -161,6 +196,7 @@ class Comes extends StatefulWidget {
 
 class _ComesState extends State<Comes> {
   bool? _comes;
+  Json? _gone;
   Downloads get _downloads => Downloads.of(widget.store);
 
   @override
@@ -180,7 +216,7 @@ class _ComesState extends State<Comes> {
     if (old.a['id'] == widget.a['id']) return;
     // Ours, sent: another id for what's here, and it stays drawn. Another
     // file's answer is no use.
-    if (!isSendingFile(old.a)) _comes = null;
+    if (!isSendingFile(old.a)) _comes = _gone = null;
     _look();
   }
 
@@ -191,6 +227,8 @@ class _ComesState extends State<Comes> {
   }
 
   void _look() {
+    final gone = _downloads.gone(widget.a);
+    if (!identical(gone, _gone)) setState(() => _gone = gone);
     final said = _downloads.said(widget.a);
     // Until core says otherwise, as it was.
     if (said == null) {
@@ -249,7 +287,8 @@ class WaitingPicture extends StatelessWidget {
         padding: const EdgeInsets.only(top: 6),
         child: Container(
           width: box.width < 180 ? 180 : box.width,
-          height: box.height < 56 ? 56 : box.height,
+          // Without a button, the picture's own: it mayn't jump when it comes.
+          height: ask != null && box.height < 56 ? 56 : box.height,
           decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(8)),
           child: ask == null
               ? null
@@ -306,7 +345,8 @@ class _FetchButtonState extends State<FetchButton> {
     final got = await widget.store.attachmentBytes(widget.a);
     if (!mounted) return;
     setState(() => _busy = false);
-    if (got == null) widget.store.showNotice('Couldn’t download ${attachmentName(widget.a)}');
+    // Deleted by Signal: its tile says so.
+    if (got == null && Downloads.of(widget.store).gone(widget.a) == null) widget.store.showNotice(Pure.notDownloaded(attachmentName(widget.a)));
   }
 
   @override

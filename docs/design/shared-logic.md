@@ -255,7 +255,12 @@ The audit's plan, which skip notes and the lint's reasons name:
   welcome (a voice channel without "#", a plain group as Discord's group
   chats); "Add a caption" and the line under waiting files, now on the
   computer too; and the attach menu's rows with Signal's 100 MB and a
-  poll's 2 to 10 answers.
+  poll's 2 to 10 answers. What else a chat's screens say is in
+  `chat_pages`, a file for each: a plain group's page, GIFs, stickers,
+  emoji, pictures and videos, voice messages, finding, Home, a bot's
+  commands and forms. Each file says where the two apps differed and which
+  won. An error in any of them is a whole sentence in core's words
+  (`outcome.rs` on the computer), never the log's.
 
   **Threads, forums, events, rules, stages and calls** (`thread_words`,
   `forum_words`, `event_rules`, `rules_words`, `stage_words`,

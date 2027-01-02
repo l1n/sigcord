@@ -6,10 +6,13 @@
 #
 # Desktop
 #   ui [args]       build and launch the desktop app on the demo network
-#   shots [--only GLOB[,GLOB...]] [--out DIR]
-#                   build, then render UI states to apps/desktop/screenshots/ (all of them,
-#                   ~5 min); --only renders just the matching ones (e.g. '83*', quicker),
-#                   --out puts them elsewhere
+#   shot NAME[,NAME...] [--out DIR]
+#                   build, then draw just those UI states, in seconds, to
+#                   apps/desktop/screenshots/: 29-polls, 29 or polls
+#                   (docs/design/edit-loop.md, One desktop picture)
+#   shots [--only GLOB[,GLOB...] [--walk]] [--out DIR]
+#                   all of them (~5 min); --only: as `shot`; --walk: play every
+#                   state before those too, as the full run does; --out puts them elsewhere
 #   gifs [phone] [--out DIR] [NAME...]
 #                   the README's GIFs (docs/media/), recorded again on the demo from
 #                   docs/media/reels/; phone: on emulator 2 (scripts/readme-gifs.py)
@@ -40,10 +43,16 @@
 #                   the same, but only the tests this branch's changes since REF (default
 #                   main) can reach, for the edit loop: it says which and why. The whole of
 #                   test-all still runs before a merge
-#   ci push|status|wait|log|off [BRANCH]
+#   ci push|status|wait|log|passed|off [BRANCH]
 #                   the same as test-all, on GitHub's runners: the branch's last commit,
 #                   once scripts/public.py has found nothing in it that mustn't be public,
-#                   since anyone can read it there (scripts/ci.py, docs/design/ci.md)
+#                   since anyone can read it there (scripts/ci.py, docs/design/ci.md). push
+#                   runs the groups the branch's changes can reach. Your last push before you
+#                   report is the whole suite, push --all: a merge goes by that one. passed:
+#                   whether the whole suite passed there for this very tree
+#   ci shots BRANCH ['GLOB[,GLOB...]'] [--lang en-XA]
+#                   the desktop's pictures as ./dev shots --only takes them, drawn on a Linux
+#                   runner and brought to build/ci/NAME/shots (docs/design/ci.md, Pictures)
 #   ci history      looks for the private list in everything ever public
 #   test-kotlin     the Android app's Kotlin that needs no phone (app/src/test): whom the
 #                   move from the old package trusts. Not in test-all; Gradle, a minute or two
@@ -197,12 +206,13 @@ core_test() {
 
 # shots [--only GLOB] [--out DIR]
 shots() {
-  local only="" out=""
+  local only="" out="" walk=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --only) only="${2:?--only needs a glob, e.g. '83*'}"; shift 2 ;;
       --out) out="${2:?--out needs a folder}"; shift 2 ;;
-      *) echo "usage: ./dev shots [--only GLOB[,GLOB...]] [--out DIR]" >&2; exit 2 ;;
+      --walk) walk=(SIGNAL_GUILDS_SHOTS_WALK=1); shift ;;
+      *) echo "usage: ./dev shots [--only GLOB[,GLOB...] [--walk]] [--out DIR], or ./dev shot NAME[,NAME...] [--out DIR]" >&2; exit 2 ;;
     esac
   done
   timed "desktop build" desk_build
@@ -215,9 +225,14 @@ shots() {
   out="$(cd "$out" && pwd)"
   local mark="$root/build/logs/.shots-start"
   mkdir -p "$root/build/logs" && : > "$mark"
-  render() { SIGNAL_GUILDS_SHOTS_ONLY="$only" "$desk/target/debug/guild-desktop" --demo --screenshot "$out" >"$desk/shots.log" 2>&1; }
+  render() { env ${walk[@]+"${walk[@]}"} SIGNAL_GUILDS_SHOTS_ONLY="$only" "$desk/target/debug/guild-desktop" --demo --screenshot "$out" >"$desk/shots.log" 2>&1; }
   timed "screenshots${only:+ ($only)}" render || { tail -20 "$desk/shots.log"; exit 1; }
   find "$out" -name '*.png' -newer "$mark" | LC_ALL=C sort | sed 's|^|  |'
+  # A picture that isn't there, a wait that gave up, a key that did nothing:
+  # the pictures themselves don't say so.
+  local wrong
+  wrong="$(sed -nE $'s/\x1b\\[[0-9;]*m//g; /SGSHOT (not rendered|waited)|SGTRY FAIL|clock stood for [0-9]+ s and/s/^.* guild_desktop::shots[a-z:]*: /✗ /p' "$desk/shots.log" | cut -c1-400)"
+  [ -z "$wrong" ] || { echo "$wrong"; exit 1; } >&2
 }
 
 cmd="${1:-help}"; shift || true
@@ -237,7 +252,7 @@ gate() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main 
 gate_done() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --done || true; }
 case "$cmd" in
   test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|mac-build|fuzz|load) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
-  test|test-kotlin|quick|ui|shots|check|words) gate ;;
+  test|test-kotlin|quick|ui|shot|shots|check|words) gate ;;
   gifs) [ "${1:-}" = phone ] || gate ;;
   # A slot when it's several groups, as much work as test-all; one group
   # goes ahead like `test`, so a small change doesn't wait for big builds,
@@ -269,6 +284,7 @@ case "$cmd" in
   # For release-all: whether these commands all fit on the disk.
   room)    gate --room "$@" ;;
   release-all) exec python3 -I "$root/scripts/release.py" "$@" ;;
+  shot)    shots --only "$@" ;;
   shots)   shots "$@" ;;
   gifs)    [ "${1:-}" = phone ] || { timed "desktop build" desk_build; gate_done; }
            exec python3 -I "$root/scripts/readme-gifs.py" "$@" ;;

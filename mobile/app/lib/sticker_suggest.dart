@@ -11,6 +11,7 @@ import 'messages.dart' show PackImage;
 import 'sticker_panel.dart' show stickerSeg;
 import 'store.dart';
 import 'theme.dart';
+import 'pure.dart';
 
 class StickerSuggestions extends StatefulWidget {
   const StickerSuggestions({super.key, required this.store, required this.text, required this.onSend});
@@ -76,7 +77,7 @@ class _StickerSuggestionsState extends State<StickerSuggestions> {
           final s = stickerSeg(found[i]);
           return Semantics(
             button: true,
-            label: 'Sticker ${s['fallback']}',
+            label: Pure.chatLine('sticker', {'emoji': s['fallback'] ?? ''}),
             excludeSemantics: true,
             onTap: () => widget.onSend(s),
             child: InkWell(

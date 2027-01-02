@@ -111,7 +111,7 @@ class WaitingTile extends StatelessWidget {
             right: -6,
             child: Semantics(
               button: true,
-              label: 'Remove ${file.name}',
+              label: Pure.spokenDoes('remove', file.name),
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: onRemove,

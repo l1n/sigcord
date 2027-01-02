@@ -199,16 +199,16 @@ impl MapScreen {
         let Some(c) = self.recap() else { return div() };
         let (w, names, squares, any) = (c.recap.words, c.names, c.squares, c.recap.names.is_some());
         let line = |label: &'static str, s: Div| div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_color(t::text_strong()).words(label)).child(s);
-        let name_switch = div().debug_selector(|| "map-recap-names".into()).child(Switch::new("map-recap-names").accessibility_label(w.names).checked(names).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(*on, squares, cx))));
-        let square_switch = div().debug_selector(|| "map-recap-squares".into()).child(Switch::new("map-recap-squares").accessibility_label(w.squares).checked(squares).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(names, *on, cx))));
+        let name_switch = div().debug_selector(|| "map-recap-names".into()).child(Switch::new("map-recap-names").accessibility_label(w.names.text()).checked(names).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(*on, squares, cx))));
+        let square_switch = div().debug_selector(|| "map-recap-squares".into()).child(Switch::new("map-recap-squares").accessibility_label(w.squares.text()).checked(squares).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(names, *on, cx))));
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .when(any, |d| d.child(line(w.names, name_switch)))
-            .child(line(w.squares, square_switch))
-            .child(note(w.note))
-            .child(div().pt_1().flex().child(Button::new("map-recap-save").small().primary().label(w.save).on_click(cx.listener(|s, _, _, cx| s.save_recap(cx)))))
+            .when(any, |d| d.child(line(w.names.text(), name_switch)))
+            .child(line(w.squares.text(), square_switch))
+            .child(note(w.note.text()))
+            .child(div().pt_1().flex().child(Button::new("map-recap-save").small().primary().label(w.save.text()).on_click(cx.listener(|s, _, _, cx| s.save_recap(cx)))))
     }
 
     /// Ask where to, and write it there: from a file it goes anywhere.

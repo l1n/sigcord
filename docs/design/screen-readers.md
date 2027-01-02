@@ -20,8 +20,9 @@ so both apps say the same.
   poll adds is in the line too.
 - A server, a channel, a folder and a member say their state after their
   name: "Night Owls, 1 mention, unread, muted", "general, text channel".
-- What shows only a picture has a name in `Words`: "Profile of {}", "Show
-  spoilers", "Record a voice message". A colour is "dark teal", not its hex;
+- What shows only a picture has a name in `Words` ("Show spoilers", "Record
+  a voice message"), or, where it's of something, in `spoken::does`:
+  "Profile of Ada", "Invite, Linus". A colour is "dark teal", not its hex;
   a chat colour or a wallpaper is its name and what it looks like: "Ember,
   orange to dark red". The wallpaper behind a chat isn't said at all.
 - Which messages are said by themselves as they come is `spoken::news`:
@@ -112,7 +113,7 @@ So the app does the rest:
 | F6, Shift+F6 | next or previous part: a ringing call, servers, channels, messages (at the newest), message box, call or map, side panel |
 | Tab, Shift+Tab | next or previous control, a message's own buttons too |
 | ↑ ↓ | next or previous control; from a message, the next message |
-| ← → | into a message's buttons, links and reactions, and out again |
+| ← → | into a message's buttons, links and reactions, and out again; on the edge of the sidebar, the member list or a thread, move it |
 | Enter, Space | press it |
 | Ctrl+Enter on a Mac, Shift+F10 or the menu key | what a right click does |
 | Esc | close what's open, then back to the message box |

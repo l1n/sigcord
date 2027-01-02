@@ -35,6 +35,18 @@ impl Engine {
         self.set_data(DataSettings { photos, ..self.data.clone() });
     }
 
+    pub fn set_fetch_new(&mut self, fetch_new: bool) -> bool {
+        let changed = self.set_data(DataSettings { fetch_new, ..self.data.clone() });
+        if changed {
+            self.forget_fetched();
+        }
+        changed
+    }
+
+    pub fn set_share_files(&mut self, share_files: bool) -> bool {
+        self.set_data(DataSettings { share_files, ..self.data.clone() })
+    }
+
     pub fn set_chat_limits(&mut self, limits: ChatLimits) {
         self.set_data(DataSettings { limits, ..self.data.clone() });
     }
@@ -100,7 +112,7 @@ impl Engine {
         // Some hadn't been read.
         for g in &groups {
             let Some(a) = self.activity.get(g).copied().filter(|a| a.unread > 0) else { continue };
-            let unread = self.others_after(g, a.read_up_to);
+            let unread = self.unread_after(g, a.read_up_to);
             let mentions = self.mentions_among(g, &unread);
             if let Some(a) = self.activity.get_mut(g) {
                 (a.unread, a.mentions) = (unread.len() as u32, mentions);

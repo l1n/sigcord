@@ -32,6 +32,7 @@ mod dock;
 mod entry;
 mod forms;
 mod friend_map;
+mod icons;
 mod installed;
 mod language;
 mod invites;
@@ -41,6 +42,8 @@ mod local_time;
 mod media;
 mod memory;
 mod onboarding;
+mod one_line;
+mod outcome;
 mod pictures;
 mod overrides;
 mod pixels;
@@ -92,6 +95,8 @@ mod test_wait;
 use gpui_kit::*;
 use guild_core::flavour::{Flavour, Shows};
 use guild_core::{Backend, Client, ClientOptions};
+#[cfg(any(feature = "presage", not(target_os = "macos")))]
+use guild_core::lang::Why;
 use link::{LinkProgress, LinkView, Linking};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -103,6 +108,7 @@ pub use bridge::Rt;
 /// demo's own build opens it by itself.
 const SHOWS: Shows = if cfg!(feature = "app-store") { Flavour::AppStore } else { Flavour::Direct }.shows(true);
 #[cfg(all(feature = "app-store", not(target_os = "macos")))]
+// Not translated: for whoever builds it.
 compile_error!("app-store is the Mac App Store's build");
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -188,7 +194,7 @@ pub fn data_root() -> PathBuf {
 pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf, vault: guild_core::at_rest::Vault) -> Client {
     // A phone sends our location on the friend map unless this computer is
     // chosen.
-    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }));
+    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, map_source: false, zone: local_time::zone(), fetch_new: Some(backup_import::free_space), ..Default::default() }));
     c.picked_in(places::pasted_dir(), None);
     c
 }
@@ -300,15 +306,16 @@ fn app_keys(cx: &mut App) {
 /// The menus; `locks`: App lock is on, with an item for it.
 pub fn app_menu(locks: bool, cx: &mut App) {
     use app::debug_log::OpenDebugLog;
-    let mut items = vec![MenuItem::action("Hide sigcord", HideApp)];
+    use guild_core::tr;
+    let mut items = vec![MenuItem::action(tr!("Hide sigcord", in "the menu bar"), HideApp)];
     if locks {
-        items.push(MenuItem::action(guild_core::app_lock::words::LOCK_NOW, LockApp));
+        items.push(MenuItem::action(guild_core::app_lock::words::LOCK_NOW.text(), LockApp));
     }
-    items.extend([MenuItem::separator(), MenuItem::action("Quit sigcord", Quit)]);
+    items.extend([MenuItem::separator(), MenuItem::action(tr!("Quit sigcord", in "the menu bar"), Quit)]);
     cx.set_menus(vec![
         Menu { name: "sigcord".into(), items, disabled: false },
         zoom::menu(),
-        Menu { name: "Help".into(), items: vec![MenuItem::action("Debug Log", OpenDebugLog)], disabled: false },
+        Menu { name: tr!("Help", in "the menu bar").into(), items: vec![MenuItem::action(tr!("Debug Log", in "the menu bar"), OpenDebugLog)], disabled: false },
     ]);
 }
 
@@ -343,8 +350,15 @@ fn main() {
     // Desktop: it still gets messages, rings and notifies. The demo and the
     // screenshots quit.
     let keep_running = !matches!(mode, Mode::Demo) && shots.is_none();
+    #[cfg(feature = "screenshot")]
+    if shots.is_some() {
+        shots::own_temp();
+        shots::clock::hold();
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build().expect("tokio runtime");
     let rt = Rt::new(runtime.handle().clone());
+    #[cfg(feature = "screenshot")]
+    shots::clock::start(runtime.handle().clone());
 
     // Keep whatever owns the client's world alive for the life of the app.
     let mut _keep_alive: Option<Box<dyn std::any::Any>> = None;
@@ -359,7 +373,11 @@ fn main() {
             // groups, its unread badge 99+ where a fresh one has 9).
             let dir = std::env::temp_dir().join(format!("signal-guilds-demo-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
-            // Screenshots want a still world: no chatter bots.
+            // Screenshots want a still world: no chatter bots, and the same
+            // people, colours and times as the last run's.
+            if shots.is_some() {
+                guild_core::demo::same_each_run();
+            }
             let (demo, demo_calls) = runtime.block_on(start_demo(&rt, dir, shots.is_none())).expect("demo world");
             // The screenshot driver has the bots post things only others can
             // send you (image attachments, files).
@@ -404,7 +422,7 @@ fn main() {
     let shots_off = shots.is_none();
     // Before the window opens: it's never in front in the screenshots.
     app::ALWAYS_BEHIND.store(!shots_off, std::sync::atomic::Ordering::Relaxed);
-    let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    let application = gpui_kit::application().with_assets(icons::WithOurs(gpui_kit::assets::AllAssets));
     // Clicking the Dock icon, or opening it again from Spotlight.
     application.on_reopen(unhide);
     launch(application, start, Begin { rt, calls, shots, keep_running });
@@ -471,6 +489,7 @@ fn launch(application: Application, start: Start, b: Begin) {
         // the default and save nothing.
         appearance::init(shots_off.then(|| data_root().join("appearance.json")), cx);
         zoom::init(shots_off.then(|| data_root().join("zoom.json")), cx);
+        app::pane_handle::init(shots_off.then(|| data_root().join("panes.json")), cx);
         app::own_video::init(shots_off.then(|| data_root().join("camera.json")), cx);
         // Before any window: a locked one shows nothing from the first
         // frame. The demo and the screenshots save nothing, and never raise
@@ -680,6 +699,9 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
             });
         }
         cx.new(|cx| {
+            // What moves counts from here: as far along in every run.
+            #[cfg(feature = "screenshot")]
+            shots::clock::whole_minute();
             let mut a = app::GuildApp::new(client.clone(), rt.clone(), engine.clone(), window, cx);
             if keep_running {
                 a.badge_the_dock();
@@ -696,10 +718,7 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
                 // show and nothing would quit. Say why, and stop.
                 #[cfg(not(target_os = "macos"))]
                 {
-                    let why = format!("sigcord couldn't open its window: {e}");
-                    eprintln!("{why}");
-                    #[cfg(windows)]
-                    windows_alert(&why);
+                    say_why(&Why::said(|| guild_core::tr!("sigcord couldn't open its window: {why}", why = e)));
                     let _ = cx.update(|cx| cx.quit());
                 }
                 return;
@@ -732,10 +751,10 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
 }
 
 /// Why the app stops before it has a window: to the terminal, and on
-/// Windows in a message box too.
-#[cfg(feature = "presage")]
-fn say_why(why: &str) {
-    eprintln!("{why}");
+/// Windows in a message box too, for who started it.
+#[cfg(any(feature = "presage", not(target_os = "macos")))]
+fn say_why(why: &Why) {
+    eprintln!("{}", why.log());
     #[cfg(windows)]
     windows_alert(why);
 }
@@ -765,7 +784,7 @@ fn start_presage(rt: &Rt, name: String) -> Start {
     places::keep_private(&[data_root(), places::cache_root()].iter().chain(&logs).map(|p| p.as_path()).collect::<Vec<_>>());
     let dir = data_root().join("presage");
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        say_why(&format!("cannot create {}: {e}", dir.display()));
+        say_why(&Why::said(|| guild_core::tr!("cannot create {folder}: {why}", in "why sigcord stops before it has a window", folder = dir.display(), why = e)));
         std::process::exit(1);
     }
     // One copy per account: two would fight over the same store. A second
@@ -773,7 +792,11 @@ fn start_presage(rt: &Rt, name: String) -> Start {
     match std::fs::File::create(dir.join("instance.lock")).map(|f| (f.try_lock(), f)) {
         Ok((Ok(()), f)) => std::mem::forget(f),
         Ok((Err(std::fs::TryLockError::WouldBlock), _)) => {
-            say_why(&format!("sigcord is already running for this account{}", if cfg!(target_os = "macos") { " (click it in the Dock)" } else { "" }));
+            say_why(&if cfg!(target_os = "macos") {
+                guild_core::word!("sigcord is already running for this account (click it in the Dock)").into()
+            } else {
+                guild_core::word!("sigcord is already running for this account").into()
+            });
             std::process::exit(0);
         }
         Ok((Err(e), _)) => tracing::warn!("instance lock: {e}"),
@@ -810,7 +833,7 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
                 Start::Link(Linking { progress: rx, stop: link::Stop::new(registered, task.abort_handle()), ask })
             }
             Err(e) => {
-                say_why(&format!("could not open sigcord's data in {}: {e}", dir.display()));
+                say_why(&Why::said(|| guild_core::tr!("could not open sigcord's data in {folder}: {why}", in "why sigcord stops before it has a window", folder = dir.display(), why = e)));
                 std::process::exit(1);
             }
         },
@@ -853,7 +876,7 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
             Start::Link(Linking { progress: rx, stop: link::Stop::new(stop, task.abort_handle()), ask })
         }
         Err(e) => {
-            say_why(&format!("could not open the Signal store at {}: {e:#}", db.display()));
+            say_why(&Why::said(|| guild_core::tr!("could not open the Signal store at {file}: {why}", in "why sigcord stops before it has a window", file = db.display(), why = format!("{e:#}"))));
             std::process::exit(1);
         }
     }
@@ -886,7 +909,7 @@ async fn ask_and_start(b: Arc<dyn Backend>, dir: PathBuf, vault: guild_core::at_
         }
         asked.again.notified().await;
     }
-    let c = Client::start(b, ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }).await;
+    let c = Client::start(b, ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), fetch_new: Some(backup_import::free_space), ..Default::default() }).await;
     c.picked_in(places::pasted_dir(), None);
     let _ = tx.send(LinkProgress::Ready(c));
 }

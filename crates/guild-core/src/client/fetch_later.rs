@@ -46,6 +46,8 @@ impl Client {
             let opened = tokio::task::spawn_blocking(move || crate::history::open(&secret, &key, &id, &bytes)).await;
             match opened {
                 Ok(Ok(chans)) => {
+                    // Not translated: for the log.
+                    tracing::info!("the history of {} channels came", chans.len());
                     let mut ch = vec![];
                     {
                         let mut e = c.inner.engine.lock().unwrap();

@@ -153,6 +153,7 @@ class LinkFlowState extends State<LinkFlow> with WidgetsBindingObserver {
   void _start() {
     linking = true;
     LinkNative.hold(true).ignore();
+    // Not translated: what Signal lists this device as, on the other ones too.
     widget.call('link', {'device_name': 'sigcord (${Platform.operatingSystem})'}).catchError((Object e) {
       NativeLog.log(1, 'link', describeError(e, null));
       _heard({'type': 'error', 'trouble': 'other'});

@@ -92,15 +92,15 @@ class _SharePickerState extends State<_SharePicker> {
     final s = widget.share;
     final shown = Pure.shareMatching(targets ?? const <Json>[], search.text);
     final what = [
-      if (s.files.isNotEmpty) s.files.length == 1 ? s.files.first.name : '${s.files.length} files',
+      if (s.files.isNotEmpty) s.files.length == 1 ? s.files.first.name : Pure.chatLine('files', {'n': s.files.length}),
       if (s.text.isNotEmpty) s.text,
-    ].join(' · ');
+    ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Share to…')),
+      appBar: AppBar(title: Text(Pure.chat('find', 'share_to'))),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Text(what, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
+          child: Text(Pure.facts(what), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
         ),
         // Look before choosing who gets it: a tap opens one full size. They
         // can be taken away once they wait in the chat's composer.
@@ -120,14 +120,14 @@ class _SharePickerState extends State<_SharePicker> {
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
           child: TextField(
             controller: search,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Search chats and channels', isDense: true),
+            decoration: InputDecoration(prefixIcon: const Icon(Icons.search_rounded), hintText: Pure.chat('find', 'search_chats'), isDense: true),
           ),
         ),
         Expanded(
           child: targets == null
               ? const Center(child: CircularProgressIndicator())
               : shown.isEmpty
-                  ? Center(child: Text('No chats match', style: TextStyle(color: Palette.muted)))
+                  ? Center(child: Text(Pure.chat('find', 'no_chats'), style: TextStyle(color: Palette.muted)))
                   : ListView.builder(
                       itemCount: shown.length,
                       itemBuilder: (_, i) {

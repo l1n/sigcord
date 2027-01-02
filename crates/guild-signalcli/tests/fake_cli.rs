@@ -12,7 +12,7 @@ mod support;
 use support::WAIT;
 
 fn opts() -> SignalCliOptions {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_signal_cli.py");
+    let script = format!("{}/tests/fake_signal_cli.py", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     SignalCliOptions {
         binary: "python3".into(),
         prefix_args: vec!["-I".into(), script.into()],
@@ -186,4 +186,55 @@ async fn a_group_change_meeting_another_is_tried_again() {
     call("fakeConflicts", json!({"n": 1})).await.unwrap();
     backend.leave_group(&g).await.unwrap();
     assert!(backend.groups().await.unwrap().iter().all(|i| i.group.id != g || !i.members.contains(&backend.me())));
+}
+
+/// A link's card goes as Signal's own, with its picture if there's room for
+/// that at once. Its video comes after it, under the time that says so.
+#[tokio::test]
+async fn a_card_and_its_video() {
+    use guild_core::backend::{Attachment, LinkPreview, OutgoingMessage, Quote};
+    use guild_core::card_video::video_at;
+    use guild_core::forward::Picture;
+    use serde_json::{json, Value};
+    let backend = SignalCliBackend::start(opts()).await.unwrap();
+    let call = |m: &'static str, p: Value| backend.call(m, p, WAIT);
+    let last = async || call("fakeSent", Value::Null).await.unwrap().as_array().unwrap().last().unwrap().clone();
+    let g = backend.create_group("Owls", "", &[]).await.unwrap().id;
+    let link = "https://example.org/owls/21";
+    let image = Some(Attachment { id: "still".into(), ..Default::default() });
+    let card = LinkPreview { url: link.into(), title: "Owls at night".into(), description: "Two of them.".into(), image };
+    let still = Picture { id: "still".into(), content_type: "image/png".into(), bytes: b"a picture".to_vec(), width: 9, height: 9 };
+    let msg = OutgoingMessage { body: format!("look {link}"), previews: vec![card.clone()], pictures: vec![still], ..Default::default() };
+    let words = json!({"url": link, "title": "Owls at night", "words": "Two of them."});
+    let mut whole = words.clone();
+    whole["image"] = json!("data:image/png;base64,YSBwaWN0dXJl");
+
+    let at = backend.send(&g, msg.clone()).await.unwrap();
+    assert_eq!(last().await["card"], whole);
+    // No room, now or for a while: the words and the card go all the same.
+    call("fakeRoom", json!({"files": 0, "each": 1000})).await.unwrap();
+    let start = std::time::Instant::now();
+    backend.send(&g, msg.clone()).await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert_eq!(last().await["card"], words);
+    call("fakeRoom", json!({"files": null})).await.unwrap();
+    // In an edit too.
+    backend.send(&g, OutgoingMessage { edit_of: Some(at), pictures: vec![], ..msg.clone() }).await.unwrap();
+    let edit = last().await;
+    assert_eq!((&edit["card"], edit["edit"].as_u64()), (&words, Some(at)));
+    // None that signal-cli would refuse the message for.
+    for bad in [LinkPreview { title: String::new(), ..card.clone() }, LinkPreview { url: "https://example.org/other".into(), ..card }] {
+        backend.send(&g, OutgoingMessage { previews: vec![bad], ..msg.clone() }).await.unwrap();
+        assert_eq!(last().await["card"], Value::Null);
+    }
+
+    let file = std::env::temp_dir().join(format!("sg-fake-cli-owl-{}.mp4", std::process::id()));
+    std::fs::write(&file, guild_core::clean_media::clean(guild_core::demo::clips::BLINK.to_vec()).unwrap()).unwrap();
+    let quote = Some(Quote { author: backend.me(), sent_at: at, ..Default::default() });
+    let video = OutgoingMessage { quote, attachments: vec![file.to_string_lossy().into_owned()], sent_at: Some(video_at(at)), ..Default::default() };
+    assert_eq!(backend.send(&g, video.clone()).await.unwrap(), at + 1);
+    assert_eq!(last().await["quote"].as_u64(), Some(at));
+    // Any other message has the time signal-cli gives it, as ever.
+    assert_ne!(backend.send(&g, OutgoingMessage { sent_at: Some(at + 2), ..video }).await.unwrap(), at + 2);
+    let _ = std::fs::remove_file(&file);
 }

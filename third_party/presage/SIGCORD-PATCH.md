@@ -164,6 +164,12 @@ saved it"; the tests are guild-presage's (`unsaved_tests.rs`).
   is one. `src/content.rs`: `delete_message` also works within a
   transaction.
 
+### A file that's encrypted already
+
+- `presage/src/manager/registered.rs`: `upload_encrypted` hands it to
+  libsignal-service's (its own SIGCORD-PATCH.md), for a file that Signal has
+  deleted and must be the same again. Why: docs/design/files-again.md.
+
 ## Updating presage
 
 1. Check whether upstream now keeps `announcements_only` itself. If it

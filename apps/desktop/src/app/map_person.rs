@@ -99,6 +99,7 @@ impl GuildApp {
                 div()
                     .id(id)
                     .debug_selector(move || id.into())
+                    .max_w_full()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -111,7 +112,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::selected()).text_color(t::text_strong()))
                     .child(tw::icon(icon, px(12.)).text_color(t::muted()))
-                    .child(SharedString::from(row.label.clone()))
+                    .child(div().min_w(px(0.)).child(SharedString::from(row.label.clone())))
                     .says(row.label)
                     .on_click(cx.listener(move |a, _, w, cx| match id {
                         "person-buzz" => a.buzz_person(who.clone(), cx),

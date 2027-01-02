@@ -85,7 +85,7 @@ fn whats_said_of_them() {
     assert_eq!(l.rows[1].toggle, Op::Off);
     assert_eq!(l.rows[0].quick.iter().map(|q| q.label.as_str()).collect::<Vec<_>>(), ["For 1 hour", "Until 6:00 PM"]);
     assert_eq!(l.rows[2].spoken, "Phone, From Signal, Fri, Sat, 10:00 PM to 7:00 AM the next day");
-    assert_eq!(l.notes, [page::OURS]);
+    assert_eq!(l.notes, [page::OURS.text()]);
     // Signal's three: before eight, in the day, and in the evening.
     for (h, label, till) in [(6, "Until 08:00", at(1, 9, 8, 0)), (8, "Until 18:00", at(1, 9, 18, 0)), (18, "Until 08:00", at(1, 10, 8, 0))] {
         let q = list(&m, at(1, 9, h, 0), true).rows[0].quick[1].clone();
@@ -96,7 +96,7 @@ fn whats_said_of_them() {
     assert_eq!((sign.name.as_str(), sign.line.as_str(), sign.spoken.as_str()), ("Work", "On until 5:00 PM", "Notification profile Work, On until 5:00 PM"));
     m.signal.off = true;
     let l = list(&m, noon, false);
-    assert_eq!((l.rows.len(), l.notes.len(), l.notes[1].as_str()), (2, 2, page::SYNC_OFF));
+    assert_eq!((l.rows.len(), l.notes.len(), l.notes[1].as_str()), (2, 2, page::SYNC_OFF.text()));
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn ones_page() {
     let p = m.s.list().remove(0);
     let v = page::page(&p, None, &read(&z, at(1, 9, 12, 0), false), place);
     assert!(v.can_edit && v.note.is_none());
-    assert_eq!(v.allowed.iter().map(|a| a.place.name.as_str()).collect::<Vec<_>>(), ["Owls", page::UNKNOWN]);
+    assert_eq!(v.allowed.iter().map(|a| a.place.name.as_str()).collect::<Vec<_>>(), ["Owls", page::UNKNOWN.text()]);
     assert_eq!(v.allowed[1].op, Some(Op::Allow { id: work.clone(), who: vec![gone], on: false }));
     // Everything on it does what it says.
     m.does(v.calls.op.clone(), 2000).unwrap();
@@ -126,7 +126,7 @@ fn ones_page() {
     // Signal's: looked at, not changed.
     let v = page::page(&signals("Phone", 10, Schedule::default()), None, &read(&z, 1000, false), place);
     assert!(!v.can_edit && v.note.is_some() && v.row.from.is_some());
-    assert_eq!(v.times.note, page::NO_SCHEDULE, "nothing to set up here");
+    assert_eq!(v.times.note, page::NO_SCHEDULE.text(), "nothing to set up here");
     assert_eq!(page::naming(None).suggested.len(), 5);
     let n = page::naming(Some(&Profile { color: 0x12_3456, name: "Work".into(), ..Default::default() }));
     assert_eq!((n.colors[0], n.colors.len(), n.suggested.len(), n.save.as_str()), (0x12_3456, 10, 0, "Save"));

@@ -8,7 +8,7 @@
 
 use super::*;
 use gpui_kit::component::WindowExt as _;
-use guild_core::views::people::{self, PeopleOf, PeopleRow};
+use guild_core::views::people::{self, PeopleList, PeopleOf, PeopleRow};
 
 /// Which of a message's lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,15 @@ pub(super) enum What {
     Reactions,
     Votes,
     Viewers,
+}
+
+/// Core's lists of it, with their title.
+fn lists(msg: &MessageView, what: What) -> PeopleList {
+    match what {
+        What::Reactions => people::reactors(&msg.reactions),
+        What::Votes => msg.poll.clone().map(|p| people::list(&PeopleOf::Poll(p))).unwrap_or_default(),
+        What::Viewers => msg.viewed.as_ref().map(people::viewers).unwrap_or_default(),
+    }
 }
 
 pub struct PeopleDialog {
@@ -32,21 +41,16 @@ impl GuildApp {
     pub(super) fn open_people(&mut self, msg: MessageView, what: What, open: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.copy_menu = None;
         let app = cx.entity();
-        let title = match what {
-            What::Reactions => "Reactions",
-            What::Votes => "Votes",
-            What::Viewers if msg.viewed.as_ref().is_some_and(|v| v.played) => "Played by",
-            What::Viewers => "Viewed by",
-        };
+        let title = lists(&msg, what).title;
         let list = cx.new(|cx| PeopleDialog { _observe: cx.observe(&app, |_, _, cx| cx.notify()), app, msg, what, tab: open });
-        window.open_dialog(cx, move |d, _, _| d.title(title).w(px(440.)).child(list.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(SharedString::from(title.clone())).w(px(440.)).child(list.clone()));
     }
 
     /// The message menu's View Reactions, on a message with some.
     pub(super) fn view_reactions_row(&mut self, r: &MessageRef, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.messages.iter().find(|m| m.sent_at == r.sent_at && m.author == r.author.0).filter(|m| !m.reactions.is_empty())?.clone();
         Some(
-            moderation::menu_item("message-view-reactions", guild_core::chat_words::VIEW_REACTIONS, false)
+            moderation::menu_item("message-view-reactions", guild_core::chat_words::VIEW_REACTIONS.text(), false)
                 .debug_selector(|| "message-view-reactions".into())
                 .on_click(cx.listener(move |this, _, w, cx| this.open_people(m.clone(), What::Reactions, None, w, cx)))
                 .into_any_element(),
@@ -107,8 +111,8 @@ impl PeopleDialog {
                         .text_color(t::muted())
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
-                        .child(guild_core::chat_words::REMOVE_REACTION)
-                        .says(guild_core::chat_words::REMOVE_REACTION)
+                        .child(guild_core::chat_words::REMOVE_REACTION.text())
+                        .says(guild_core::chat_words::REMOVE_REACTION.text())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let (emoji, target) = (emoji.clone(), target.clone());
@@ -127,11 +131,7 @@ impl Render for PeopleDialog {
         if let Some(now) = self.app.read(cx).messages.iter().find(|n| n.sent_at == m.sent_at && n.author == m.author && n.group == m.group).cloned() {
             self.msg = now;
         }
-        let list = match self.what {
-            What::Reactions => people::reactors(&self.msg.reactions),
-            What::Votes => self.msg.poll.clone().map(|p| people::list(&PeopleOf::Poll(p))).unwrap_or_default(),
-            What::Viewers => self.msg.viewed.as_ref().map(people::viewers).unwrap_or_default(),
-        };
+        let list = lists(&self.msg, self.what);
         let at = list.tabs.iter().position(|t| Some(&t.key) == self.tab.as_ref()).unwrap_or(0);
         let mut strip = div().flex().flex_wrap().gap_1().pb_2();
         if list.tabs.len() > 1 {

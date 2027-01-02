@@ -22,6 +22,7 @@
 //! use the same message counter, so one of them wouldn't decrypt.
 
 use crate::{mapping, Dest, Mgr};
+use guild_core::{lang, tr, tr_n};
 use guild_core::backend::{BResult, BackendError};
 use guild_core::ids::GroupId;
 use presage::libsignal_service::content::ContentBody;
@@ -215,7 +216,7 @@ async fn to_group(m: &mut Mgr, mk: [u8; 32], body: ContentBody, ts: u64) -> BRes
         }
         Err(_) => {
             tracing::warn!(group = %g, what, members = others, ms, limit_s = limit.as_secs(), "group send failed: no answer in time");
-            Err(BackendError::Other("Signal didn't answer in time, so some people may not have it. Try again.".into()))
+            Err(BackendError::Other(tr!("Signal didn't answer in time, so some people may not have it. Try again.").into()))
         }
     }
 }
@@ -302,7 +303,7 @@ pub(crate) struct Why {
 }
 
 fn network(detail: String) -> Why {
-    Why { kind: "network", text: "Couldn't reach Signal. Check the connection, then try again.".into(), detail: plain(&detail) }
+    Why { kind: "network", text: tr!("Couldn't reach Signal. Check the connection, then try again.").into(), detail: plain(&detail) }
 }
 
 /// An error's text, for the log: long runs of digits (numbers, ids) and
@@ -336,23 +337,25 @@ fn service(e: &ServiceError) -> Why {
     match e {
         ServiceError::RateLimitExceeded { retry_after } => {
             let wait = retry_after.map(|d| d.num_seconds()).filter(|s| *s > 0);
-            let when = match wait {
-                Some(s) if s < 120 => format!("in {s} seconds"),
-                Some(s) if s < 7200 => format!("in {} minutes", (s + 59) / 60),
-                Some(s) => format!("in {} hours", (s + 3599) / 3600),
-                None => "in a few minutes".into(),
+            let text = match wait {
+                Some(s) if s < 120 => tr_n!(s, "Signal is limiting how fast this device sends. Try again in 1 second.", "Signal is limiting how fast this device sends. Try again in {s} seconds."),
+                Some(s) if s < 7200 => tr_n!(m = (s + 59) / 60, "Signal is limiting how fast this device sends. Try again in 1 minute.", "Signal is limiting how fast this device sends. Try again in {m} minutes."),
+                Some(s) => tr_n!(h = (s + 3599) / 3600, "Signal is limiting how fast this device sends. Try again in 1 hour.", "Signal is limiting how fast this device sends. Try again in {h} hours."),
+                None => tr!("Signal is limiting how fast this device sends. Try again in a few minutes.").into(),
             };
-            Why { kind: "rate_limited", text: format!("Signal is limiting how fast this device sends. Try again {when}."), detail: format!("retry after {wait:?} s") }
+            // Not translated: for the log.
+            Why { kind: "rate_limited", text, detail: format!("retry after {wait:?} s") }
         }
         ServiceError::ProofRequiredError(_) => challenge(),
         ServiceError::Unauthorized => Why {
             kind: "unauthorized",
-            text: "Signal refused this device. If you unlinked it on your phone, link it again.".into(),
+            text: tr!("Signal refused this device. If you unlinked it on your phone, link it again.").into(),
             detail: "401/403".into(),
         },
         ServiceError::DeprecatedVersion => Why {
             kind: "outdated",
-            text: "Signal says this version is too old to send. Update sigcord.".into(),
+            text: tr!("Signal says this version is too old to send. Update sigcord.").into(),
+            // Not translated: `detail` is for the log.
             detail: "deprecated version".into(),
         },
         ServiceError::Timeout { .. }
@@ -364,15 +367,17 @@ fn service(e: &ServiceError) -> Why {
         | ServiceError::Grpc(_)
         | ServiceError::GrpcTransport(_) => network(e.to_string()),
         ServiceError::UnregisteredRecipient | ServiceError::NotFoundError => not_registered(),
-        ServiceError::UnhandledResponseCode { status, .. } => Why { kind: "server", text: format!("Signal's server said {status}. Try again."), detail: status.to_string() },
-        other => Why { kind: "service", text: format!("Couldn't send: {other}"), detail: plain(&other.to_string()) },
+        ServiceError::UnhandledResponseCode { status, .. } => Why { kind: "server", text: tr!("Signal's server said {status}. Try again."), detail: status.to_string() },
+        other => Why { kind: "service", text: couldnt_send(other), detail: plain(&other.to_string()) },
     }
 }
 
 fn not_registered() -> Why {
-    Why { kind: "not_registered", text: "Someone in this chat isn't on Signal any more.".into(), detail: "recipient not registered".into() }
+    // Not translated: `detail` is for the log.
+    Why { kind: "not_registered", text: tr!("Someone in this chat isn't on Signal any more.").into(), detail: "recipient not registered".into() }
 }
 
+// Not translated: the app shows the challenge itself, in core's words.
 fn challenge() -> Why {
     Why {
         kind: "challenge",
@@ -381,6 +386,11 @@ fn challenge() -> Why {
         text: "Signal wants to check you're human".into(),
         detail: "proof required".into(),
     }
+}
+
+/// Any other reason: what a library says, as it comes.
+fn couldnt_send(e: &impl std::fmt::Display) -> String {
+    lang::because(tr!("Couldn't send", in "a message, and why follows"), &e.to_string())
 }
 
 /// Words for a failed send.
@@ -392,29 +402,38 @@ pub(crate) fn explain<E: std::error::Error>(e: &presage::Error<E>) -> Why {
             MessageSenderError::ProofRequired { .. } => challenge(),
             MessageSenderError::UntrustedIdentity { .. } => Why {
                 kind: "identity",
-                text: "Someone's safety number changed and Signal wouldn't send. Check it in their chat, then try again.".into(),
+                text: tr!("Someone's safety number changed and Signal wouldn't send. Check it in their chat, then try again.").into(),
+                // Not translated: `detail` is for the log.
                 detail: "untrusted identity".into(),
             },
             MessageSenderError::MaximumRetriesLimitExceeded => Why {
                 kind: "devices",
-                text: "Signal kept changing someone's device list. Try again.".into(),
+                text: tr!("Signal kept changing someone's device list. Try again.").into(),
+                // Not translated: `detail` is for the log.
                 detail: "maximum retries".into(),
             },
             MessageSenderError::NotFound { .. } => not_registered(),
-            other => Why { kind: "sender", text: format!("Couldn't send: {other}"), detail: plain(&other.to_string()) },
+            other => Why { kind: "sender", text: couldnt_send(other), detail: plain(&other.to_string()) },
         },
         P::ServiceError(se) => service(se),
         P::UnknownGroup => Why {
             kind: "unknown_group",
-            text: "This device couldn't load the group from Signal (were you removed?). Try again in a moment.".into(),
+            text: tr!("This device couldn't load the group from Signal (were you removed?). Try again in a moment.").into(),
+            // Not translated: `detail` is for the log.
             detail: "unknown group".into(),
         },
-        P::RelinkNecessary => Why { kind: "unauthorized", text: "Signal says to link this device again.".into(), detail: "relink necessary".into() },
+        // Not translated: `detail` is for the log.
+        P::RelinkNecessary => Why { kind: "unauthorized", text: tr!("Signal says to link this device again.").into(), detail: "relink necessary".into() },
         P::Timeout(_) => network("timeout".into()),
         P::MessagePipeNotStarted | P::MessagePipeInterruptedError => network(e.to_string()),
-        P::ProtocolError(_) => Why { kind: "protocol", text: format!("Couldn't encrypt it: {e}"), detail: "protocol error".into() },
-        P::Store(_) => Why { kind: "store", text: format!("Couldn't use this device's Signal data: {e}"), detail: plain(&e.to_string()) },
-        _ => Why { kind: "other", text: format!("Couldn't send: {e}"), detail: plain(&e.to_string()) },
+        // Not translated: `detail` is for the log.
+        P::ProtocolError(_) => Why { kind: "protocol", text: lang::because(tr!("Couldn't encrypt it", in "a message that wasn't sent"), &e.to_string()), detail: "protocol error".into() },
+        P::Store(_) => Why { kind: "store", text: lang::because(tr!("Couldn't use this device's Signal data"), &e.to_string()), detail: plain(&e.to_string()) },
+        // Ours (session_lock.rs).
+        P::IoError(io) if io.kind() == std::io::ErrorKind::TimedOut => {
+            Why { kind: "other", text: couldnt_send(&tr!("the send took too long")), detail: plain(&e.to_string()) }
+        }
+        _ => Why { kind: "other", text: couldnt_send(e), detail: plain(&e.to_string()) },
     }
 }
 
@@ -500,8 +519,18 @@ mod tests {
                 assert!(!why.text.contains(leak) && !why.detail.contains(leak), "{kind}: {} / {}", why.text, why.detail);
             }
         }
-        let rate = explain(&sender(MessageSenderError::ServiceError(ServiceError::RateLimitExceeded { retry_after: Some(chrono::Duration::seconds(300)) })));
-        assert!(rate.text.contains("in 5 minutes"), "{}", rate.text);
+        let rate = |s: Option<i64>| explain(&sender(MessageSenderError::ServiceError(ServiceError::RateLimitExceeded { retry_after: s.map(chrono::Duration::seconds) })));
+        for (s, when) in [(Some(1), "in 1 second."), (Some(90), "in 90 seconds."), (Some(300), "in 5 minutes."), (Some(7200), "in 2 hours."), (None, "in a few minutes.")] {
+            assert_eq!(rate(s).text, format!("Signal is limiting how fast this device sends. Try again {when}"));
+        }
+        // In another language it's said in that, and the log's part isn't.
+        let timed_out = || explain(&E::IoError(std::io::Error::new(std::io::ErrorKind::TimedOut, "the send took too long")));
+        assert_eq!(timed_out().text, "Couldn't send: the send took too long");
+        let logged = (rate(Some(300)).detail, timed_out().detail);
+        lang::with(lang::MADE_UP, || {
+            assert!(rate(Some(300)).text.starts_with('[') && !timed_out().text.contains("too long"), "{}", timed_out().text);
+            assert_eq!((rate(Some(300)).detail, timed_out().detail), logged);
+        });
     }
 
     #[test]

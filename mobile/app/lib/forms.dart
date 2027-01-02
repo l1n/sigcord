@@ -55,6 +55,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
     if (screenshotFlags.remove('form-submit-empty')) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _submit());
     } else if (screenshotFlags.remove('form-fill')) {
+      // Not translated: for the screenshots.
       boxes['what']?.text = 'Someone keeps posting the same link in every channel.';
       boxes['where']?.text = '#general';
       if (screenshotFlags.remove('form-submit')) WidgetsBinding.instance.addPostFrameCallback((_) => _submit());
@@ -100,8 +101,8 @@ class _BotFormSheetState extends State<BotFormSheet> {
         appBar: AppBar(
           backgroundColor: Colors.transparent,
           automaticallyImplyLeading: false,
-          leading: IconButton(tooltip: 'Cancel', icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context, false)),
-          title: Text(f['title'] as String? ?? 'Form'),
+          leading: IconButton(tooltip: Pure.button('cancel'), icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context, false)),
+          title: Text(f['title'] as String? ?? Pure.chat('bots', 'form')),
         ),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
           Container(
@@ -112,7 +113,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'From ${f['bot_name']}, a bot in ${f['server_name']}. Never give a form your Signal PIN or a password.',
+                  Pure.chatLine('form_from', {'bot': f['bot_name'] ?? '', 'server': f['server_name'] ?? ''}),
                   style: TextStyle(color: Palette.text, fontSize: 13.5),
                 ),
               ),
@@ -121,7 +122,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
           if ((f['channel'] as String? ?? '').isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text('In #${f['channel']}', style: TextStyle(color: Palette.muted, fontSize: 12.5)),
+              child: Text(Pure.chatLine('form_in', {'channel': f['channel']}), style: TextStyle(color: Palette.muted, fontSize: 12.5)),
             ),
           const SizedBox(height: 12),
           for (final field in fields) _box(field),
@@ -141,7 +142,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
             Expanded(
               child: OutlinedButton(
                 onPressed: _sending ? null : () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
+                child: Text(Pure.button('cancel')),
               ),
             ),
             const SizedBox(width: 12),
@@ -151,7 +152,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
                 onPressed: _sending ? null : _submit,
                 child: _sending
                     ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Palette.onAccent))
-                    : const Text('Submit'),
+                    : Text(Pure.chat('bots', 'submit')),
               ),
             ),
           ]),

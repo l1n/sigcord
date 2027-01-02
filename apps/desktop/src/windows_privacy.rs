@@ -2,6 +2,8 @@
 //! kind of access ("microphone", "location"), read where Windows keeps
 //! them: "Deny" under the device's switch (HKLM), apps' (HKCU), or desktop
 //! apps' (HKCU's NonPackaged), each a string named Value.
+//!
+//! Not translated: Windows' own names for them.
 
 /// Whether any of `what`'s switches is off for us.
 #[cfg(windows)]

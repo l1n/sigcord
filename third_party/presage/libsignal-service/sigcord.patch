@@ -272,10 +272,153 @@ diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
 -
 -    Ok(())
  }
+diff -ruN a/src/push_service/cdn.rs b/src/push_service/cdn.rs
+--- a/src/push_service/cdn.rs
++++ b/src/push_service/cdn.rs
+@@ -99,6 +99,42 @@
+         self.get_from_cdn(ptr.cdn_number(), &path).await
+     }
+ 
++    /// sigcord: a file's first `len` bytes (docs/design/files-again.md). A
++    /// server that ignores ranges sends it all: the caller stops reading.
++    pub async fn get_attachment_start(
++        &mut self,
++        ptr: &AttachmentPointer,
++        len: u64,
++    ) -> Result<impl futures::io::AsyncRead + Send + Unpin, ServiceError> {
++        let path = match ptr.attachment_identifier.as_ref() {
++            Some(AttachmentIdentifier::CdnId(id)) => {
++                format!("attachments/{}", id)
++            },
++            Some(AttachmentIdentifier::CdnKey(key)) => {
++                format!("attachments/{}", key)
++            },
++            None => {
++                return Err(ServiceError::InvalidFrame {
++                    reason: "no attachment identifier in pointer",
++                });
++            },
++        };
++        let response = self
++            .request(
++                Method::GET,
++                Endpoint::cdn(ptr.cdn_number(), path),
++                HttpAuthOverride::Unidentified,
++            )?
++            .header(RANGE, format!("bytes=0-{}", len.saturating_sub(1)))
++            .send()
++            .await?
++            .error_for_status()?;
++        Ok(response
++            .bytes_stream()
++            .map_err(io::Error::other)
++            .into_async_read())
++    }
++
+     #[tracing::instrument(skip(self))]
+     pub(crate) async fn get_from_cdn(
+         &mut self,
 diff -ruN a/src/sender.rs b/src/sender.rs
 --- a/src/sender.rs
 +++ b/src/sender.rs
-@@ -681,13 +681,15 @@
+@@ -238,37 +238,14 @@
+             crate::attachment_cipher::encrypt_in_place(iv, key, &mut contents)
+         });
+ 
+-        // Request upload attributes
+-        // TODO: we can actually store the upload spec to be able to resume the upload later
+-        // if it fails or stalls (= we should at least split the API calls so clients can decide what to do)
+-        let attachment_upload_form = self
+-            .identified_ws
+-            .get_attachment_upload_form(contents.len() as u64)
+-            .instrument(tracing::trace_span!("requesting upload attributes"))
+-            .await?;
+-
+-        let resumable_upload_url = self
+-            .service
+-            .get_attachment_resumable_upload_url(&attachment_upload_form)
+-            .await?;
+-
+-        let attachment_digest = self
+-            .service
+-            .upload_attachment_v4(
+-                attachment_upload_form.cdn,
+-                &resumable_upload_url,
+-                contents.len() as u64,
+-                attachment_upload_form.headers,
+-                &mut std::io::Cursor::new(&contents),
+-            )
+-            .await?;
++        let (cdn, cdn_key, digest) = self.upload_encrypted(&contents).await?;
+ 
+         Ok(AttachmentPointer {
+             content_type: Some(spec.content_type),
+             key: Some(key.to_vec()),
+             size: Some(len as u32),
+             // thumbnail: Option<Vec<u8>>,
+-            digest: Some(attachment_digest.digest),
++            digest: Some(digest),
+             file_name: spec.file_name,
+             flags: Some(
+                 if spec.voice_note == Some(true) {
+@@ -291,14 +268,52 @@
+                     .expect("unix epoch in the past")
+                     .as_millis() as u64,
+             ),
+-            cdn_number: Some(attachment_upload_form.cdn),
+-            attachment_identifier: Some(AttachmentIdentifier::CdnKey(
+-                attachment_upload_form.key,
+-            )),
++            cdn_number: Some(cdn),
++            attachment_identifier: Some(AttachmentIdentifier::CdnKey(cdn_key)),
+             ..Default::default()
+         })
+     }
+ 
++    /// sigcord: the upload alone, of a file that's encrypted already, as
++    /// the very one of a message's that Signal has since deleted is
++    /// (docs/design/files-again.md). The file server it's on, its name
++    /// there, and its digest.
++    pub async fn upload_encrypted(
++        &mut self,
++        contents: &[u8],
++    ) -> Result<(u32, String, Vec<u8>), AttachmentUploadError> {
++        // Request upload attributes
++        // TODO: we can actually store the upload spec to be able to resume the upload later
++        // if it fails or stalls (= we should at least split the API calls so clients can decide what to do)
++        let attachment_upload_form = self
++            .identified_ws
++            .get_attachment_upload_form(contents.len() as u64)
++            .instrument(tracing::trace_span!("requesting upload attributes"))
++            .await?;
++
++        let resumable_upload_url = self
++            .service
++            .get_attachment_resumable_upload_url(&attachment_upload_form)
++            .await?;
++
++        let attachment_digest = self
++            .service
++            .upload_attachment_v4(
++                attachment_upload_form.cdn,
++                &resumable_upload_url,
++                contents.len() as u64,
++                attachment_upload_form.headers,
++                &mut std::io::Cursor::new(contents),
++            )
++            .await?;
++
++        Ok((
++            attachment_upload_form.cdn,
++            attachment_upload_form.key,
++            attachment_digest.digest,
++        ))
++    }
++
+     /// Upload contact details to the CDN
+     ///
+     /// Returns attachment ID and the attachment digest
+@@ -681,13 +696,15 @@
                  },
                  Err(ServiceError::MismatchedDevicesException(ref m)) => {
                      tracing::debug!("{:?}", m);
@@ -293,7 +436,7 @@ diff -ruN a/src/sender.rs b/src/sender.rs
                                  &recipient
                                      .to_protocol_address(*extra_device_id)?,
                              )
-@@ -731,11 +733,11 @@
+@@ -731,11 +748,11 @@
                      tracing::debug!("{:?}", m);
                      for extra_device_id in &m.stale_devices {
                          tracing::debug!(
@@ -307,7 +450,7 @@ diff -ruN a/src/sender.rs b/src/sender.rs
                                  &recipient
                                      .to_protocol_address(*extra_device_id)?,
                              )
-@@ -937,9 +939,10 @@
+@@ -937,9 +954,10 @@
      ) -> Result<Option<EncryptedMessages>, MessageSenderError> {
          let mut messages = vec![];
  
@@ -319,7 +462,7 @@ diff -ruN a/src/sender.rs b/src/sender.rs
              .await?
              .into_iter()
              .collect();
-@@ -1056,11 +1059,13 @@
+@@ -1056,11 +1074,13 @@
  
          // establish a session with the recipient/device if necessary
          // no need to establish a session with ourselves (and our own current device)

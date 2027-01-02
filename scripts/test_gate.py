@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import time
@@ -435,6 +436,64 @@ class SweepAgesTest(unittest.TestCase):
         disk.sweep(self.tmp, only=self.co, quiet=True, unit_hours=1)
         self.assertFalse(os.path.isdir(old))
         self.assertTrue(os.path.isdir(new), "the newest stays")
+
+    def built(self, unit, build, minutes_ago, linked=True, named=None):
+        """One more build of the app into its unit: two objects of its own,
+        and the program linked from them over the last one (or stopped
+        before that). Returns the objects' names."""
+        out = os.path.join(unit, "out")
+        os.makedirs(out, exist_ok=True)
+        t = self.now - minutes_ago * 60
+        names = [f"app.{part}.{build}.rcgu.o" for part in ("8oin1d1835m87bogmz64w6kp8", "dcjepw3xshsy86nwtirn8t6k4")]
+        for n in names:
+            open(os.path.join(out, n), "w").close()
+            os.utime(os.path.join(out, n), (t, t))
+        if linked:
+            # A Mac program of nothing but its table of names.
+            table = b"\0_main\0" + b"".join(f"/x/{unit}/out/{n}\0".encode() for n in (names if named is None else named))
+            with open(os.path.join(out, "app"), "wb") as f:
+                f.write(struct.pack("<8I", 0xFEEDFACF, 0x100000C, 0, 2, 2, 40, 0, 0) + struct.pack("<4I", 0x1B, 16, 7, 7)
+                        + struct.pack("<6I", 2, 24, 72, 0, 72, len(table)) + table)
+        return names
+
+    def left(self, unit, **how):
+        disk.sweep(self.tmp, only=self.co, quiet=True, **how)
+        return sorted(n for n in os.listdir(os.path.join(unit, "out")) if n.endswith(".o"))
+
+    def test_objects_of_earlier_builds(self):
+        """An app edited and built again: the objects it's linked from stay,
+        as its debug info is in them, and the ones from before go."""
+        app = self.unit("debug", "app", "aaaa", 0)
+        first = self.built(app, "0oxs9qb", 30)
+        self.assertEqual(self.left(app), first)
+        second = self.built(app, "1irkpqs", 20)
+        self.assertEqual(self.left(app, dry_run=True), sorted(first + second))
+        self.assertEqual(self.left(app), second)
+        # Stopped before the link: the app is still the second build's.
+        third = self.built(app, "0u5zdkc", 10, linked=False)
+        self.assertEqual(self.left(app), sorted(second + third))
+        fourth = self.built(app, "1bok1m2", 5)
+        self.assertEqual(self.left(app), fourth)
+
+    def test_objects_nothing_says_whose(self):
+        """No program to ask, or not a Mac's: they all stay."""
+        app = self.unit("debug", "app", "aaaa", 0)
+        both = self.built(app, "0oxs9qb", 30, linked=False) + self.built(app, "1irkpqs", 20, linked=False)
+        self.assertEqual(self.left(app), sorted(both))
+        with open(os.path.join(app, "out", "app"), "wb") as f:
+            f.write(b"\x7fELF" + bytes(100))
+        self.assertEqual(self.left(app), sorted(both))
+
+    def test_objects_while_it_builds(self):
+        app = self.unit("debug", "app", "aaaa", 0)
+        both = self.built(app, "0oxs9qb", 30) + self.built(app, "1irkpqs", 20)
+        open(os.path.join(self.co, "target", "debug", ".cargo-lock"), "w").close()
+        held = disk.lock(os.path.join(self.co, "target", "debug"))
+        try:
+            self.assertEqual(self.left(app), sorted(both))
+        finally:
+            disk.unlock(held)
+        self.assertEqual(len(self.left(app)), 2)
 
     def test_a_superseded_unit_still_built_from_stays(self):
         """Two toolchains in one target folder: the newer's builds don't

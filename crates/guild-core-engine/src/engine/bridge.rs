@@ -6,6 +6,7 @@
 //! See `crate::bridge` and DESIGN.md "Bridges".
 
 use super::*;
+use crate::name_tag::{self, NameTag};
 
 /// Pictures kept per server, newest first; older ones are dropped.
 pub const MAX_PERSONAS: usize = 2000;
@@ -24,6 +25,14 @@ pub struct BridgeState {
     /// learned it. (String keys: the snapshot is JSON.)
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub personas: BTreeMap<ServerId, BTreeMap<String, (Attachment, u64)>>,
+    /// Channels we have a post in that a bridge carried, and whose account:
+    /// our guess at which are bridged, of a bridge that doesn't say
+    /// (`Bridge::channels`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub carried: BTreeMap<GroupId, BTreeSet<Aci>>,
+    /// Servers with a channel in there nobody's been told of.
+    #[serde(skip)]
+    fresh: BTreeSet<ServerId>,
 }
 
 /// Names can't hold a newline, so this tells (host, name) pairs apart.
@@ -68,7 +77,9 @@ impl Engine {
             return (0, vec![]);
         }
         self.state_dirty = true;
-        (n, vec![Change::Messages { group: g }])
+        let mut changes = vec![Change::Messages { group: g }];
+        changes.extend(self.bridge_news());
+        (n, changes)
     }
 
     /// Hold copied history from before `at` back from history answers
@@ -87,8 +98,23 @@ impl Engine {
         self.bridge.holds.get(g).copied()
     }
 
+    /// The files of a message that's shared as history, as we have them. None
+    /// if it isn't there, or is deleted, disappearing or view-once.
+    pub fn bridged_files(&self, target: &MessageRef) -> Option<Vec<Attachment>> {
+        self.lookup(target).filter(|m| !m.deleted && m.expires_in.is_none() && !m.view_once).map(|m| m.attachments)
+    }
+
+    /// That message's files are these, which whoever gets it as history can
+    /// open.
+    pub fn set_bridged_files(&mut self, target: &MessageRef, files: Vec<Attachment>) -> Vec<Change> {
+        if self.bridged_files(target).is_none() || !self.patch_message(target, Patch::Files(files)) {
+            return vec![];
+        }
+        vec![Change::Messages { group: target.group }]
+    }
+
     /// A channel admin says these channels' history grew below what we
-    /// have: ask again, now, for those we're in.
+    /// have: ask again for those we're in, within a minute.
     pub(super) fn history_ready(&mut self, control: GroupId, sender: &Aci, groups: Vec<GroupId>) -> Vec<Command> {
         if sender == &self.me {
             return vec![];
@@ -106,9 +132,59 @@ impl Engine {
         }
         for g in &groups {
             self.history_last_ask.remove(g);
+            self.history_awaited.remove(g);
             self.history_older.remove(g);
         }
-        self.ask_history(groups).into_iter().collect()
+        self.ask_history_soon(groups).into_iter().collect()
+    }
+
+    /// What a channel is bridged with, if it is: as its bridge says, or,
+    /// while that's one from before they said, if we have a post it carried
+    /// here. Not by an account that has left.
+    pub(super) fn channel_bridged(&self, m: &Manifest, c: &Channel) -> Option<NameTag> {
+        self.bridge_carrying(m, c).map(|b| name_tag::of_channel(&b.name))
+    }
+
+    /// Whether `who` is the bridge that carries this channel.
+    pub(super) fn carries(&self, who: &Aci, g: &GroupId) -> bool {
+        matches!(self.locate(g), Some((s, Some(c))) if self.bridge_carrying(&s.manifest, c).is_some_and(|b| &b.host == who))
+    }
+
+    pub(super) fn bridge_carrying<'a>(&self, m: &'a Manifest, c: &Channel) -> Option<&'a Bridge> {
+        let guess = self.bridge.carried.get(&c.group.id);
+        let carries = |b: &&Bridge| match &b.channels {
+            Some(list) => list.contains(&c.id),
+            None => guess.is_some_and(|hosts| hosts.contains(&b.host)),
+        };
+        m.bridges.iter().filter(|b| m.is_member(&b.host)).find(carries)
+    }
+
+    /// Posts that came, were loaded or were imported: the guess above goes
+    /// by them, so no chat is read for it.
+    pub(super) fn note_carried<'a>(&mut self, g: &GroupId, posts: impl IntoIterator<Item = &'a StoredMessage>) {
+        let mut posts = posts.into_iter().filter(|p| crate::bridge::split(&p.body).is_some()).peekable();
+        if posts.peek().is_none() {
+            return;
+        }
+        let Some(m) = self.server_of_group(g) else { return };
+        let known = self.bridge.carried.get(g);
+        let unsure: Vec<&Aci> = m.bridges.iter().filter(|b| b.channels.is_none()).map(|b| &b.host).filter(|h| !known.is_some_and(|k| k.contains(h))).collect();
+        if unsure.is_empty() {
+            return;
+        }
+        let hosts: BTreeSet<Aci> = posts.map(|p| &p.author).filter(|a| unsure.contains(a)).cloned().collect();
+        if hosts.is_empty() {
+            return;
+        }
+        let server = m.server_id.clone();
+        self.bridge.carried.entry(*g).or_default().extend(hosts);
+        self.bridge.fresh.insert(server);
+        self.state_dirty = true;
+    }
+
+    /// Channel lists that have a new mark since this was last asked.
+    pub fn bridge_news(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.bridge.fresh).into_iter().map(|s| Change::Channels { server: s.0 }).collect()
     }
 
     /// A bridge or webhook host's picture for `name`.
@@ -146,7 +222,11 @@ impl Engine {
     pub(super) fn webhook_note(&self, n: &mut Notification, m: Option<&Manifest>, g: &GroupId, msg: &StoredMessage) {
         let Some(m) = m else { return };
         let Some(name) = self.webhook_of(m, g, msg) else { return };
-        let post = StoredMessage { body: msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(), ranges: vec![], ..msg.clone() };
+        let body = match Self::discord_post(m, g, &msg.author, &msg.body, &msg.ranges) {
+            Some(d) => crate::discord::words(&d),
+            None => msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(),
+        };
+        let post = StoredMessage { body, ranges: vec![], ..msg.clone() };
         n.body = self.preview(&post, Some(m));
         n.webhook_avatar = self.persona_avatar(m, &msg.author, &name);
         n.author_name = name.clone();
@@ -165,6 +245,7 @@ mod tests {
         b.holds.insert(GroupId([1; 32]), 5);
         let att = Attachment { id: "a".into(), content_type: "image/png".into(), size: 3, ..Default::default() };
         b.personas.entry(ServerId("s".into())).or_default().insert(persona_key(&Aci::new("host"), "Dee"), (att, 9));
+        b.carried.entry(GroupId([3; 32])).or_default().insert(Aci::new("host"));
         let json = serde_json::to_string(&b).unwrap();
         assert_eq!(serde_json::from_str::<BridgeState>(&json).unwrap(), b);
         assert!(b.held(&GroupId([1; 32]), 4) && !b.held(&GroupId([1; 32]), 5) && !b.held(&GroupId([2; 32]), 0));

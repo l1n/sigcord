@@ -84,7 +84,7 @@ pub(super) async fn shots(handle: AnyWindowHandle, app: &Entity<GuildApp>, at: [
             for _ in 0..20 {
                 settle(cx, 150).await;
                 let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
-                if cx.update(|cx| open.read(cx).debug_loaded() >= 4) {
+                if !super::clock::held() && cx.update(|cx| open.read(cx).debug_loaded() >= 4) {
                     break;
                 }
             }

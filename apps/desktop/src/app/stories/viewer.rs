@@ -349,7 +349,7 @@ impl GuildApp {
             self.face(&cur.author.0, &cur.author_name, 32., cx)
         };
         let sub = match (&cur.audience, cur.is_me) {
-            (Some(a), true) => format!("{} · {a}", cur.time),
+            (Some(a), true) => guild_core::lang::facts([&cur.time, a]),
             _ => cur.time.clone(),
         };
         let r_del = cur.sent_at;
@@ -414,7 +414,7 @@ impl GuildApp {
                         .child(if more || expanded { div().child(SharedString::from(text.clone())) } else { div().words(text.clone()) })
                         .when(more, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child("...Read more")))
                         .when(more || expanded, |d| {
-                            d.cursor_pointer().says(says::of(&text, if expanded { "Read less" } else { "Read more" })).aria_expanded(expanded).on_click(cx.listener(|this, _, _, cx| {
+                            d.cursor_pointer().says(guild_core::spoken::line([text.to_string(), if expanded { "Read less" } else { "Read more" }.to_string()])).aria_expanded(expanded).on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(v) = this.viewing() {
                                     v.expanded = !v.expanded;
@@ -501,7 +501,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba(0xffffff26)))
                             .child(tw::line(&e, px(22.)))
-                            .says(guild_core::spoken::words().react_with.replace("{}", &e))
+                            .says(guild_core::spoken::does(guild_core::spoken::Does::ReactWith, &e))
                             .on_click(cx.listener(move |this, _, _, cx| this.send_story_reaction(e2.clone(), cx)))
                     }))
                     .into_any_element(),

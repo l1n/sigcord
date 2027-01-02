@@ -170,6 +170,7 @@ pub enum Prep {
 /// bytes are kept.
 pub fn prepare_bytes(bytes: &[u8], o: &OfferView, key: &ed25519_dalek::VerifyingKey, me: &Installed, cache: &Path, zip_path: &Path) -> Result<Ready, Prep> {
     let bad = |e: String| Prep::Bad(e);
+    // Not translated: for the log, as all that's wrong with an update is.
     let sig = o.sig.as_deref().and_then(key::decode_sig).ok_or_else(|| bad("the post has no signature".into()))?;
     key::verify(key, bytes, &sig).map_err(bad)?;
     std::fs::create_dir_all(cache).map_err(|e| Prep::Later(format!("{}: {e}", cache.display())))?;

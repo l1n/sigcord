@@ -9,7 +9,9 @@ import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/language.dart';
 import 'package:signal_guilds/move.dart';
 import 'package:signal_guilds/updates.dart';
 
@@ -809,7 +811,7 @@ void main() {
     expect(find.text('Downloading 1.2.3…'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.text('Install'), findsNothing);
-    expect(find.byTooltip('Not now'), findsNothing);
+    expect(find.byTooltip('Later'), findsNothing);
 
     // Checked and refused: why, and Try again.
     await tester.runAsync(() async {
@@ -820,10 +822,38 @@ void main() {
     expect(find.text(native.problem), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Not now'));
+    await tester.tap(find.byTooltip('Later'));
     await tester.pump();
     expect(find.byIcon(Icons.system_update_rounded), findsNothing);
     expect(find.text('chat'), findsOneWidget);
+  });
+
+  testWidgets('a third longer and very large, on a small phone, the banner is read whole and pressed', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('sg-updates-long');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    AppLanguage.instance
+      ..load(dir.path)
+      ..choose('en-XA');
+    addTearDown(() => AppLanguage.instance.choose('en'));
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final bridge = FakeBridge()..offer(update('1.2.3', 2045));
+    final native = FakeNative(dir.path);
+    final w = UpdateWatcher(call: bridge.call, callApart: bridge.apart, changes: bridge.changes.stream, native: native, config: () async => cfg);
+    addTearDown(w.dispose);
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)), child: child!),
+      home: Scaffold(body: Column(children: [UpdateBanner(updates: w), const Text('chat')])),
+    ));
+    await tester.runAsync(() => w.start());
+    await tester.pump();
+    expect(tester.takeException(), null);
+    final line = find.textContaining('1.2.3');
+    expect(tester.widget<Text>(line).data, startsWith('['), reason: 'in the made-up language');
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: line, matching: find.byType(RichText))).didExceedMaxLines, false);
+    expect(find.byType(TextButton).hitTestable(), findsOneWidget);
+    expect(find.byType(IconButton).hitTestable(), findsOneWidget);
   });
 
   testWidgets('the move: the banner says so, and its screen installs the new app and opens it to be linked',

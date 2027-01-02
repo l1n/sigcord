@@ -22,7 +22,9 @@ The sweep deletes build outputs only, never sources:
    target-signal, which builds only the Mac app, also what its newest
    builds weren't built from (left_behind()). Also cargo's old layout
    (deps/, .fingerprint/, build/<crate>-<hash>/), which cargo 1.100 no
-   longer reads.
+   longer reads. And in the units that stay, the objects of earlier builds
+   that what's there wasn't linked from, whatever their age
+   (old_objects()).
 2. Whole profiles (target/debug, target-ffi/<triple>/debug, ...) where
    nothing was built for PROFILE_DAYS, except LIVE ones, which ./dev keeps
    current and which are slow to rebuild.
@@ -431,6 +433,57 @@ def old_layout(profile):
     return out
 
 
+# An object file of one build: <crate>.<its part>.<the build>.rcgu.o.
+OBJECT = re.compile(r".+\.[0-9a-z]+\.([0-9a-z]{7})\.rcgu\.o")
+
+
+def builds_named(path):
+    """Whose objects a Mac program or library names: {build}, or None if
+    it's no such file. Its debug info stays in the objects it was linked
+    from, and its table of names says where those are."""
+    try:
+        with open(path, "rb") as f:
+            magic, _cpu, _sub, _type, count, _size, _flags, _ = struct.unpack("<8I", f.read(32))
+            if magic != 0xFEEDFACF:
+                return None
+            for _ in range(count):
+                cmd, size = struct.unpack("<2I", f.read(8))
+                body = f.read(size - 8)
+                if cmd == 2:  # LC_SYMTAB: the names' place and size come last
+                    at, length = struct.unpack("<4I", body[:16])[2:]
+                    f.seek(at)
+                    return {b.decode() for b in re.findall(rb"\.([0-9a-z]{7})\.rcgu\.o\0", f.read(length))}
+    except (OSError, struct.error):
+        return None
+    return set()
+
+
+def old_objects(unit):
+    """Object files in a unit that nothing there was linked from. Cargo
+    builds an edited crate into the same unit again, over what has the same
+    name; but rustc names a build's objects after that build, and nothing
+    deletes the last one's: 256 files for every edit of the desktop app. Only
+    with a Mac program that names the ones it needs, and never the newest
+    build's, which one that was stopped before the link left."""
+    builds, programs = {}, []
+    try:
+        with os.scandir(os.path.join(unit, "out")) as files:
+            for f in files:
+                if m := OBJECT.fullmatch(f.name):
+                    builds.setdefault(m[1], []).append((f.stat(follow_symlinks=False).st_mtime, f.path))
+                elif not f.name.endswith((".o", ".d", ".rmeta")):
+                    programs.append(f.path)
+    except OSError:
+        return []
+    if len(builds) < 2:
+        return []
+    named = [n for n in map(builds_named, programs) if n is not None]
+    if not named:
+        return []
+    keep = set().union({max(builds, key=lambda b: max(builds[b]))}, *named)
+    return [p for b, files in builds.items() if b not in keep for _t, p in files]
+
+
 def superseded(entries, cutoff, keep=1):
     """Of [(last used, key, path)], the paths past the newest `keep` of each
     key and unused since cutoff. Entries without a key are left alone."""
@@ -539,9 +592,11 @@ def sweep_target(sw, checkout, rel, now):
                 doomed += left_behind(target, [u for u in us if u[2] not in gone], cutoff)
             stale_inc = incremental(profile, cutoff)
             old = [p for t, p in old_layout(profile) if t < cutoff]
-            if doomed or stale_inc or old:
-                sw.delete(doomed + stale_inc + old, f"{prel}: {len(doomed)} superseded units,"
-                          f" {len(stale_inc)} incremental caches, {len(old)} old-layout folders")
+            gone = set(doomed)
+            objects = [p for _t, _k, u in us if u not in gone for p in old_objects(u)]
+            if doomed or stale_inc or old or objects:
+                sw.delete(doomed + stale_inc + old + objects, f"{prel}: {len(doomed)} superseded units,"
+                          f" {len(stale_inc)} incremental caches, {len(old)} old-layout folders, {len(objects)} objects of earlier builds")
         except FileNotFoundError:
             # Going while we look (another agent's `./dev worktree rm`, a
             # cargo clean): nothing of it to sweep.

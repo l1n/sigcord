@@ -8,6 +8,7 @@
 //! hour", more is "Until tomorrow", none is "Always".
 
 use crate::when::Local;
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 /// The modes, in the editor's order ("off" first).
@@ -64,31 +65,40 @@ impl ShareEditor {
     pub fn named(mut self, name: &str) -> ShareEditor {
         let mode = self.modes.iter().find(|m| m.chosen).map_or("off", |m| m.mode.as_str());
         self.save = save(mode, Some(name));
-        self.title = format!("Sharing with {name}");
-        self.unsaved = format!("Nothing changed for {name}");
+        self.title = tr!("Sharing with {name}", in "a heading: how you share your location with a friend");
+        self.unsaved = tr!("Nothing changed for {name}", in "you left how you share your location with a friend as it was");
         self
     }
 }
 
 fn save(mode: &str, name: Option<&str>) -> String {
-    let (what, joined) = match mode {
-        "precise" => ("Share precisely", "with"),
-        "approximate" => ("Share roughly", "with"),
-        "frozen" => ("Stay at this spot", "for"),
-        "ghost" => ("Be a ghost", "to"),
-        _ => ("Stop sharing", "with"),
+    let Some(name) = name else {
+        return match mode {
+            "precise" => tr!("Share precisely", in "a button: your location, with friends"),
+            "approximate" => tr!("Share roughly", in "a button: your location, with friends"),
+            "frozen" => tr!("Stay at this spot", in "a button: friends see you there from now on"),
+            "ghost" => tr!("Be a ghost", in "a button: friends see you're on the map, but not where"),
+            _ => tr!("Stop sharing", in "a button: your location, with friends"),
+        }
+        .into();
     };
-    name.map_or(what.into(), |n| format!("{what} {joined} {n}"))
+    match mode {
+        "precise" => tr!("Share precisely with {name}", in "a button: your location"),
+        "approximate" => tr!("Share roughly with {name}", in "a button: your location"),
+        "frozen" => tr!("Stay at this spot for {name}", in "a button: this friend sees you there from now on"),
+        "ghost" => tr!("Be a ghost to {name}", in "a button: this friend sees you're on the map, but not where"),
+        _ => tr!("Stop sharing with {name}", in "a button: your location"),
+    }
 }
 
 /// What a mode shows them.
 pub fn explain(mode: &str) -> &'static str {
     match mode {
-        "precise" => "Where you are, as exactly as your device knows.",
-        "approximate" => "A spot on a grid about 3 km across: never closer, and never the moment you cross into a new square.",
-        "frozen" => "Where you were when you chose this, until you change it.",
-        "ghost" => "That you're on the map, but not where.",
-        _ => "They see nothing.",
+        "precise" => tr!("Where you are, as exactly as your device knows.", in "what a friend sees"),
+        "approximate" => tr!("A spot on a grid about 3 km across: never closer, and never the moment you cross into a new square.", in "what a friend sees"),
+        "frozen" => tr!("Where you were when you chose this, until you change it.", in "what a friend sees"),
+        "ghost" => tr!("That you're on the map, but not where.", in "what a friend sees"),
+        _ => tr!("They see nothing.", in "friends, of where you are"),
     }
 }
 
@@ -107,23 +117,23 @@ pub fn editor(mode: &str, until: Option<u64>, now: Local, located: bool, probes:
     } else {
         let hour = until.is_some_and(|u| u.saturating_sub(now.ms) <= HOUR_MS);
         vec![
-            HowLong { label: "1 hour".into(), until: Some(now.ms + HOUR_MS), chosen: hour },
-            HowLong { label: "Until tomorrow".into(), until: Some(crate::when::next_midnight(now, probes)), chosen: until.is_some() && !hour },
-            HowLong { label: "Always".into(), until: None, chosen: until.is_none() },
+            HowLong { label: tr!("1 hour", in "a choice: for how long a friend sees where you are").into(), until: Some(now.ms + HOUR_MS), chosen: hour },
+            HowLong { label: tr!("Until tomorrow", in "a choice: for how long a friend sees where you are").into(), until: Some(crate::when::next_midnight(now, probes)), chosen: until.is_some() && !hour },
+            HowLong { label: tr!("Always", in "a choice: for how long a friend sees where you are").into(), until: None, chosen: until.is_none() },
         ]
     };
     ShareEditor {
-        title: "Sharing your location".into(),
+        title: tr!("Sharing your location", in "a heading over how you share it").into(),
         modes,
         explain: explain(mode).into(),
         how_long,
         // A place's name would say more than an approximate spot does.
-        place_names: Toggle { label: "Show my place names (Home, Work…)".into(), enabled: mode == "precise" },
+        place_names: Toggle { label: tr!("Show my place names (Home, Work…)", in "a switch: to a friend, on the map").into(), enabled: mode == "precise" },
         // Frozen and Ghost send no live spot to look the weather up for.
-        weather: Toggle { label: "Include my weather (from Open-Meteo)".into(), enabled: matches!(mode, "precise" | "approximate") },
+        weather: Toggle { label: tr!("Include my weather (from Open-Meteo)", in "a switch: in what a friend sees of you on the map").into(), enabled: matches!(mode, "precise" | "approximate") },
         save: save(mode, None),
-        stop: "Stop sharing".into(),
-        unsaved: "Nothing changed".into(),
+        stop: tr!("Stop sharing", in "a button: your location, with friends").into(),
+        unsaved: tr!("Nothing changed", in "you left how you share your location as it was").into(),
     }
 }
 

@@ -3,15 +3,27 @@
 //! says, and call links.
 
 use super::CallPhase;
+use crate::lang::{self, Word};
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// Calling, joining or answering while another call holds the microphone.
-pub const ALREADY_IN_CALL: &str = "You're already in a call.";
+pub const ALREADY_IN_CALL: Word = word!("You're already in a call.");
 /// Making a call link whose admin passkey couldn't be saved.
-pub const LINK_NOT_KEPT: &str = "Couldn't save the new call link's key on this device, so the link wasn't made.";
+pub const LINK_NOT_KEPT: Word = word!("Couldn't save the new call link's key on this device, so the link wasn't made.");
 /// A 1:1 call's Reactions with our camera and screen off: they're drawn
 /// into the video we send, so there's nothing to draw them into.
-pub const VIDEO_REACTION_HINT: &str = "Turn on your camera to send reactions.";
+pub const VIDEO_REACTION_HINT: Word = word!("Turn on your camera to send reactions.");
+
+pub(super) const CALL_ENDED: Word = word!("Call ended");
+pub(super) const CONNECTING: Word = word!("Connecting…", in "a call");
+const CALL_FAILED: Word = word!("Call failed");
+const MISSED: Word = word!("Missed call");
+const INCOMING_VOICE: Word = word!("Incoming voice call");
+
+/// Nobody answered, as RingRTC calls it.
+// Not translated: a reason, not words.
+pub(super) const TIMEOUT: &str = "Timeout";
 
 /// Why a 1:1 call ended, as the call card says it for a moment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -24,13 +36,13 @@ pub struct EndWords {
 /// Why a 1:1 call ended, in a few words; None closes the card quietly
 /// (another of our devices took it, we declined it, or a new call
 /// follows). `incoming`: they called; `answered`: it connected; `name`:
-/// theirs. A reason with a space in it is already words (an app's own,
+/// theirs. A reason that isn't one of the engine's is already words (an app's own,
 /// say why starting the call failed) and shows as it is.
 pub fn end_words(phase: &CallPhase, incoming: bool, answered: bool, name: &str) -> Option<EndWords> {
     let reason = match phase {
         // An offer turned away: theirs we missed; ours never got going.
-        CallPhase::Rejected(_) if incoming => return Some(bad("Missed call")),
-        CallPhase::Rejected(_) => return Some(bad("Call failed")),
+        CallPhase::Rejected(_) if incoming => return Some(bad(MISSED.text())),
+        CallPhase::Rejected(_) => return Some(bad(CALL_FAILED.text())),
         CallPhase::Ended(r) => r.as_str(),
         _ => return None,
     };
@@ -41,15 +53,17 @@ pub fn end_words(phase: &CallPhase, incoming: bool, answered: bool, name: &str) 
         "RemoteGlare" | "RemoteReCall" => return None,
         // We declined it ourselves.
         "LocalHangup" if incoming && !answered => return None,
-        "RemoteHangup" if incoming && !answered => bad("Missed call"),
-        "Timeout" if incoming => bad("Missed call"),
-        "Timeout" => bad("No answer"),
-        "RemoteBusy" => bad(&format!("{name} is on another call")),
-        "RemoteHangupNeedPermission" => bad(&format!("{name} hasn't accepted your message request")),
-        "ConnectionFailure" => bad("Connection lost"),
-        "InternalFailure" | "SignalingFailure" | "GlareFailure" => bad("Call failed"),
-        r if r.contains(' ') => bad(r),
-        _ => EndWords { text: "Call ended".into(), bad: false },
+        "RemoteHangup" if incoming && !answered => bad(MISSED.text()),
+        TIMEOUT if incoming => bad(MISSED.text()),
+        TIMEOUT => bad(tr!("No answer", in "why a call ended")),
+        "RemoteBusy" => bad(&tr!("{name} is on another call")),
+        "RemoteHangupNeedPermission" => bad(&tr!("{name} hasn't accepted your message request")),
+        "ConnectionFailure" => bad(tr!("Connection lost", in "why a call ended")),
+        "InternalFailure" | "SignalingFailure" | "GlareFailure" => bad(CALL_FAILED.text()),
+        // The engine's are ASCII without a space; words in Japanese have
+        // none either.
+        r if r.contains(' ') || !r.is_ascii() => bad(r),
+        _ => EndWords { text: CALL_ENDED.text().into(), bad: false },
     })
 }
 
@@ -73,8 +87,8 @@ fn bad(text: &str) -> EndWords {
 /// as the line names it (`CallView`); None once there's nothing to do.
 pub fn on_your_phone(state: &str) -> Option<&'static str> {
     match state {
-        "ringing" => Some("Answer on your phone"),
-        "started" => Some("Join on your phone"),
+        "ringing" => Some(tr!("Answer on your phone", in "a call that's ringing, and can't be answered here")),
+        "started" => Some(tr!("Join on your phone", in "a call that's on, and can't be joined here")),
         _ => None,
     }
 }
@@ -106,10 +120,10 @@ pub struct RingWords {
 }
 
 pub fn ring_words(ring: &Ring) -> RingWords {
-    let someone = |n: &str| if n.trim().is_empty() { "Someone".to_string() } else { n.trim().to_string() };
+    let someone = |n: &str| if n.trim().is_empty() { tr!("Someone", in "a caller whose name isn't known").to_string() } else { n.trim().to_string() };
     match ring {
-        Ring::Direct { name, video } => RingWords { title: someone(name), body: if *video { "Incoming video call" } else { "Incoming voice call" }.into() },
-        Ring::Group { from, place, server } => RingWords { title: place_label(place, server.as_deref()), body: format!("{} is calling you", someone(from)) },
+        Ring::Direct { name, video } => RingWords { title: someone(name), body: if *video { tr!("Incoming video call") } else { INCOMING_VOICE.text() }.into() },
+        Ring::Group { from, place, server } => RingWords { title: place_label(place, server.as_deref()), body: tr!("{name} is calling you", name = someone(from)) },
     }
 }
 
@@ -119,8 +133,8 @@ pub fn ring_words(ring: &Ring) -> RingWords {
 pub fn place_label(channel: &str, server: Option<&str>) -> String {
     let channel = channel.trim();
     match (channel, server.map(str::trim).filter(|s| !s.is_empty())) {
-        ("", _) => "Group call".into(),
-        (c, Some(s)) => format!("{c} / {s}"),
+        ("", _) => tr!("Group call", in "a call in a group that has no name").into(),
+        (channel, Some(server)) => tr!("{channel} / {server}", in "where a call is: a voice channel, and its server"),
         (c, None) => c.to_string(),
     }
 }
@@ -132,12 +146,12 @@ pub fn place_label(channel: &str, server: Option<&str>) -> String {
 pub fn direct_status(phase: &str, video: bool, elapsed: u64) -> String {
     match phase {
         // Both apps answer with voice; the caller can turn video on after.
-        "incoming" if video => "Incoming video call · you'll answer with voice".into(),
-        "incoming" => "Incoming voice call".into(),
-        "starting" | "outgoing" => "Calling…".into(),
-        "ringing" => "Ringing…".into(),
-        "connecting" => "Connecting…".into(),
-        "connected" => format!("Connected · {}", crate::fmt::clock(elapsed)),
+        "incoming" if video => tr!("Incoming video call · you'll answer with voice").into(),
+        "incoming" => INCOMING_VOICE.text().into(),
+        "starting" | "outgoing" => tr!("Calling…", in "a call you make: it's being set up").into(),
+        "ringing" => tr!("Ringing…", in "a call you make: it rings where they are").into(),
+        "connecting" => CONNECTING.text().into(),
+        "connected" => lang::facts([tr!("Connected", in "a call, before how long it has been on").into(), crate::fmt::clock(elapsed)]),
         _ => String::new(),
     }
 }
@@ -152,7 +166,7 @@ pub struct VideoReact {
 }
 
 pub fn video_react(connected: bool, can_video: bool, sending: bool) -> Option<VideoReact> {
-    (connected && can_video).then(|| VideoReact { hint: (!sending).then_some(VIDEO_REACTION_HINT) })
+    (connected && can_video).then(|| VideoReact { hint: (!sending).then(|| VIDEO_REACTION_HINT.text()) })
 }
 
 /// Why we're out of a group call, in a few words (None: we left). A join
@@ -164,18 +178,18 @@ pub fn group_end_words(reason: &str) -> Option<String> {
     }
     Some(match reason {
         "DeviceExplicitlyDisconnected" => return None,
-        "HasMaxDevices" => "The call is full",
+        "HasMaxDevices" => tr!("The call is full"),
         "SfuClientFailedToJoin" | "IceFailedWhileConnecting" | "FailedToCreatePeerConnectionFactory" | "FailedToNegotiatedSrtpKeys" | "FailedToCreatePeerConnection" | "FailedToStartPeerConnection" => {
-            "Couldn't connect to the call"
+            tr!("Couldn't connect to the call")
         }
-        "IceFailedAfterConnected" => "Lost the connection to the call",
-        "ServerExplicitlyDisconnected" => "The call server disconnected you",
-        "RemovedFromCall" => "You were removed from the call",
-        "DeniedRequestToJoinCall" => "You weren't let into the call",
-        "CallManagerIsBusy" => "You're in another call",
-        "ServerChangedDemuxId" => "The call restarted: join again",
-        "InternalFailure" => "Call failed",
-        _ => "Disconnected from the call",
+        "IceFailedAfterConnected" => tr!("Lost the connection to the call"),
+        "ServerExplicitlyDisconnected" => tr!("The call server disconnected you"),
+        "RemovedFromCall" => tr!("You were removed from the call"),
+        "DeniedRequestToJoinCall" => tr!("You weren't let into the call"),
+        "CallManagerIsBusy" => tr!("You're in another call"),
+        "ServerChangedDemuxId" => tr!("The call restarted: join again"),
+        "InternalFailure" => CALL_FAILED.text(),
+        _ => tr!("Disconnected from the call"),
     }
     .to_string())
 }
@@ -184,18 +198,18 @@ pub fn group_end_words(reason: &str) -> Option<String> {
 /// status kept for anyone asking for help.
 fn refused_words(status: u16) -> String {
     match status {
-        400 => "Couldn't join: Signal's call server refused the request (400)".into(),
-        401 | 403 => format!("Couldn't join: Signal's call server didn't let you in ({status})"),
-        429 => "Couldn't join: Signal's call server is busy, try again later (429)".into(),
-        500..=599 => format!("Couldn't join: Signal's call server had a problem ({status})"),
-        _ => format!("Couldn't join: Signal's call server said {status}"),
+        400 => tr!("Couldn't join: Signal's call server refused the request (400)").into(),
+        401 | 403 => tr!("Couldn't join: Signal's call server didn't let you in ({code})", code = status),
+        429 => tr!("Couldn't join: Signal's call server is busy, try again later (429)").into(),
+        500..=599 => tr!("Couldn't join: Signal's call server had a problem ({code})", code = status),
+        _ => tr!("Couldn't join: Signal's call server said {code}", in "a number, such as 418", code = status),
     }
 }
 
 /// Join pressed again before a refused join's wait is over: why it was
 /// refused, and how long is left ("… Try again in 8s").
 pub fn join_wait_words(why: &str, wait_ms: u64) -> String {
-    format!("{why}. Try again in {}", crate::fmt::countdown(wait_ms.div_ceil(1000)))
+    tr!("{why}. Try again in {time}", in "why a call couldn't be joined, and how long until Join works again", time = crate::fmt::countdown(wait_ms.div_ceil(1000)))
 }
 
 /// A Signal call link's key, from text that is one
@@ -215,7 +229,7 @@ pub fn parse_call_link(text: &str) -> Option<String> {
 pub fn link_title(name: &str) -> String {
     let n = name.trim();
     if n.is_empty() {
-        "Call link".into()
+        tr!("Call link", in "a link to a call, that has no name").into()
     } else {
         n.to_string()
     }
@@ -294,7 +308,7 @@ mod tests {
         assert_eq!(video_react(false, true, true), None, "not before it's connected");
         assert_eq!(video_react(true, false, true), None, "not where we can't send video");
         assert_eq!(video_react(true, true, true), Some(VideoReact { hint: None }));
-        assert_eq!(video_react(true, true, false), Some(VideoReact { hint: Some(VIDEO_REACTION_HINT) }));
+        assert_eq!(video_react(true, true, false), Some(VideoReact { hint: Some(VIDEO_REACTION_HINT.text()) }));
     }
 
     #[test]

@@ -15,6 +15,9 @@
 //! named for it, if the bridge can post there; one it hasn't got is made, in
 //! the category of the same name (made too if need be). What the bridge
 //! made is remembered apart from what it found (`ChannelState::attached`).
+//! A channel only some can read on Discord is closed here but for the
+//! server's administrators and the bridge's account, which needn't be one of
+//! them: it has a role of its own for that (roles.rs).
 
 use super::proto;
 use guild_core::backend::GroupInfo;
@@ -57,6 +60,10 @@ pub struct Rights {
     pub webhooks: bool,
     pub channels: bool,
     pub emoji: bool,
+    /// Manage roles, and a place in the order for its own to go below.
+    pub roles: bool,
+    pub posts: bool,
+    pub reacts: bool,
 }
 
 impl Rights {
@@ -67,6 +74,9 @@ impl Rights {
             webhooks: p.contains(Permissions::MANAGE_WEBHOOKS),
             channels: p.contains(Permissions::MANAGE_CHANNELS),
             emoji: p.contains(Permissions::MANAGE_EMOJI),
+            roles: p.contains(Permissions::MANAGE_ROLES) && (&m.owner == me || m.members.get(me).is_some_and(|x| x.roles.iter().any(|r| m.role(r).is_some()))),
+            posts: p.contains(Permissions::SEND_MESSAGES),
+            reacts: p.contains(Permissions::ADD_REACTIONS),
         }
     }
 
@@ -77,16 +87,29 @@ impl Rights {
         })
     }
 
-    /// What it can do without, but would use: permission names.
+    /// Of all it uses, what it hasn't got: permission names. What it's told
+    /// it lacks and what it needs in Administrator's place both come from
+    /// here. Nothing else it does takes a permission: people are put out of
+    /// Signal groups by whoever may manage channels or roles, an attached
+    /// server's invites and members' messages are left alone.
     pub fn missing(&self) -> Vec<&'static str> {
-        let mut out = vec![];
-        if !self.channels {
-            out.push("manage_channels");
-        }
-        if !self.emoji {
-            out.push("manage_emoji");
-        }
-        out
+        [
+            // Its entry among the server's bridges, and its mark on each
+            // channel it takes on.
+            (self.webhooks, "manage_webhooks"),
+            // Channels, categories, and closing one.
+            (self.channels, "manage_channels"),
+            // Discord's roles, and who has them.
+            (self.roles, "manage_roles"),
+            (self.emoji, "manage_emoji"),
+            // Posts and threads; @everyone's, mostly.
+            (self.posts, "send_messages"),
+            (self.reacts, "add_reactions"),
+        ]
+        .into_iter()
+        .filter(|(has, _)| !has)
+        .map(|(_, name)| name)
+        .collect()
     }
 }
 
@@ -99,6 +122,9 @@ pub enum Placement {
     New(String),
     /// Not bridged, and why (for the admin who asked).
     Skip(String),
+    /// Not bridged for want of this permission, and the same in words: many
+    /// channels can want it, and Fletcher says it once.
+    Needs(&'static str, String),
 }
 
 /// What [`place`] needs to know about the server.
@@ -112,14 +138,8 @@ pub struct Server<'a> {
     /// Make the channels it hasn't got (asked to), and may (Manage channels).
     pub create: bool,
     pub may_make: bool,
-}
-
-impl Server<'_> {
-    /// The bridge's account is an administrator here: it sees a channel
-    /// made for administrators only, as a private Discord channel's is.
-    fn sees_all(&self) -> bool {
-        self.m.permissions_of(self.me).contains(Permissions::ADMINISTRATOR)
-    }
+    /// The bridge's account could read one that isn't for everyone.
+    pub reads_closed: bool,
 }
 
 /// Where `c` (of `kind`, a forum or not) goes. `known`: where it went
@@ -151,14 +171,15 @@ pub fn place(s: &Server, c: &proto::Channel, kind: ChannelKind, forum: bool, kno
         }
         [] => {
             return match (s.create, s.may_make) {
-                // Made for administrators only, as on a server of its own;
-                // without Administrator it couldn't post in it.
-                (true, true) if c.private && !s.sees_all() => Placement::Skip(format!(
-                    "#{} is private on Discord: in {} make it a channel only the right people and the bridge's account can read, and name it for this one",
-                    c.name, m.name
-                )),
+                // Closed but for administrators and the bridge, which
+                // couldn't post in it otherwise. (A Fletcher from before
+                // `needs` goes by these words.)
+                (true, true) if c.private && !s.reads_closed => Placement::Needs(
+                    "manage_roles",
+                    format!("#{} is private on Discord: in {} make it a channel only the right people and the bridge's account can read, and name it for this one", c.name, m.name),
+                ),
                 (true, true) => Placement::New(name),
-                (true, false) => Placement::Skip(format!("{} has no #{name}, and the bridge's account can't make one (it needs Manage channels)", m.name)),
+                (true, false) => Placement::Needs("manage_channels", format!("{} has no #{name}, and the bridge's account can't make one (it needs Manage channels)", m.name)),
                 (false, _) => Placement::Skip(format!("{} has no #{name}", m.name)),
             };
         }
@@ -361,7 +382,7 @@ mod tests {
         };
         let taken_set: HashSet<GroupId> = HashSet::new();
         let taken = |g: &GroupId| taken_set.contains(g);
-        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: true, may_make: true };
+        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: true, may_make: true, reads_closed: false };
         let text = |c: &proto::Channel| place(&s, c, ChannelKind::Text, false, None);
         assert_eq!(text(&discord("Town Square")), Placement::Existing(ChannelId("c-town-square".into())), "by name, any case");
         assert_eq!(text(&discord("TOWN_SQUARE")), Placement::Existing(ChannelId("c-town-square".into())), "as sigcord names it");
@@ -381,7 +402,7 @@ mod tests {
         private.private = true;
         assert!(matches!(text(&private), Placement::Skip(w) if w.contains("everyone in")), "a private one never goes where everyone reads");
         private.name = "staff".into();
-        assert!(matches!(text(&private), Placement::Skip(w) if w.contains("only the right people")), "nor is it made where the bridge couldn't read it");
+        assert!(matches!(text(&private), Placement::Needs("manage_roles", w) if w.contains("only the right people")), "nor is it made where the bridge couldn't read it");
         assert!(matches!(text(&discord("mods")), Placement::Skip(w) if w.contains("can't post")), "one the bridge can't see");
         // Bridged before: it stays where it went.
         assert_eq!(place(&s, &discord("renamed on discord"), ChannelKind::Text, false, Some(&ChannelId("c-town-square".into()))), Placement::Existing(ChannelId("c-town-square".into())));
@@ -389,21 +410,20 @@ mod tests {
         // Already another Discord channel's; and making none.
         let taken_set: HashSet<GroupId> = [GroupId([10; 32])].into();
         let taken = |g: &GroupId| taken_set.contains(g);
-        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: false, may_make: true };
+        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: false, may_make: true, reads_closed: false };
         assert!(matches!(place(&s, &discord("town-square"), ChannelKind::Text, false, None), Placement::Skip(w) if w.contains("another Discord channel")));
         assert!(matches!(place(&s, &discord("general"), ChannelKind::Text, false, None), Placement::Skip(w) if w.ends_with("has no #general")));
-        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: true, may_make: false };
-        assert!(matches!(place(&s, &discord("general"), ChannelKind::Text, false, None), Placement::Skip(w) if w.contains("needs Manage channels")), "says why it made none");
+        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: true, may_make: false, reads_closed: true };
+        assert!(matches!(place(&s, &discord("general"), ChannelKind::Text, false, None), Placement::Needs("manage_channels", w) if w.contains("needs Manage channels")), "says why it made none");
 
-        // An administrator may make one only administrators read.
-        let admin = hall(Permissions::ADMINISTRATOR);
-        let s = Server { m: &admin, me: &me, groups: &groups, taken: &taken, create: true, may_make: true };
+        // Made where the bridge can read one that isn't for everyone.
+        let s = Server { m: &m, me: &me, groups: &groups, taken: &taken, create: true, may_make: true, reads_closed: true };
         assert_eq!(place(&s, &private, ChannelKind::Text, false, None), Placement::New("staff".into()));
 
         // Not in the group yet (the server's admins' apps add it).
         let nowhere = |_: &GroupId| -> Option<GroupInfo> { Some(info(&[], &[], false)) };
         let none = |_: &GroupId| false;
-        let s = Server { m: &m, me: &me, groups: &nowhere, taken: &none, create: true, may_make: true };
+        let s = Server { m: &m, me: &me, groups: &nowhere, taken: &none, create: true, may_make: true, reads_closed: true };
         assert!(matches!(place(&s, &discord("town-square"), ChannelKind::Text, false, None), Placement::Skip(w) if w.contains("yet")));
     }
 
@@ -412,11 +432,14 @@ mod tests {
         let none = hall(Permissions::NONE);
         let r = Rights::of(&none, &me());
         assert!(r.blocking("Lantern Hall").unwrap().contains("Manage webhooks"));
-        assert_eq!(r.missing(), ["manage_channels", "manage_emoji"]);
+        assert_eq!(r.missing(), ["manage_webhooks", "manage_channels", "manage_roles", "manage_emoji"]);
+        let mut quiet = none.clone();
+        quiet.everyone_permissions = Permissions::NONE;
+        assert_eq!(Rights::of(&quiet, &me()).missing()[4..], ["send_messages", "add_reactions"], "where @everyone may not write");
         let admin = Rights::of(&hall(Permissions::ADMINISTRATOR), &me());
         assert!(admin.blocking("Lantern Hall").is_none() && admin.missing().is_empty());
         let mut hosted = hall(Permissions::NONE);
-        hosted.bridges.push(guild_core::manifest::Bridge { id: "b".into(), name: "Discord".into(), host: me(), created_by: me() });
+        hosted.bridges.push(guild_core::manifest::Bridge { id: "b".into(), name: "Discord".into(), host: me(), created_by: me(), channels: None });
         assert!(Rights::of(&hosted, &me()).blocking("x").is_none(), "its bridge is there already");
 
         let m = hall(Permissions::NONE);

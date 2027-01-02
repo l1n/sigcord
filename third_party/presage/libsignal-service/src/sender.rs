@@ -238,37 +238,14 @@ where
             crate::attachment_cipher::encrypt_in_place(iv, key, &mut contents)
         });
 
-        // Request upload attributes
-        // TODO: we can actually store the upload spec to be able to resume the upload later
-        // if it fails or stalls (= we should at least split the API calls so clients can decide what to do)
-        let attachment_upload_form = self
-            .identified_ws
-            .get_attachment_upload_form(contents.len() as u64)
-            .instrument(tracing::trace_span!("requesting upload attributes"))
-            .await?;
-
-        let resumable_upload_url = self
-            .service
-            .get_attachment_resumable_upload_url(&attachment_upload_form)
-            .await?;
-
-        let attachment_digest = self
-            .service
-            .upload_attachment_v4(
-                attachment_upload_form.cdn,
-                &resumable_upload_url,
-                contents.len() as u64,
-                attachment_upload_form.headers,
-                &mut std::io::Cursor::new(&contents),
-            )
-            .await?;
+        let (cdn, cdn_key, digest) = self.upload_encrypted(&contents).await?;
 
         Ok(AttachmentPointer {
             content_type: Some(spec.content_type),
             key: Some(key.to_vec()),
             size: Some(len as u32),
             // thumbnail: Option<Vec<u8>>,
-            digest: Some(attachment_digest.digest),
+            digest: Some(digest),
             file_name: spec.file_name,
             flags: Some(
                 if spec.voice_note == Some(true) {
@@ -291,12 +268,50 @@ where
                     .expect("unix epoch in the past")
                     .as_millis() as u64,
             ),
-            cdn_number: Some(attachment_upload_form.cdn),
-            attachment_identifier: Some(AttachmentIdentifier::CdnKey(
-                attachment_upload_form.key,
-            )),
+            cdn_number: Some(cdn),
+            attachment_identifier: Some(AttachmentIdentifier::CdnKey(cdn_key)),
             ..Default::default()
         })
+    }
+
+    /// sigcord: the upload alone, of a file that's encrypted already, as
+    /// the very one of a message's that Signal has since deleted is
+    /// (docs/design/files-again.md). The file server it's on, its name
+    /// there, and its digest.
+    pub async fn upload_encrypted(
+        &mut self,
+        contents: &[u8],
+    ) -> Result<(u32, String, Vec<u8>), AttachmentUploadError> {
+        // Request upload attributes
+        // TODO: we can actually store the upload spec to be able to resume the upload later
+        // if it fails or stalls (= we should at least split the API calls so clients can decide what to do)
+        let attachment_upload_form = self
+            .identified_ws
+            .get_attachment_upload_form(contents.len() as u64)
+            .instrument(tracing::trace_span!("requesting upload attributes"))
+            .await?;
+
+        let resumable_upload_url = self
+            .service
+            .get_attachment_resumable_upload_url(&attachment_upload_form)
+            .await?;
+
+        let attachment_digest = self
+            .service
+            .upload_attachment_v4(
+                attachment_upload_form.cdn,
+                &resumable_upload_url,
+                contents.len() as u64,
+                attachment_upload_form.headers,
+                &mut std::io::Cursor::new(contents),
+            )
+            .await?;
+
+        Ok((
+            attachment_upload_form.cdn,
+            attachment_upload_form.key,
+            attachment_digest.digest,
+        ))
     }
 
     /// Upload contact details to the CDN

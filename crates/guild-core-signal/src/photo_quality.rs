@@ -4,6 +4,8 @@
 //! `clean_media` looks at it; one that fits already goes bit for bit, and
 //! so does anything that moves or that we can't draw.
 
+use crate::lang::Word;
+use crate::{tr, word};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::{DynamicImage, ImageDecoder as _, ImageEncoder as _, ImageFormat};
@@ -24,15 +26,15 @@ impl Quality {
 
     pub fn name(self) -> &'static str {
         match self {
-            Quality::Standard => "Standard",
-            Quality::High => "High",
+            Quality::Standard => tr!("Standard", in "how big the photos you send are"),
+            Quality::High => tr!("High", in "how big the photos you send are"),
         }
     }
 
     pub fn note(self) -> &'static str {
         match self {
-            Quality::Standard => "Faster, less data",
-            Quality::High => "Slower, more data",
+            Quality::Standard => tr!("Faster, less data"),
+            Quality::High => tr!("Slower, more data"),
         }
     }
 
@@ -66,9 +68,9 @@ struct Size {
 const SIDES: [u32; 7] = [4096, 3072, 2048, 1600, 1024, 768, 512];
 
 /// The setting's title, and the choice's above the composer.
-pub const TITLE: &str = "Sent media quality";
-pub const NOTE: &str = "For photos you send. High uses more data. Videos and other files go as they are.";
-pub const CHOICE: &str = "Media quality";
+pub const TITLE: Word = word!("Sent media quality");
+pub const NOTE: Word = word!("For photos you send. High uses more data. Videos and other files go as they are.");
+pub const CHOICE: Word = word!("Media quality");
 
 /// Decoding limits, so a huge or hostile picture can't take the phone's
 /// memory: past them, it goes as it is.

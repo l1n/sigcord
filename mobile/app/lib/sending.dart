@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 
 import 'captcha.dart';
 import 'native.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -244,7 +245,7 @@ class SendingStrip extends StatelessWidget {
         ),
         SizedBox(width: narrow ? 6 : 8),
         Expanded(
-          child: Text(bytes == null ? label : '$label · $bytes', maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+          child: Text(Pure.facts([label, bytes]), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
         ),
         for (final o in offersOf(s))
           IconButton(

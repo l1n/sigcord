@@ -9,6 +9,7 @@
 
 use super::*;
 use guild_core::engine::inbox::InboxItem;
+use guild_core::chat_pages::{find::WORDS as W, with_key};
 
 /// Mentions listed (core's, the phone's too).
 const LIMIT: usize = guild_core::inbox_words::SHOWN;
@@ -112,7 +113,7 @@ impl GuildApp {
             .relative()
             .flex_none()
             .child(
-                Self::icon_btn("inbox-btn", "inbox", if mac { "Inbox (⌘I)" } else { "Inbox (Ctrl+I)" }, false)
+                Self::icon_btn("inbox-btn", "inbox", &with_key(W.inbox.text(), if mac { "⌘I" } else { "Ctrl+I" }), false)
                     .when(open, |d| d.bg(t::hover_strong()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_inbox(cx))),
             )
@@ -148,7 +149,7 @@ impl GuildApp {
         let unread = items.iter().filter(|i| i.unread).count();
         let mut list = div().id("inbox-list").max_h(self.list_height(560., 116.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
         if loading && items.is_empty() {
-            list = list.child(div().py_8().flex().justify_center().text_color(t::muted()).words("Loading…"));
+            list = list.child(div().py_8().flex().justify_center().text_color(t::muted()).words(W.loading.text()));
         } else if items.is_empty() {
             list = list.child(
                 div()
@@ -160,8 +161,8 @@ impl GuildApp {
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("at-sign", px(32.)).text_color(t::faint())))
                     // Core's words, the phone's too.
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::inbox_words::EMPTY))
-                    .child(div().text_center().text_sm().text_color(t::muted()).words(guild_core::inbox_words::EMPTY_NOTE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::inbox_words::EMPTY.text()))
+                    .child(div().text_center().text_sm().text_color(t::muted()).words(guild_core::inbox_words::EMPTY_NOTE.text())),
             );
         }
         for (i, it) in items.into_iter().enumerate() {
@@ -239,7 +240,7 @@ impl GuildApp {
                             .text_color(t::text())
                             .invisible()
                             .group_hover(row_group, |s| s.visible())
-                            .child("Jump"),
+                            .child(W.jump.text()),
                     )
                     .says(it.spoken.clone())
                     .on_click(cx.listener(move |this, _, w, cx| this.open_mention(it.clone(), w, cx))),
@@ -254,7 +255,7 @@ impl GuildApp {
             .bg(t::rail())
             .rounded_t(px(8.))
             .child(tw::icon("inbox", px(20.)).text_color(t::muted()))
-            .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("Mentions"))
+            .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(W.mentions.text()))
             .when(unread > 0, |d| {
                 d.child(
                     div()
@@ -270,8 +271,8 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon("check-check", px(14.)).text_color(t::muted()))
-                        .child("Mark all read")
-                        .says("Mark all read")
+                        .child(W.read_all.text())
+                        .says(W.read_all.text())
                         .on_click(cx.listener(|this, _, _, cx| this.mark_inbox_read(cx))),
                 )
             })
@@ -286,14 +287,14 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("x", px(18.)).text_color(t::muted()))
-                    .says_tip("Close")
+                    .says_tip(guild_core::button_words::CLOSE.text())
                     .on_click(cx.listener(|this, _, _, cx| this.close_inbox(cx))),
             );
         Some(
             div()
                 .id("inbox")
                 .closes_on_esc(cx.listener(|this, _, _, cx| this.close_inbox(cx)))
-                .aria_label("Inbox")
+                .aria_label(W.inbox.text())
                 .absolute()
                 .top(px(52.))
                 .right(px(16.))

@@ -12,6 +12,7 @@
 //!                                        → {group, notice} (the same key again: the same group)
 //! ```
 
+use crate::refusal::bad_request;
 use super::{parse_aci, refusal, Session};
 use guild_core::ids::Aci;
 use guild_core::new_group::NewGroupAsk;
@@ -41,7 +42,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !METHODS.contains(&head.get("method")?.as_str()?) {
         return None;
     }
-    let out = serde_json::from_value::<NewGroupReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<NewGroupReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
         Err(e) => refusal::err_json(&e),

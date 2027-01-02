@@ -43,7 +43,9 @@ impl About {
             | ControlEvent::ModalSubmit { .. }
             | ControlEvent::HistoryRequest { .. }
             | ControlEvent::HistoryRef { .. }
-            | ControlEvent::HistoryReady { .. } => {}
+            | ControlEvent::HistoryReady { .. }
+            | ControlEvent::FilesWanted { .. }
+            | ControlEvent::FilesAgain { .. } => {}
         }
         // Asking for a server we don't know yet names none.
         About { server: server.filter(|s| !s.0.is_empty()).cloned(), control, channel }

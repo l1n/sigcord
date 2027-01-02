@@ -142,7 +142,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: WebhooksScreen(key: const ValueKey('hooks'), store: store, server: 'srv')));
     await tester.pumpAndSettle();
     expect(find.text('Posts in #general · Hosted by Ada\nMade by Ada'), findsOneWidget, reason: 'core’s line');
-    await tester.tap(find.byTooltip('Delete webhook'));
+    await tester.tap(find.byTooltip('Delete Webhook'));
     await tester.pumpAndSettle();
     expect(find.text('Delete Deploys?'), findsOneWidget);
     expect(red(tester), isTrue);

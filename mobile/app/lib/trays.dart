@@ -147,6 +147,7 @@ class SideDragRecognizer extends OneSequenceGestureRecognizer {
   }
 
   @override
+  // Not translated: for us.
   String get debugDescription => 'side drag';
 }
 

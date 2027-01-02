@@ -9,6 +9,8 @@
 use crate::backend::TransferStatus;
 use crate::backup_import::Refusal;
 use crate::fmt::size_text;
+use crate::lang::{self, Grouped, Word};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// Redrawn at most this often (ms), but for a new stage.
@@ -57,20 +59,20 @@ impl Stage {
 
 impl From<&TransferStatus> for Stage {
     fn from(s: &TransferStatus) -> Stage {
-        const AGAIN: &str = "To try again, link again and choose Transfer when your phone asks.";
+        let again = |first: String| lang::sentences([first, tr!("New messages still arrive here.").into(), tr!("To try again, link again and choose Transfer when your phone asks.").into()]);
         let failed = |title: &str, detail: String| Stage::Failed { title: title.into(), detail };
         match s {
             TransferStatus::Waiting { since } => Stage::Waiting {
-                title: "Waiting for your phone".into(),
-                detail: "It’s packing up your older messages. Keep Signal open on it; this can take a few minutes.".into(),
+                title: tr!("Waiting for your phone").into(),
+                detail: tr!("It’s packing up your older messages. Keep Signal open on it; this can take a few minutes.", in "your phone, which sends this device your older messages").into(),
                 since: *since,
             },
             TransferStatus::Downloading { done, total } => Stage::Downloading { done: *done, total: *total },
             TransferStatus::Adding { done, total } => Stage::Adding { done: *done, total: *total },
             TransferStatus::Done { messages } => Stage::Done { messages: *messages },
-            TransferStatus::Declined => failed("Your phone didn’t send your older messages", format!("New messages still arrive here. {AGAIN}")),
-            TransferStatus::Relink => failed("Your phone couldn’t send your older messages", format!("New messages still arrive here. {AGAIN}")),
-            TransferStatus::Failed { reason } => failed("Couldn’t get your older messages", format!("What went wrong: {reason}. New messages still arrive here. {AGAIN}")),
+            TransferStatus::Declined => failed(tr!("Your phone didn’t send your older messages"), again(String::new())),
+            TransferStatus::Relink => failed(tr!("Your phone couldn’t send your older messages"), again(String::new())),
+            TransferStatus::Failed { reason } => failed(tr!("Couldn’t get your older messages"), again(tr!("What went wrong: {reason}."))),
         }
     }
 }
@@ -93,7 +95,7 @@ pub enum Do {
 pub struct Button {
     #[serde(rename = "do")]
     pub what: Do,
-    pub label: &'static str,
+    pub label: Word,
 }
 
 /// The card.
@@ -114,11 +116,11 @@ pub struct Card {
     pub buttons: Vec<Button>,
 }
 
-const DISMISS: Button = Button { what: Do::Dismiss, label: "Dismiss" };
-const RELINK: Button = Button { what: Do::LinkAgain, label: "Link Again" };
-const IMPORT: Button = Button { what: Do::ImportBackup, label: "Import Backup" };
-const IMPORT_AGAIN: Button = Button { what: Do::ImportBackup, label: "Import Again" };
-const STOP: Button = Button { what: Do::StopImport, label: "Stop" };
+const DISMISS: Button = Button { what: Do::Dismiss, label: word!("Dismiss", in "a button: takes a notice away") };
+const RELINK: Button = Button { what: Do::LinkAgain, label: word!("Link Again", in "a button: links sigcord to Signal anew") };
+const IMPORT: Button = Button { what: Do::ImportBackup, label: word!("Import Backup", in "a button: to bring in a backup that Signal made") };
+const IMPORT_AGAIN: Button = Button { what: Do::ImportBackup, label: word!("Import Again", in "a button: to bring in a backup that Signal made") };
+const STOP: Button = Button { what: Do::StopImport, label: word!("Stop", in "a button: stops bringing in a backup") };
 
 /// Kept by the engine.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -182,60 +184,68 @@ impl Progress {
     pub fn card(&self, now: u64) -> Option<Card> {
         if self.unlinked {
             return Some(over(
-                "sigcord isn’t linked to Signal any more",
-                "It was unlinked, on your phone or by Signal, so no messages come or go. Everything here stays. Link again to carry on.",
+                tr!("sigcord isn’t linked to Signal any more"),
+                tr!("It was unlinked, on your phone or by Signal, so no messages come or go. Everything here stays. Link again to carry on."),
                 true,
             ));
         }
         let busy = |title: &str, detail: String| Card { title: title.into(), detail, fraction: None, busy: true, percent: None, spoken: title.into(), failed: false, buttons: vec![] };
         Some(match self.stage.as_ref() {
             None | Some(Stage::Waiting { .. }) if self.setting_up => {
-                busy("Setting up sigcord", "Getting your contacts and groups from Signal. You can use sigcord meanwhile.".into())
+                busy(tr!("Setting up sigcord"), tr!("Getting your contacts and groups from Signal. You can use sigcord meanwhile.").into())
             }
             None => return None,
             Some(Stage::Waiting { title, detail, since }) => {
                 let waited = match now.saturating_sub(*since) / 60_000 {
                     0 => String::new(),
-                    1 => " Waiting for 1 minute so far.".into(),
-                    n => format!(" Waiting for {n} minutes so far."),
+                    n => tr_n!(n, "Waiting for 1 minute so far.", "Waiting for {n} minutes so far."),
                 };
-                busy(title, format!("{detail}{waited}"))
+                busy(title, lang::sentences([detail.clone(), waited]))
             }
-            Some(Stage::Downloading { done, total: None }) => busy("Downloading your older messages", format!("{} so far.", size_text(*done))),
+            Some(Stage::Downloading { done, total: None }) => busy(tr!("Downloading your older messages"), tr!("{size} so far.", in "how much of your older messages came down", size = size_text(*done))),
             Some(Stage::Downloading { done, total: Some(total) }) => {
-                part("Downloading your older messages", format!("{} of {}.", size_text(*done.min(total)), size_text(*total)), *done, *total)
+                part(tr!("Downloading your older messages"), tr!("{done} of {all}.", in "how much of your older messages came down: 3 MB of 12 MB.", done = size_text(*done.min(total)), all = size_text(*total)), *done, *total)
             }
-            Some(Stage::Adding { done, total }) => part("Adding your older messages", "They appear in your chats as they come. You can use sigcord meanwhile.".into(), *done, *total),
+            Some(Stage::Adding { done, total }) => part(tr!("Adding your older messages"), tr!("They appear in your chats as they come. You can use sigcord meanwhile.").into(), *done, *total),
             Some(Stage::Done { messages }) => over(
-                "Your older messages are here",
-                &if *messages == 1 { "1 message was added.".into() } else { format!("{} messages were added.", thousands(*messages)) },
+                tr!("Your older messages are here"),
+                &added(*messages),
                 false,
             ),
             // A backup is the other way to them.
             Some(Stage::Failed { title, detail }) => Card { buttons: vec![RELINK, IMPORT, DISMISS], ..over(title, detail, true) },
             Some(Stage::Importing { done, total }) => {
-                Card { buttons: vec![STOP], ..part("Adding your older messages", "From your Signal backup. They appear in your chats as they come, and you can use sigcord meanwhile.".into(), *done, *total) }
+                Card { buttons: vec![STOP], ..part(tr!("Adding your older messages"), tr!("From your Signal backup. They appear in your chats as they come, and you can use sigcord meanwhile.").into(), *done, *total) }
             }
             Some(Stage::CopyingFiles { done, total }) => Card {
                 buttons: vec![STOP],
-                ..part("Copying photos and files", format!("Your older messages are here. {} of {} copied from your Signal backup.", size_text(*done.min(total)), size_text(*total)), *done, *total)
+                ..part(tr!("Copying photos and files"), tr!("Your older messages are here. {done} of {all} copied from your Signal backup.", in "how much of the photos and files: 3 MB of 12 MB", done = size_text(*done.min(total)), all = size_text(*total)), *done, *total)
             },
             Some(Stage::Imported { messages, files, missing }) => {
-                let count = |n: u64, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{} {many}", thousands(n)) };
-                let mut s = match (*messages, *files) {
-                    (0, 0) => "Everything in the backup was here already.".into(),
-                    (m, 0) => format!("{} added.", count(m, "message was", "messages were")),
-                    (0, f) => format!("{} added.", count(f, "photo or file was", "photos and files were")),
-                    (m, f) => format!("{} and {} were added.", count(m, "message", "messages"), count(f, "photo or file", "photos and files")),
+                let came = match (*messages, *files) {
+                    (0, 0) => tr!("Everything in the backup was here already.").into(),
+                    (m, 0) => added(m),
+                    (0, f) => tr_n!(n = Grouped(f), "1 photo or file was added.", "{n} photos and files were added."),
+                    (m, f) => tr!(
+                        "{messages} and {files} were added.",
+                        in "from a backup: 12 messages and 1 photo or file were added.",
+                        messages = tr_n!(n = Grouped(m), "1 message", "{n} messages"),
+                        files = tr_n!(n = Grouped(f), "1 photo or file", "{n} photos and files")
+                    ),
                 };
-                if *missing > 0 {
-                    s += &format!(" {} in the backup folder, or couldn’t be read.", count(*missing, "file wasn’t", "files weren’t"));
-                }
-                over("Your Signal backup is imported", &s, false)
+                let lost = match *missing {
+                    0 => String::new(),
+                    n => tr_n!(n = Grouped(n), "1 file wasn’t in the backup folder, or couldn’t be read.", "{n} files weren’t in the backup folder, or couldn’t be read."),
+                };
+                over(tr!("Your Signal backup is imported"), &lang::sentences([came, lost]), false)
             }
             Some(Stage::ImportStopped(w)) => Card { buttons: vec![IMPORT_AGAIN, DISMISS], ..over(&w.title, &w.detail, true) },
         })
     }
+}
+
+fn added(messages: u64) -> String {
+    tr_n!(n = Grouped(messages), "1 message was added.", "{n} messages were added.")
 }
 
 fn over(title: &str, detail: &str, failed: bool) -> Card {
@@ -245,7 +255,7 @@ fn over(title: &str, detail: &str, failed: bool) -> Card {
         fraction: None,
         busy: false,
         percent: None,
-        spoken: format!("{title}. {detail}"),
+        spoken: lang::sentences([lang::ended(title), detail.into()]),
         failed,
         buttons: if failed { vec![RELINK, DISMISS] } else { vec![DISMISS] },
     }
@@ -261,22 +271,10 @@ fn part(title: &str, detail: String, done: u64, total: u64) -> Card {
         busy: false,
         percent: Some(format!("{pct}%")),
         // Each quarter, not each percent.
-        spoken: if pct < 25 { title.into() } else { format!("{title}, {}%", pct / 25 * 25) },
+        spoken: if pct < 25 { title.into() } else { lang::said([title.into(), format!("{}%", pct / 25 * 25)]) },
         failed: false,
         buttons: vec![],
     }
-}
-
-fn thousands(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -338,7 +336,7 @@ mod tests {
             let mut p = at(s);
             let c = card(&p);
             assert!(c.failed && c.detail.contains("link again"), "{c:?}");
-            assert_eq!(c.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), ["Link Again", "Import Backup", "Dismiss"]);
+            assert_eq!(c.buttons.iter().map(|b| b.label.text()).collect::<Vec<_>>(), ["Link Again", "Import Backup", "Dismiss"]);
             // Still there when opened again.
             p = serde_json::from_str(&serde_json::to_string(&p.saved()).unwrap()).unwrap();
             assert_eq!(card(&p), c);
@@ -372,7 +370,7 @@ mod tests {
     #[test]
     fn an_import_can_be_stopped_and_done_again() {
         let at = |s: Stage| card(&Progress { stage: Some(s), ..Default::default() });
-        let labels = |c: &Card| c.buttons.iter().map(|b| b.label).collect::<Vec<_>>();
+        let labels = |c: &Card| c.buttons.iter().map(|b| b.label.text()).collect::<Vec<_>>();
         for s in [Stage::Importing { done: 1, total: 2 }, Stage::CopyingFiles { done: 1, total: 2 }] {
             let c = at(s);
             assert_eq!((c.percent.as_deref(), labels(&c)), (Some("50%"), vec!["Stop"]));

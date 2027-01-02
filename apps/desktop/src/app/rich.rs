@@ -80,7 +80,7 @@ fn unbroken<E: Styled + InteractiveElement>(d: E, text: &SharedString) -> E {
     d.max_w_full()
 }
 
-/// Bold, italic, strikethrough and code on one run of text.
+/// Bold, italic, underline, strikethrough and code on one run of text.
 fn style_text<E: Styled>(mut e: E, st: &Style, mono: &SharedString) -> E {
     if st.bold {
         e = e.font_weight(FontWeight::BOLD);
@@ -91,8 +91,11 @@ fn style_text<E: Styled>(mut e: E, st: &Style, mono: &SharedString) -> E {
     if st.strikethrough {
         e = e.line_through();
     }
+    if st.underline {
+        e = e.underline();
+    }
     if st.monospace {
-        e = e.font_family(mono.clone()).text_size(px(14.)).bg(code_bg());
+        e = e.font_family(mono.clone()).bg(code_bg());
     }
     e
 }
@@ -115,12 +118,14 @@ fn round_edges<E: Styled>(mut e: E, edge: Edge) -> E {
 }
 
 /// How a span is drawn, beside its own style.
-struct Look {
+pub(super) struct Look {
     /// Its spoiler's: what's been shown goes by it.
-    key: (String, u64, usize),
-    hidden: bool,
+    pub key: (String, u64, usize),
+    pub hidden: bool,
     /// Code and spoiler backgrounds join across neighbouring spans.
     edge: Edge,
+    /// An emoji's size.
+    pub emoji: Pixels,
 }
 
 impl GuildApp {
@@ -132,18 +137,31 @@ impl GuildApp {
 
     /// The text, and what stands after it on its last line.
     pub(super) fn render_text_then(&mut self, m: &MessageView, after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if !m.right_to_left.is_empty() {
-            return self.text_both_ways(m, after, cx);
-        }
-        let spans: Vec<Span> = if m.spans.is_empty() {
-            m.segments.iter().cloned().map(|segment| Span { segment, style: Style::default(), mention: None, link: None, group: None }).collect()
-        } else {
-            m.spans.clone()
+        let old: Vec<Span>;
+        let spans = match m.spans.is_empty() {
+            true => {
+                old = m.segments.iter().cloned().map(|segment| Span { segment, style: Style::default(), mention: None, link: None, masked: false, group: None }).collect();
+                &old
+            }
+            false => &m.spans,
         };
+        let looks = self.looks(m, spans);
+        if m.blocks.is_empty() {
+            return self.lines_of(m, spans, &looks, &m.right_to_left, after, cx);
+        }
+        self.text_blocks(m, looks, after, cx)
+    }
+
+    /// Some of a message's spans as the pieces of a wrapping row. `right`:
+    /// its lines that start at the right edge, as `MessageView::right_to_left`.
+    pub(super) fn lines_of(&mut self, m: &MessageView, spans: &[Span], looks: &[Look], right: &[bool], after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !right.is_empty() {
+            return self.text_both_ways(m, spans, looks, right, after, cx);
+        }
         let mono = cx.theme().mono_font_family.clone();
         let mut out: Vec<AnyElement> = vec![];
-        for (span, look) in spans.iter().zip(self.looks(m, &spans)) {
-            if let Some(whole) = self.whole(m, span, span.text(), &look, &mono, cx) {
+        for (span, look) in spans.iter().zip(looks) {
+            if let Some(whole) = self.whole(m, span, span.text(), look, &mono, cx) {
                 out.push(whole);
                 continue;
             }
@@ -162,7 +180,7 @@ impl GuildApp {
                 let nw = ws.len();
                 for (wi, w) in ws.into_iter().enumerate() {
                     let edge = Edge { first: look.edge.first && li == 0 && wi == 0, last: look.edge.last && li + 1 == nlines && wi + 1 == nw };
-                    out.push(self.word(w, &span.style, edge, look.hidden, &look.key, &mono, cx));
+                    out.push(self.some_of(span, w, li == 0 && wi == 0, edge, look, &mono, cx));
                 }
             }
         }
@@ -172,13 +190,12 @@ impl GuildApp {
 
     /// The same for a text with Arabic or Hebrew in it: a row of its own for
     /// each line, whose pieces core puts in order.
-    fn text_both_ways(&mut self, m: &MessageView, after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn text_both_ways(&mut self, m: &MessageView, spans: &[Span], looks: &[Look], right: &[bool], after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mono = cx.theme().mono_font_family.clone();
-        let looks = self.looks(m, &m.spans);
-        let lines = guild_core::rich::lines(&m.spans);
+        let lines = guild_core::rich::lines(spans);
         let (end, mut after) = (lines.len() - 1, after);
         let mut out: Vec<AnyElement> = vec![];
-        for (li, (line, right)) in lines.into_iter().zip(&m.right_to_left).enumerate() {
+        for (li, (line, right)) in lines.into_iter().zip(right).enumerate() {
             let after = if li == end { std::mem::take(&mut after) } else { vec![] };
             if line.is_empty() && after.is_empty() {
                 if li < end {
@@ -186,7 +203,7 @@ impl GuildApp {
                 }
                 continue;
             }
-            let bits: Vec<Bit> = line.iter().map(|(i, at)| m.spans[*i].bit(at.clone())).chain(after.iter().map(|_| Bit::Whole)).collect();
+            let bits: Vec<Bit> = line.iter().map(|(i, at)| spans[*i].bit(at.clone())).chain(after.iter().map(|_| Bit::Whole)).collect();
             let cut = bidi::line(&bits, *right);
             let mut after = after.into_iter();
             let mut pieces = vec![];
@@ -196,14 +213,14 @@ impl GuildApp {
                     pieces.extend(after.next().map(|a| div().flex_none().when(*right, |d| d.pr(px(4.))).child(a).into_any_element()));
                     continue;
                 };
-                let (span, look) = (&m.spans[*i], &looks[*i]);
+                let (span, look) = (&spans[*i], &looks[*i]);
                 let at = if bits[p.bit] == Bit::Whole { at.clone() } else { at.start + p.text.start..at.start + p.text.end };
                 let text = p.turned.as_deref().unwrap_or(&span.text()[at.clone()]);
                 let el = self.whole(m, span, text, look, &mono, cx).unwrap_or_else(|| {
                     // The first of what reads from the right is at the right.
                     let (first, last) = (look.edge.first && at.start == 0, look.edge.last && at.end == span.text().len());
                     let edge = if p.from_right() { Edge { first: last, last: first } } else { Edge { first, last } };
-                    self.word(text, &span.style, edge, look.hidden, &look.key, &mono, cx)
+                    self.some_of(span, text, at.start == 0, edge, look, &mono, cx)
                 });
                 // One that may be wider than the row gives way to what's with it.
                 let long = text.chars().nth(LONG).is_some();
@@ -228,7 +245,8 @@ impl GuildApp {
             let hidden = st.spoiler && !self.revealed.contains(&key);
             let joins = |other: Option<&Span>| other.map(|o| (st.monospace && o.style.monospace) || (st.spoiler && o.style.spoiler)).unwrap_or(false);
             let edge = Edge { first: !joins(i.checked_sub(1).and_then(|i| spans.get(i))), last: !joins(spans.get(i + 1)) };
-            Look { key, hidden, edge }
+            // Core says when it's just a few emoji, drawn large.
+            Look { key, hidden, edge, emoji: if m.jumbo { px(48.) } else { px(22.) } }
         };
         spans.iter().enumerate().map(look).collect()
     }
@@ -252,7 +270,7 @@ impl GuildApp {
                 .cursor_pointer();
             let pill = style_text(pill, &Style { monospace: false, ..st }, mono);
             let pill = if hidden {
-                pill.bg(spoiler_hidden()).text_color(transparent_black()).says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
+                pill.bg(spoiler_hidden()).text_color(transparent_black()).says(guild_core::spoken::words().show_spoilers.text()).on_click(cx.listener(move |this, _, _, cx| {
                     this.revealed.insert(key2.clone());
                     cx.notify();
                 }))
@@ -260,7 +278,7 @@ impl GuildApp {
                 pill.bg(mention_bg(mine))
                     .text_color(mention_text(mine))
                     .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                    .tooltip_text("Show profile")
+                    .tooltip_text(guild_core::chat_pages::message::WORDS.show_profile.text())
                     .on_mouse_down(MouseButton::Right, Self::person_menu_on(Some(aci.clone()), cx))
                     .says(text.to_string())
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.show_user(aci2.clone(), ev.position(), cx)))
@@ -275,12 +293,11 @@ impl GuildApp {
                 if let Some(k) = span.group {
                     return Some(self.group_pill(text, m.group_mentions.get(k as usize).and_then(|g| g.color), &st, mono));
                 }
-                return span.link.as_ref().map(|url| self.link(text, url, &st, mono, cx));
+                return span.link.as_ref().filter(|_| !span.masked).map(|url| self.link(text, url, Some(url), &st, mono, cx));
             }
             seg => seg,
         };
-        // Core says when it's just a few emoji, drawn large.
-        let el = self.emoji_el(seg, if m.jumbo { px(48.) } else { px(22.) }, cx);
+        let el = self.emoji_el(seg, look.emoji, cx);
         if st.spoiler {
             self.emoji_seq += 1;
             let key2 = key.clone();
@@ -290,7 +307,7 @@ impl GuildApp {
                 .rounded(px(4.))
                 .bg(if hidden { spoiler_hidden() } else { spoiler_shown() })
                 .when(hidden, |d| {
-                    d.cursor_pointer().says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
+                    d.cursor_pointer().says(guild_core::spoken::words().show_spoilers.text()).on_click(cx.listener(move |this, _, _, cx| {
                         this.revealed.insert(key2.clone());
                         cx.notify();
                     }))
@@ -303,7 +320,7 @@ impl GuildApp {
         self.emoji_seq += 1;
         let (name, pack, id) = (name.clone(), PackRef { pack_id: pack_id.clone(), pack_key: pack_key.clone() }, *sticker_id);
         let said = name.clone();
-        let open = div().id(("emoji-open", self.emoji_seq)).flex_none().cursor_pointer().child(el).says(guild_core::spoken::words().about_emoji.replace("{}", &guild_core::spoken::emoji_name(&said))).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+        let open = div().id(("emoji-open", self.emoji_seq)).flex_none().cursor_pointer().child(el).says(guild_core::spoken::does(guild_core::spoken::Does::AboutEmoji, &said)).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
             cx.stop_propagation();
             this.show_emoji_card(name.clone(), pack.clone(), id, ev.position(), cx)
         }));
@@ -321,8 +338,10 @@ impl GuildApp {
         pill.child(SharedString::from(text.to_string())).into_any_element()
     }
 
-    /// A link core found in the text: opens in the browser.
-    fn link(&mut self, text: &str, url: &str, st: &Style, mono: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+    /// A link core found, or a piece of one: `text` opens `url` in the
+    /// browser, and the address shows over it. `name`: a screen reader's
+    /// for it, where it's a stop.
+    fn link(&mut self, text: &str, url: &str, name: Option<&str>, st: &Style, mono: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         self.emoji_seq += 1;
         let (text, url) = (SharedString::from(text.to_string()), url.to_string());
         let a = unbroken(div().id(("link", self.emoji_seq)).flex_none(), &text)
@@ -330,10 +349,23 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.underline())
             .child(text)
-            .says_tip(url.clone())
+            .tooltip_text(url.clone())
+            .when_some(name, |a, name| a.says(name.to_string()))
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)));
         let a = if st.spoiler { a.bg(spoiler_shown()) } else { a };
         style_text(a, st, mono).into_any_element()
+    }
+
+    /// A piece of a span that wraps: a word, which may be a link's, of
+    /// other words than its address. The first of those says both to a
+    /// screen reader, and is the one it stops at.
+    #[allow(clippy::too_many_arguments)]
+    fn some_of(&mut self, span: &Span, text: &str, first: bool, edge: Edge, look: &Look, mono: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let Some(url) = span.link.as_ref().filter(|_| !look.hidden) else {
+            return self.word(text, &span.style, edge, look.hidden, &look.key, mono, cx);
+        };
+        let name = first.then(|| guild_core::lang::said([span.text().to_string(), url.clone()]));
+        self.link(text, url, name.as_deref(), &span.style, mono, cx)
     }
 
     /// One word of styled text.
@@ -354,7 +386,7 @@ impl GuildApp {
                 .text_color(transparent_black())
                 .cursor_pointer()
                 .hover(|s| s.bg(t::faint()))
-                .says_tip(guild_core::spoken::words().show_spoilers)
+                .says_tip(guild_core::spoken::words().show_spoilers.text())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.revealed.insert(key.clone());
                     cx.notify();

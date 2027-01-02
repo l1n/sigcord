@@ -14,9 +14,12 @@ use serde::{Deserialize, Serialize};
 pub const MAX_ACTIVITIES: usize = 10;
 /// How long a started activity counts as running.
 pub const RUNNING_MS: u64 = 6 * 60 * 60 * 1000;
+// These are read back, by every app there is.
 const LISTING: &str = "Activity: ";
 const SEP: &str = " · ";
+// Not translated: read back.
 const HEAD: &str = "🎮 Started ";
+// Not translated: read back.
 const BY: &str = " (an activity by ";
 
 /// One of an app's activities.

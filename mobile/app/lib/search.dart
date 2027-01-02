@@ -106,7 +106,7 @@ class _SearchScreenState extends State<SearchScreen> {
             suffixIcon: q.text.isEmpty
                 ? null
                 : IconButton(
-                    tooltip: 'Clear',
+                    tooltip: Pure.chat('find', 'clear'),
                     icon: const Icon(Icons.close),
                     onPressed: () {
                       q.clear();
@@ -117,14 +117,17 @@ class _SearchScreenState extends State<SearchScreen> {
         actions: const [SizedBox(width: 12)],
       ),
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(
-          height: 46,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), children: [
+        // As tall as its chips, which grow with their words.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(children: [
             if (widget.scope != null)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: FilterChip(
-                  label: Text(scope == null ? 'Everywhere' : (widget.scopeName ?? 'This server')),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text(scope == null ? Pure.chat('find', 'all_chats') : (widget.scopeName ?? Pure.chat('find', 'this_server'))),
                   selected: scope != null,
                   onSelected: (on) {
                     setState(() => scope = on ? widget.scope : null);
@@ -135,7 +138,7 @@ class _SearchScreenState extends State<SearchScreen> {
             for (final f in _options.filters)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: ActionChip(label: Text(f), onPressed: () => _addFilter(f)),
+                child: ActionChip(materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, label: Text(f), onPressed: () => _addFilter(f)),
               ),
           ]),
         ),
@@ -153,7 +156,7 @@ class _SearchScreenState extends State<SearchScreen> {
                           return Padding(
                             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                             // Core's words, in the phone's heading case.
-                            child: Text(Pure.searchCount(h.length).toUpperCase(),
+                            child: Text(Pure.capitals(Pure.searchCount(h.length)),
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
                           );
                         }
@@ -174,7 +177,7 @@ class _Help extends StatelessWidget {
   final String? scope;
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(20), children: [
-        Text('SEARCH OPTIONS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        Text(Pure.chat('find', 'options'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         const SizedBox(height: 10),
         for (final o in options) _HelpRow(o['key'] as String, o['example'] as String),
         const SizedBox(height: 4),
@@ -233,7 +236,7 @@ class SearchHitRow extends StatelessWidget {
       await store.openGroup(m['group'] as String, server: hit['server'] as String?);
     }
 
-    return Said('${Pure.spokenMessage(m)}, ${hit['title'] ?? ''}'.replaceAll(' · ', ', '), onTap: open, child: InkWell(
+    return Said(Pure.said([Pure.spokenMessage(m), hit['title'] as String?]), onTap: open, child: InkWell(
       onTap: open,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -258,7 +261,7 @@ class SearchHitRow extends StatelessWidget {
                 Row(children: [
                   Flexible(
                     child: webhook != null
-                        ? WebhookName(store: store, name: webhook)
+                        ? WebhookName(store: store, name: webhook, tag: m['tag'])
                         : EmojiText(name,
                             store: store,
                             maxLines: 1,

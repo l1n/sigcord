@@ -1,0 +1,14 @@
+{
+ "about": "Whole phrases one after the other, as the language puts them: names, facts on a line, what a screen reader says of one thing, sentences.",
+ "core": "guild_core::lang::in_a_row",
+ "pure": "in_a_row",
+ "dart": null,
+ "cases": [
+  {"in": {"way": "list", "parts": ["Ada", "Bo", "Cy"]}, "out": "Ada, Bo and Cy"},
+  {"in": {"way": "commas", "parts": ["Ada", "Bo", "Cy"]}, "out": "Ada, Bo, Cy"},
+  {"in": {"way": "commas", "parts": []}, "out": ""},
+  {"in": {"way": "said", "parts": ["Ada", "Moderator · sigcord", "", "muted"]}, "out": "Ada, Moderator, sigcord, muted"},
+  {"in": {"way": "facts", "parts": ["3 members", "", "Signal group"]}, "out": "3 members · Signal group"},
+  {"in": {"way": "sentences", "parts": ["It's off.", "Turn it on."]}, "out": "It's off. Turn it on."}
+ ]
+}

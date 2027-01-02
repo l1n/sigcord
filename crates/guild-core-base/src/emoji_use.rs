@@ -293,7 +293,7 @@ impl EmojiUse {
     /// Choose the quick reactions here: six emoji Signal accepts as
     /// reactions, none twice. `signal` is the account's list as now read.
     pub fn choose_quick(&mut self, emoji: &[String], signal: &[String]) -> Result<(), String> {
-        let chosen = valid_quick(emoji).ok_or_else(|| format!("pick {QUICK_COUNT} different emoji"))?;
+        let chosen = valid_quick(emoji).ok_or_else(|| crate::tr_n!(n = QUICK_COUNT, "pick 1 emoji", "pick {n} different emoji"))?;
         self.quick = Some(Chosen { emoji: chosen, over: valid_quick(signal).unwrap_or_default() });
         Ok(())
     }

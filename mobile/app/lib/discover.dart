@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'commands.dart' show appNote;
 import 'emoji.dart';
+import 'fit_title.dart';
 import 'invites.dart';
 import 'pure.dart';
 import 'store.dart';
@@ -18,6 +19,9 @@ import 'theme.dart';
 /// (MAX_LISTING_TAGS, MAX_LISTING), which checks them.
 int get maxListingTags => Pure.limits['listing_tags'] as int;
 int get maxListingChars => Pure.limits['listing_chars'] as int;
+
+/// A word of these screens, asked of core (guild_core::server_words::discovery).
+String _w(String key) => Pure.serverWords('discovery')[key] as String;
 
 Future<void> showDiscover(BuildContext context, GuildStore store) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiscoverScreen(store: store)));
@@ -80,7 +84,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   Future<void> _install(Json app, bool on) async {
     try {
       await store.guild.call(on ? 'install_app' : 'uninstall_app', {'bot': app['bot']});
-      store.showNotice(on ? '${app['name']}’s commands now work in any chat. ${appNote('${app['name']}')}' : 'Removed ${app['name']} from your apps.');
+      final name = '${app['name']}';
+      store.showNotice(on ? Pure.sentences([Pure.serverLine('app_added', {'app': name}), appNote(name)]) : Pure.serverLine('app_removed', {'app': name}));
       await _load();
     } catch (e) {
       store.showNotice('$e');
@@ -93,9 +98,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     try {
       await store.guild.call('add_app', {'server': target['server'], 'bot': app['bot']});
       if (mounted) setState(() => asked.add('${app['bot']}|${target['server']}'));
-      store.showNotice('Asked ${app['name']} to join ${target['name']}. It gets the Apps role when it does.');
+      store.showNotice(Pure.serverLine('app_asked', {'app': '${app['name']}', 'server': '${target['name']}'}));
     } catch (e) {
-      store.showNotice('Couldn’t add ${app['name']}: $e');
+      store.showNotice(Pure.serverLine('app_not_added', {'app': '${app['name']}', 'why': '$e'}));
     }
   }
 
@@ -103,14 +108,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   Widget build(BuildContext context) {
     final l = apps ? appListings : listings;
     return Scaffold(
-      appBar: AppBar(title: const Text('Discover')),
+      appBar: AppBar(title: FitTitle(_w('title'))),
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, icon: Icon(Icons.explore_outlined), label: Text('Servers')),
-              ButtonSegment(value: true, icon: Icon(Icons.smart_toy_outlined), label: Text('Apps')),
+            segments: [
+              ButtonSegment(value: false, icon: const Icon(Icons.explore_outlined), label: Text(_w('servers'))),
+              ButtonSegment(value: true, icon: const Icon(Icons.smart_toy_outlined), label: Text(_w('apps'))),
             ],
             selected: {apps},
             showSelectedIcon: false,
@@ -127,12 +132,12 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               isDense: true,
-              hintText: apps ? 'Search names, descriptions and commands' : 'Search names, descriptions and tags',
+              hintText: _w(apps ? 'search_apps' : 'search_servers'),
               prefixIcon: const Icon(Icons.search_rounded),
               suffixIcon: search.text.isEmpty
                   ? null
                   : IconButton(
-                      tooltip: 'Clear',
+                      tooltip: _w('clear_search'),
                       icon: const Icon(Icons.close_rounded),
                       onPressed: () {
                         search.clear();
@@ -179,27 +184,22 @@ class _Empty extends StatelessWidget {
   final bool searching;
   final bool apps;
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(apps ? Icons.smart_toy_outlined : Icons.explore_outlined, size: 48, color: Palette.muted),
-            const SizedBox(height: 10),
-            Text(searching ? 'Nothing matches that' : (apps ? 'No apps listed yet' : 'No servers listed yet'),
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
-            const SizedBox(height: 6),
-            Text(
-              searching
-                  ? (apps ? 'Try another word, or a command.' : 'Try another word, or a tag.')
-                  : apps
-                      ? 'Apps show here when a bot lists itself in a directory channel of a server you’re in.'
-                      : 'Servers show here when they’re posted in a directory channel of a server you’re in.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Palette.muted),
-            ),
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final words = (Pure.call('server_line', {'line': 'nothing_listed', 'apps': apps, 'searching': searching}) as Map).cast<String, String>();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(apps ? Icons.smart_toy_outlined : Icons.explore_outlined, size: 48, color: Palette.muted),
+          const SizedBox(height: 10),
+          Text(words['title']!,
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
+          const SizedBox(height: 6),
+          Text(words['body']!, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+        ]),
+      ),
+    );
+  }
 }
 
 /// One listing: its name, description and tags, where it's listed, and
@@ -216,6 +216,21 @@ class ListingCard extends StatefulWidget {
   State<ListingCard> createState() => _ListingCardState();
 }
 
+/// Whether a button or chip that says [label] leaves a card's name and
+/// picture, [width] wide with it, some ten letters.
+bool _beside(BuildContext context, String label, double width) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final text = TextPainter(
+    text: TextSpan(text: label, style: Theme.of(context).textTheme.labelLarge),
+    textDirection: Directionality.of(context),
+    textScaler: scaler,
+    maxLines: 1,
+  )..layout();
+  final button = text.width + 48;
+  text.dispose();
+  return width - 56 - 8 - button >= scaler.scale(16.5) * 6;
+}
+
 class _ListingCardState extends State<ListingCard> {
   Json? preview;
   bool failed = false;
@@ -223,6 +238,10 @@ class _ListingCardState extends State<ListingCard> {
   @override
   void initState() {
     super.initState();
+    _look();
+  }
+
+  void _look() {
     final url = widget.listing['url'] as String;
     ListingCard._previews.putIfAbsent(url, () async {
       try {
@@ -231,12 +250,23 @@ class _ListingCardState extends State<ListingCard> {
         return null;
       }
     }).then((p) {
+      // An admin can let us in any time: looked up again next time.
+      if (p?['requested'] == true) ListingCard._previews.remove(url);
       if (!mounted) return;
       setState(() {
-        preview = p;
-        failed = p == null;
+        preview = p ?? preview;
+        failed = preview == null;
       });
     });
+  }
+
+  /// The server's page, to join it or ask to; then whether we have.
+  Future<void> _join() async {
+    final url = widget.listing['url'] as String;
+    await showJoinServer(context, widget.store, url: url);
+    if (!mounted) return;
+    ListingCard._previews.remove(url);
+    _look();
   }
 
   @override
@@ -249,6 +279,8 @@ class _ListingCardState extends State<ListingCard> {
     final description = (l['description'] as String? ?? '').isNotEmpty ? l['description'] as String : p?['description'] as String? ?? '';
     final tags = ((l['tags'] as List?) ?? const []).cast<String>();
     final joined = p?['joined'] == true;
+    // Asked already: an admin hasn't let us in yet.
+    final requested = !joined && p?['requested'] == true;
     final count = p?['member_count'] as int?;
     return Card(
       color: Palette.sidebar,
@@ -256,45 +288,54 @@ class _ListingCardState extends State<ListingCard> {
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            CircleAvatar(
-              radius: 22,
-              backgroundColor: avatarColor(l['url'] as String),
-              child: Text(initialOf(name), semanticsLabel: '', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                // Core's words, the computer's too.
-                name.isEmpty
-                    ? Text(Pure.inviteWords['unnamed'] as String,
-                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.muted))
-                    : EmojiText(name,
-                        store: store, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.header)),
-                const SizedBox(height: 2),
-                Text(
-                  failed
-                      ? Pure.inviteWords['lookup_failed'] as String
-                      : p == null
-                          ? Pure.inviteWords['looking_up'] as String
-                          : Pure.inviteFacts(count ?? 0, server: p['server'] == true, approval: p['approval'] == true),
-                  style: TextStyle(fontSize: 12.5, color: Palette.muted),
-                ),
-              ]),
-            ),
-            if (joined)
-              Chip(
-                avatar: Icon(Icons.check_circle_rounded, size: 16, color: Palette.green),
-                label: const Text('Joined'),
-                visualDensity: VisualDensity.compact,
-              )
-            else
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Palette.green, visualDensity: VisualDensity.compact),
-                onPressed: () => showJoinServer(context, store, url: l['url'] as String),
-                child: Text(p?['approval'] == true ? 'Ask' : 'Join'),
+          // The button goes under its name where that leaves the name too
+          // little room: a narrow phone, large text, longer words.
+          LayoutBuilder(builder: (context, box) {
+            final label = _w(joined ? 'joined' : requested ? 'asked' : p?['approval'] == true ? 'ask_to_join' : 'join');
+            final Widget action = joined || requested
+                ? Chip(
+                    avatar: joined
+                        ? Icon(Icons.check_circle_rounded, size: 16, color: Palette.green)
+                        : Icon(Icons.hourglass_top_rounded, size: 16, color: Palette.muted),
+                    label: Text(label, semanticsLabel: Pure.spokenDoes(joined ? 'joined' : 'asked', name)),
+                    visualDensity: VisualDensity.compact,
+                  )
+                : FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: Palette.green, visualDensity: VisualDensity.compact),
+                    onPressed: _join,
+                    child: Text(label, semanticsLabel: Pure.spokenDoes(p?['approval'] == true ? 'ask_to_join' : 'join', name)),
+                  );
+            final who = Row(children: [
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: avatarColor(l['url'] as String),
+                child: Text(initialOf(name), semanticsLabel: '', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
               ),
-          ]),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // Core's words, the computer's too.
+                  name.isEmpty
+                      ? Text(Pure.inviteWords['unnamed'] as String,
+                          style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.muted))
+                      : EmojiText(name,
+                          store: store, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.header)),
+                  const SizedBox(height: 2),
+                  Text(
+                    failed
+                        ? Pure.inviteWords['lookup_failed'] as String
+                        : p == null
+                            ? Pure.inviteWords['looking_up'] as String
+                            : Pure.inviteFacts(count ?? 0, server: p['server'] == true, approval: p['approval'] == true),
+                    style: TextStyle(fontSize: 12.5, color: Palette.muted),
+                  ),
+                ]),
+              ),
+              if (_beside(context, label, box.maxWidth)) ...[const SizedBox(width: 8), action],
+            ]);
+            if (_beside(context, label, box.maxWidth)) return who;
+            return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [who, const SizedBox(height: 8), action]);
+          }),
           if (description.isNotEmpty) ...[
             const SizedBox(height: 10),
             EmojiText(description, store: store, style: TextStyle(color: Palette.text)),
@@ -316,8 +357,7 @@ class _ListingCardState extends State<ListingCard> {
             const SizedBox(width: 4),
             Expanded(
               child: EmojiText(
-                'Listed in ${l['directory']} #${l['channel']}'
-                '${(l['vanity'] as String?) != null ? ' · join by name ${l['vanity']}' : ''}',
+                Pure.serverLine('listed', {'server': '${l['directory']}', 'channel': '${l['channel']}', 'vanity': l['vanity']}),
                 store: store,
                 style: TextStyle(fontSize: 12, color: Palette.muted),
               ),
@@ -355,7 +395,6 @@ class AppCard extends StatelessWidget {
     final activities = ((app['activities'] as List?) ?? const []).cast<Map>();
     final added = ((app['added'] as List?) ?? const []).cast<String>();
     final addable = ((app['addable'] as List?) ?? const []).cast<Json>();
-    final where = 'listed in ${app['directory']} #${app['channel']}';
     return Card(
       color: Palette.sidebar,
       margin: EdgeInsets.zero,
@@ -374,7 +413,7 @@ class AppCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
               decoration: BoxDecoration(color: blurple, borderRadius: BorderRadius.circular(3)),
-              child: Text('APP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Palette.onAccent)),
+              child: Text(_w('app_tag'), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Palette.onAccent)),
             ),
           ]),
           if (description.isNotEmpty) ...[
@@ -399,12 +438,12 @@ class AppCard extends StatelessWidget {
                 Chip(
                   visualDensity: VisualDensity.compact,
                   avatar: const Icon(Icons.rocket_launch_rounded, size: 16),
-                  label: Text('${a['name']} · activity'),
+                  label: Text(Pure.serverLine('activity', {'name': '${a['name']}'})),
                 ),
             ]),
           ],
           const SizedBox(height: 10),
-          Text(added.isEmpty ? 'Listed in ${app['directory']} #${app['channel']}' : 'In ${added.join(', ')} · $where',
+          Text(Pure.serverLine('app_listed', {'added': added, 'server': '${app['directory']}', 'channel': '${app['channel']}'}),
               style: TextStyle(fontSize: 12, color: Palette.muted)),
           if (addable.isNotEmpty || app['installable'] == true) ...[
             const SizedBox(height: 8),
@@ -414,17 +453,17 @@ class AppCard extends StatelessWidget {
                     ? TextButton.icon(
                         onPressed: onInstall == null ? null : () => onInstall!(false),
                         icon: const Icon(Icons.check_rounded, size: 18),
-                        label: const Text('In My Apps · Remove'),
+                        label: Text(_w('remove_app')),
                       )
                     : OutlinedButton.icon(
                         onPressed: onInstall == null ? null : () => onInstall!(true),
                         icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('Add to My Apps'),
+                        label: Text(_w('add_app')),
                       ),
               for (final t in addable)
                 asked.contains('${app['bot']}|${t['server']}')
-                    ? OutlinedButton(onPressed: null, child: Text('Asked to join ${t['name']}'))
-                    : FilledButton.tonal(onPressed: () => onAdd(t), child: Text('Add to ${t['name']}')),
+                    ? OutlinedButton(onPressed: null, child: Text(Pure.serverLine('asked_to_join', {'server': '${t['name']}'})))
+                    : FilledButton.tonal(onPressed: () => onAdd(t), child: Text(Pure.serverLine('add_to', {'server': '${t['name']}'}))),
             ]),
           ],
         ]),
@@ -525,9 +564,7 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
         'description': unlist ? null : description.text.trim(),
         'tags': unlist ? <String>[] : tags,
       });
-      store.showNotice(unlist
-          ? 'Unlisted. Earlier posts stay where they are until you delete them.'
-          : 'Listing saved. Post it to a directory to update it there.');
+      store.showNotice(_w(unlist ? 'unlisted' : 'saved'));
       await _load();
       if (unlist && mounted) {
         setState(() {
@@ -551,7 +588,7 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
       if (_dirty) await _save();
       await store.guild.call('post_listing', {'server': store.serverId, 'group': dir['group']});
       posted.add(dir['group'] as String);
-      store.showNotice('Posted to ${dir['server']} #${dir['channel']}.');
+      store.showNotice(Pure.serverLine('posted', {'server': '${dir['server']}', 'channel': '${dir['channel']}'}));
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
@@ -564,14 +601,14 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
     final linkOn = store.tree?['invite_link'] != null;
     final listed = saved != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Discovery'), actions: [
-        TextButton(onPressed: busy || !loaded ? null : () => _save(), child: const Text('Save')),
+      appBar: AppBar(title: FitTitle(Pure.page('discovery')), actions: [
+        TextButton(onPressed: busy || !loaded ? null : () => _save(), child: Text(Pure.button('save'))),
       ]),
       body: !loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
               Text(
-                'List the server in directory channels, so people there can find it in Discover and join with its invite link.',
+                _w('intro'),
                 style: TextStyle(color: Palette.muted),
               ),
               if (!linkOn) ...[
@@ -583,7 +620,7 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                     Icon(Icons.link_off_rounded, size: 18, color: Palette.warning),
                     const SizedBox(width: 8),
                     Expanded(
-                        child: Text('Turn on the invite link (Invite people) before posting a listing.',
+                        child: Text(_w('link_first'),
                             style: TextStyle(color: Palette.text))),
                   ]),
                 ),
@@ -595,16 +632,15 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                 minLines: 3,
                 maxLines: 6,
                 maxLength: maxListingChars,
-                decoration:
-                    const InputDecoration(labelText: 'Description', hintText: 'What the server is about, for people who aren’t in it yet'),
+                decoration: InputDecoration(labelText: _w('description'), hintText: _w('description_hint')),
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 8),
-              Text('TAGS · ${tags.length} OF $maxListingTags',
+              Text(Pure.serverLine('tags_heading', {'n': tags.length}),
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 4, children: [
-                for (final t in tags) InputChip(label: Text(t), deleteButtonTooltipMessage: Pure.spoken('remove', t), onDeleted: busy ? null : () => setState(() => tags.remove(t))),
+                for (final t in tags) InputChip(label: Text(t), deleteButtonTooltipMessage: Pure.spokenDoes('remove', t), onDeleted: busy ? null : () => setState(() => tags.remove(t))),
               ]),
               if (tags.length < maxListingTags)
                 TextField(
@@ -613,8 +649,8 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                   autocorrect: false,
                   decoration: InputDecoration(
                     isDense: true,
-                    hintText: 'Add a tag (letters, digits and -)',
-                    suffixIcon: IconButton(tooltip: 'Add tag', icon: const Icon(Icons.add_rounded), onPressed: _addTags),
+                    hintText: _w('tag_hint'),
+                    suffixIcon: IconButton(tooltip: _w('add_tag'), icon: const Icon(Icons.add_rounded), onPressed: _addTags),
                   ),
                   onSubmitted: (_) => _addTags(),
                 ),
@@ -625,7 +661,7 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                       child:
-                          Text('Listings include the vanity name $vanity.', style: TextStyle(color: Palette.muted, fontSize: 12.5))),
+                          Text(Pure.serverLine('with_vanity', {'name': vanity}), style: TextStyle(color: Palette.muted, fontSize: 12.5))),
                 ]),
               ],
               if (error != null) ...[
@@ -633,13 +669,13 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                 Text(error!, style: TextStyle(color: Palette.danger)),
               ],
               const SizedBox(height: 20),
-              Text('POST LISTING TO…', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+              Text(_w('post_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               const SizedBox(height: 4),
               if (directories.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    'None of your servers has a directory channel yet. Turn on Directory channel in a channel’s settings to make one.',
+                    _w('no_directories'),
                     style: TextStyle(color: Palette.muted),
                   ),
                 ),
@@ -648,14 +684,14 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.explore_outlined),
                   title: EmojiText('${d['server']}', store: store),
-                  subtitle: Text('#${d['channel']}${posted.contains(d['group']) ? ' · posted' : ''}'),
+                  subtitle: Text(Pure.facts(['#${d['channel']}', if (posted.contains(d['group'])) _w('posted')])),
                   trailing: OutlinedButton(
                     onPressed: busy || !linkOn || (!listed && description.text.trim().isEmpty) ? null : () => _post(d),
-                    child: Text(posted.contains(d['group']) ? 'Post again' : 'Post'),
+                    child: Text(_w(posted.contains(d['group']) ? 'post_again' : 'post')),
                   ),
                 ),
               const SizedBox(height: 4),
-              Text('Posting again replaces your earlier post in that channel.',
+              Text(_w('again_note'),
                   style: TextStyle(color: Palette.muted, fontSize: 12.5)),
               if (listed) ...[
                 const SizedBox(height: 20),
@@ -664,7 +700,7 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                   child: TextButton.icon(
                     onPressed: busy ? null : () => _save(unlist: true),
                     icon: Icon(Icons.visibility_off_outlined, color: Palette.danger),
-                    label: Text('Unlist the server', style: TextStyle(color: Palette.danger)),
+                    label: Text(_w('unlist'), style: TextStyle(color: Palette.danger)),
                   ),
                 ),
               ],

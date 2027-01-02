@@ -16,6 +16,15 @@ anyhow.workspace = true
 base64.workspace = true
 hex.workspace = true
 uuid.workspace = true
+# Files uploaded without a message (src/uploads/): encrypted with the house's
+# ciphers, sent to Signal over rustls with its own certificates, and named in
+# its protobuf. All in the lockfile already.
+verified-garbage = "0.1.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+bytes = "1"
+prost = "0.14"
 
 [dev-dependencies]
 guild-core = { path = "../guild-core" }
+# Time that passes at once (`uploads/room.rs`).
+tokio = { workspace = true, features = ["test-util"] }

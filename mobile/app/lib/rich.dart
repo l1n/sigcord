@@ -1,8 +1,9 @@
 // Message text as guild-core styles it: Discord markdown (bold, italic,
-// strikethrough, monospace, spoilers) arrives as spans, each a text, emoji
-// or custom-emoji segment with style flags, or a mention. Spoilers are
-// hidden until tapped; web links in the text open in the browser; link
-// previews show as cards under the message.
+// underline, strikethrough, monospace, spoilers) arrives as spans, each a
+// text, emoji or custom-emoji segment with style flags, or a mention.
+// Spoilers are hidden until tapped; web links in the text open in the
+// browser; link previews show as cards under the message. A post from
+// Discord has blocks of them (text_blocks.dart).
 
 import 'dart:typed_data';
 
@@ -11,6 +12,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
+import 'card_video.dart';
 import 'emoji.dart';
 import 'emoji_info.dart' show showEmojiInfo;
 import 'image_viewer.dart' show openViewer, attachmentItem;
@@ -19,6 +21,7 @@ import 'pure.dart';
 import 'screen_reader.dart' show SpoilersShown;
 import 'steady.dart';
 import 'store.dart';
+import 'text_blocks.dart';
 import 'text_spacing.dart';
 import 'theme.dart';
 
@@ -28,7 +31,7 @@ Color get linkColor => Palette.link;
 Future<void> openLink(GuildStore store, String url) async {
   // A Signal call link: join it here.
   if (Pure.parseCallLink(url) != null) return store.offerCallLink(url);
-  if (!await NativeFiles.openUrl(url)) store.showNotice('Couldn’t open $url');
+  if (!await NativeFiles.openUrl(url)) store.showNotice(Pure.chatLine('not_opened', {'link': url}));
 }
 
 /// A message's spans (or, for old messages, its plain segments).
@@ -51,16 +54,22 @@ class MessageText extends StatefulWidget {
     required this.store,
     required this.spans,
     this.rightToLeft = const [],
+    this.blocks = const [],
     this.size = 22,
     this.edited = false,
     this.onMention,
     this.maxLines,
     this.groupMentions = const [],
     this.color,
+    this.style,
   });
   final GuildStore store;
   final List<Json> spans;
   final List<bool> rightToLeft;
+
+  /// The message's `blocks`, which the spans stand in: for all of the text,
+  /// not for one that's cut off after so many lines.
+  final List<Json> blocks;
 
   /// Emoji size (jumbo when the message is only emoji).
   final double size;
@@ -70,6 +79,9 @@ class MessageText extends StatefulWidget {
 
   /// Another than the theme's.
   final Color? color;
+
+  /// What's its own of a heading or small text.
+  final TextStyle? style;
 
   /// @everyone, @here and @role mentions that counted: [{name, color}],
   /// which a span's `group` names by its place.
@@ -104,6 +116,24 @@ class _MessageTextState extends State<MessageText> {
     }
     _recognizers.clear();
     final store = widget.store;
+    if (widget.blocks.isNotEmpty) {
+      return TextBlocks(
+        blocks: widget.blocks,
+        edited: widget.edited,
+        words: (b, {style, emoji = 22, edited = false, code = false}) => MessageText(
+          store: store,
+          spans: widget.spans.sublist((b['from'] as num).toInt(), (b['to'] as num).toInt()),
+          // Code is as it was typed.
+          rightToLeft: code ? const [] : rightToLeftOf(b),
+          size: emoji,
+          edited: edited,
+          onMention: widget.onMention,
+          groupMentions: widget.groupMentions,
+          color: widget.color,
+          style: style,
+        ),
+      );
+    }
     final size = widget.size;
     // Its lines, where they don't all start at the same edge; else all of
     // it in one.
@@ -134,16 +164,18 @@ class _MessageTextState extends State<MessageText> {
       final hidden = spoiler && !asked && !_revealed.contains(thisRun) && !screenshotFlags.contains('spoiler');
       void reveal() => setState(() => _revealed.add(thisRun));
 
+      final struck = st['strikethrough'] == true, under = st['underline'] == true;
+      TextDecoration ruled(bool under) => TextDecoration.combine([if (struck) TextDecoration.lineThrough, if (under) TextDecoration.underline]);
       var style = TextStyle(
         fontWeight: st['bold'] == true ? FontWeight.w700 : null,
         fontStyle: st['italic'] == true ? FontStyle.italic : null,
-        decoration: st['strikethrough'] == true ? TextDecoration.lineThrough : null,
+        decoration: struck || under ? ruled(under) : null,
       );
       if (st['monospace'] == true) {
         style = style.copyWith(
           fontFamily: 'monospace',
           fontFamilyFallback: const ['Menlo', 'Courier', 'monospace'],
-          fontSize: 14,
+          fontSize: (widget.style?.fontSize ?? 15.5) * 0.9,
           backgroundColor: on.rail,
         );
       }
@@ -187,7 +219,7 @@ class _MessageTextState extends State<MessageText> {
           final alone = mention != null || link != null || group != null || st['monospace'] == true;
           String said(String part) => alone ? apart(part) : part;
           if (hidden) {
-            add(text, (t) => TextSpan(text: said(t), style: style, recognizer: _tap(reveal), semanticsLabel: 'Spoiler, tap to reveal'));
+            add(text, (t) => TextSpan(text: said(t), style: style, recognizer: _tap(reveal), semanticsLabel: Pure.chat('message', 'spoiler')));
           } else if (mention != null) {
             final on = widget.onMention;
             add(text, (t) => TextSpan(text: said(t), style: style, recognizer: on == null ? null : _tap(() => on(mention))));
@@ -196,8 +228,9 @@ class _MessageTextState extends State<MessageText> {
               text,
               (t) => TextSpan(
                 text: said(t),
-                style: style.copyWith(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor),
-                recognizer: _tap(() => openLink(store, link)),
+                style: style.copyWith(color: linkColor, decoration: ruled(true), decorationColor: linkColor),
+                // Under other words: where it goes is said first.
+                recognizer: _tap(() => span['masked'] == true ? showLink(context, store, link) : openLink(store, link)),
               ),
             );
           } else if (group != null) {
@@ -210,13 +243,15 @@ class _MessageTextState extends State<MessageText> {
           }
       }
     }
-    if (widget.edited) lines.last.add(TextSpan(text: ' ${apart('(edited)')}', style: TextStyle(fontSize: 11, color: Palette.muted)));
+    if (widget.edited) lines.last.add(TextSpan(text: ' ${apart(Pure.chat('message', 'edited'))}', style: TextStyle(fontSize: 11, color: Palette.muted)));
+    final color = widget.color ?? widget.style?.color ?? Palette.text;
     Widget text(List<InlineSpan> spans, TextDirection? direction) => Text.rich(
           TextSpan(children: spans),
           textDirection: direction,
           maxLines: widget.maxLines,
           overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
-          style: textAt(context, 15.5).copyWith(height: 1.35, color: widget.color ?? Palette.text),
+          style: textAt(context, widget.style?.fontSize ?? 15.5)
+              .copyWith(height: 1.35, fontWeight: widget.style?.fontWeight, color: color, decorationColor: color),
         );
     if (!bothWays) return text(lines.single, null);
     return _lines(lines, text);
@@ -245,9 +280,12 @@ class _MessageTextState extends State<MessageText> {
 
 /// A link preview (made by the sender's app): title, description, image.
 class LinkPreviewCard extends StatelessWidget {
-  const LinkPreviewCard({super.key, required this.store, required this.p});
+  const LinkPreviewCard({super.key, required this.store, required this.p, this.video});
   final GuildStore store;
   final Json p;
+
+  /// The message whose video goes in it, in the still's place.
+  final Json? video;
 
   @override
   Widget build(BuildContext context) {
@@ -291,7 +329,9 @@ class LinkPreviewCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13.5, color: Palette.text)),
               ],
-              if (image != null)
+              if (video case final v?)
+                Padding(padding: const EdgeInsets.only(top: 8), child: CardVideo(store: store, msg: v, still: image, title: title))
+              else if (image != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Loaded<Uint8List>(

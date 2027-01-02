@@ -8,7 +8,7 @@
 //! entry_scene {scene, from?} → Scene, from the phase `from` on
 //! entry_look                 → {dark, light: {colours, inks: ink → 0xAARRGGBB},
 //!                              icons, taps: name → {size, paths}}
-//! entry_left {until, now}    → {time, before, after, part, over, aloud}
+//! entry_left {until, now}    → {line, part, over, aloud}
 //! entry_words                → {opens, moment, getting_code, asking, not_shared, not_opened, code,
 //!                              code_coming} (opens: the link that takes Signal to its linked devices)
 //! link_stamped {url, until}  → the code to send to Note to Self, with its end
@@ -128,7 +128,7 @@ mod tests {
         let after = |t: &str| ask(json!({"method": "entry_after", "trouble": t}));
         let all = ["ran_out", "offline", "no_room", "full", "not_open", "other", "something newer"];
         assert_eq!(all.map(|t| after(t).as_str().unwrap().to_string()), ["ran_out", "offline", "no_room", "full", "not_open", "failed", "failed"]);
-        assert_eq!(ask(json!({"method": "entry_left", "until": 90_000, "now": 22_000}))["time"], "1:08");
+        assert_eq!(ask(json!({"method": "entry_left", "until": 90_000, "now": 22_000}))["line"][1]["text"], "1:08");
         assert_eq!(ask(json!({"method": "link_stamped", "url": "sgnl://x?a=b", "until": 7})), "sgnl://x?a=b&until=7");
     }
 }

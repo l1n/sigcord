@@ -6,6 +6,7 @@
 
 use crate::admin::{checked_bytes, identified_push};
 use crate::{mapping, other, Mgr};
+use guild_core::{lang, tr};
 use guild_core::backend::{BResult, BackendError, StickerUpload};
 use guild_core::ids::PackRef;
 use presage::libsignal_service::configuration::Endpoint;
@@ -46,6 +47,7 @@ pub fn encrypt(pack_key: &[u8; 32], mut plaintext: Vec<u8>) -> BResult<Vec<u8>> 
 pub(crate) async fn upload(m: &Mgr, upload: StickerUpload) -> BResult<PackRef> {
     let n = upload.stickers.len();
     if n == 0 || n > MAX_STICKERS {
+        // Not translated: the sticker maker says it before.
         return Err(other(format!("a sticker pack needs 1 to {MAX_STICKERS} stickers, not {n}")));
     }
     let pack_key: [u8; 32] = rand::random();
@@ -63,12 +65,15 @@ pub(crate) async fn upload(m: &Mgr, upload: StickerUpload) -> BResult<PackRef> {
         .await
         .map_err(other)?;
     let form: serde_json::Value = serde_json::from_slice(&checked_bytes(resp).await?).map_err(other)?;
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let pack_id = form["packId"].as_str().ok_or_else(|| other("upload form without packId"))?.to_string();
     let attrs = |v: &serde_json::Value| -> BResult<AttachmentV2UploadAttributes> {
         serde_json::from_value(v.clone()).map_err(other)
     };
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let slots = form["stickers"].as_array().ok_or_else(|| other("upload form without stickers"))?;
     if slots.len() != n {
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         return Err(other(format!("asked for {n} sticker upload slots, got {}", slots.len())));
     }
 
@@ -82,7 +87,7 @@ pub(crate) async fn upload(m: &Mgr, upload: StickerUpload) -> BResult<PackRef> {
         push.upload_to_cdn0("", attrs(slot)?, "file".into(), std::io::Cursor::new(ciphertext))
             .await
             .map_err(|e| match crate::admin::service_err(e) {
-                BackendError::Other(e) => other(format!("uploading sticker {i}: {e}")),
+                BackendError::Other(e) => other(lang::because(&tr!("uploading sticker {i}", in "what didn't work, and why follows"), &e)),
                 e => e,
             })?;
     }

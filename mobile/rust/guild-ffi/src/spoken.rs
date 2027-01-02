@@ -13,7 +13,9 @@
 //! spoken_emoji {name}                  → "party parrot emoji"
 //! spoken_news {was, now: [{key, ours?}]} → [key]: the open chat's messages to say as they come
 //!   (`was`: its newest a moment ago; `now`: newest first)
-//! spoken_words                         → {servers, back_to_chat, react_with, …}
+//! spoken_does {what, to}               → "React with 👍", "Profile of Ada" (`what`: react_with, take_back,
+//!   open_link, profile_of, about_emoji, remove, background)
+//! spoken_words                         → {servers, back_to_chat, show_picture, …}
 //! ```
 
 use guild_core::spoken;
@@ -31,10 +33,11 @@ enum Req {
     SpokenInCall { person: spoken::InCall },
     SpokenUnread { name: String, n: u32 },
     SpokenNews { was: String, now: Vec<spoken::Shown> },
+    SpokenDoes { what: spoken::Does, to: String },
     SpokenWords,
 }
 
-pub(crate) const METHODS: [&str; 8] = ["spoken_news", "spoken_color", "spoken_in_call", "spoken_unread", "spoken_message", "spoken_reaction", "spoken_emoji", "spoken_words"];
+pub(crate) const METHODS: [&str; 9] = ["spoken_does", "spoken_news", "spoken_color", "spoken_in_call", "spoken_unread", "spoken_message", "spoken_reaction", "spoken_emoji", "spoken_words"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
@@ -45,6 +48,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
         Req::SpokenColor { rgb } => json!(spoken::color(rgb)),
         Req::SpokenInCall { person } => json!(spoken::in_call(&person)),
         Req::SpokenNews { was, now } => json!(spoken::news(&was, &now)),
+        Req::SpokenDoes { what, to } => json!(spoken::does(what, &to)),
         Req::SpokenWords => json!(spoken::words()),
     })
 }

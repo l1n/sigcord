@@ -92,7 +92,7 @@ impl Client {
 
     /// A video, to a file only we can read, named at random.
     fn once_file(&self, bytes: &[u8], content_type: &str) -> std::io::Result<PathBuf> {
-        let Some(dir) = self.once_dir() else { return Err(std::io::Error::other("no private folder for the video")) };
+        let Some(dir) = self.once_dir() else { return Err(std::io::Error::other(tr!("no private folder for the video", in "why a video to be seen once can't be opened"))) };
         sweep(&dir);
         std::fs::create_dir_all(&dir)?;
         #[cfg(unix)]
@@ -123,7 +123,7 @@ impl Client {
 }
 
 fn refused(why: OnceRefusal) -> ClientError {
-    ClientError::Invalid(why.text().into())
+    ClientError::said(|| why.text().into())
 }
 
 /// Delete what a view left (at close, and at start in case the app died

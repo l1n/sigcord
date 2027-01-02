@@ -188,7 +188,7 @@ fn components(th: &mut Theme) {
     th.link_active = c(t::link());
     th.list_active = c(t::selected());
     th.list_hover = c(t::hover_strong());
-    th.switch = c(t::faint());
+    th.switch = c(t::switch_off());
     th.switch_thumb = c(rgb(0xffffff));
     th.scrollbar_thumb = c(t::spoiler());
     th.scrollbar_thumb_hover = c(t::faint());

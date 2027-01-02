@@ -31,23 +31,19 @@ env:
   SG_NO_NIX: "1"
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
-# A job is named after its group, then its part: `./dev ci` reads that.
+# A job is named after its group, then its part: `./dev ci` reads that. The
+# commit's message can name the groups to run, "only: [core] [flutter]"
+# (scripts/ci.py writes it, by scripts/changed.py); without that line, all.
 jobs:
-  group:
-    name: ${{ matrix.group }}
+  core:
+    name: core
+    if: ${{ !contains(github.event.head_commit.message, 'only:') || contains(github.event.head_commit.message, '[core]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { group: core, dir: "." }
-          - { group: mobile, dir: mobile/rust }
-          # Builds guild-ffi as mobile does, from mobile's cache.
-          - { group: flutter, dir: mobile/rust }
     env:
-      GROUP: ${{ matrix.group }}
-    steps:
+      GROUP: core
+      DIR: "."
+    steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -61,18 +57,18 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git
-            ${{ matrix.dir }}/target
+            ${{ env.DIR }}/target
           key: ${{ steps.key.outputs.key }}
       - run: scripts/ci-setup.sh "$GROUP"
       # The mobile group builds with --offline.
       - run: cargo fetch --locked --target x86_64-unknown-linux-gnu
-        working-directory: ${{ matrix.dir }}
-      - if: matrix.group == 'flutter'
+        working-directory: ${{ env.DIR }}
+      - if: env.GROUP == 'flutter'
         run: flutter pub get --enforce-lockfile
         working-directory: mobile/app
       - run: scripts/test-all.sh "$GROUP"
       - id: trim
-        if: ${{ !cancelled() && matrix.group != 'flutter' && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.GROUP != 'flutter' && steps.cache.outputs.cache-hit != 'true' }}
         run: scripts/ci-setup.sh trim "$GROUP"
         # No cache isn't a failed test.
         continue-on-error: true
@@ -83,11 +79,38 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git
-            ${{ matrix.dir }}/target
+            ${{ env.DIR }}/target
           key: ${{ steps.key.outputs.key }}
+
+  mobile:
+    name: mobile
+    if: ${{ !contains(github.event.head_commit.message, 'only:') || contains(github.event.head_commit.message, '[mobile]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      GROUP: mobile
+      DIR: mobile/rust
+    steps: *steps
+
+  # Builds guild-ffi as mobile does, from mobile's cache.
+  flutter:
+    name: flutter ${{ matrix.part }}/2
+    if: ${{ !contains(github.event.head_commit.message, 'only:') || contains(github.event.head_commit.message, '[flutter]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env:
+      GROUP: flutter
+      DIR: mobile/rust
+      SG_TEST_PART: ${{ matrix.part }}/2
+    steps: *steps
 
   desktop-build:
     name: desktop build
+    if: ${{ !contains(github.event.head_commit.message, 'only:') || contains(github.event.head_commit.message, '[desktop]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:

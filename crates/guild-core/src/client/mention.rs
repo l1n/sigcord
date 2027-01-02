@@ -60,9 +60,9 @@ impl Client {
             .into_iter()
             .map(|name| {
                 let (kind, color, detail) = match name.as_str() {
-                    "everyone" => (MentionKind::Everyone, None, "Notify everyone in this channel"),
-                    "here" => (MentionKind::Here, None, "Notify everyone here"),
-                    _ => (MentionKind::Role, m.roles.iter().find(|r| r.name == name).map(|r| r.color).filter(|c| *c != 0), "Notify this role"),
+                    "everyone" => (MentionKind::Everyone, None, tr!("Notify everyone in this channel", in "beside @everyone in the list of whom to mention")),
+                    "here" => (MentionKind::Here, None, tr!("Notify everyone here", in "beside @here in the list of whom to mention")),
+                    _ => (MentionKind::Role, m.roles.iter().find(|r| r.name == name).map(|r| r.color).filter(|c| *c != 0), tr!("Notify this role", in "beside a role in the list of whom to mention")),
                 };
                 MentionCandidate { kind, aci: String::new(), name, color, detail: detail.into() }
             })

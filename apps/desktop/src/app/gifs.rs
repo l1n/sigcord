@@ -8,6 +8,8 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use guild_core::gif_words;
 use guild_core::gifsearch::FoundGif;
 use guild_core::views::GifView;
+use crate::outcome;
+use guild_core::chat_pages::gifs::{self as pages, WORDS as W};
 
 /// How long typing rests before we search.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -44,7 +46,7 @@ impl GifSearch {
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_gifs));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_gifs.text()));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => this.gif_typed(cx),
             InputEvent::PressEnter { .. } => {
@@ -55,14 +57,6 @@ impl GifSearch {
         })
         .detach();
         GifSearch { on_search: false, query, results: vec![], shown_for: None, loading: false, done: false, error: None, seq: 0, previews: HashMap::new(), saved: HashSet::new(), scroll: ScrollHandle::new() }
-    }
-}
-
-/// Core's reason, without what kind of error it was.
-fn sentence(e: &guild_core::ClientError) -> String {
-    match e {
-        guild_core::ClientError::Invalid(why) => guild_core::lang::sentence(why),
-        other => guild_core::lang::sentence(&other.to_string()),
     }
 }
 
@@ -120,7 +114,7 @@ impl GuildApp {
                     .when(!saved, |d| d.shows_over(group.clone()))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon(if saved { "star-fill" } else { "star" }, px(16.)).text_color(if saved { rgb(0xf0b232) } else { t::text_strong() }))
-                    .says_tip(if saved { gif_words::SAVED } else { gif_words::SAVE })
+                    .says_tip(if saved { gif_words::SAVED.text() } else { gif_words::SAVE.text() })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.save_gif(r.clone(), ai, k.clone(), cx)
@@ -135,13 +129,11 @@ impl GuildApp {
         cx.spawn(async move |this, cx| {
             let res = h.await;
             let _ = this.update(cx, |this, cx| {
-                match res {
-                    Ok(Ok(_)) => {
+                match outcome::after(W.not_saved.text(), res) {
+                    Ok(_) => {
                         this.gifs_saved.insert(key);
                     }
-                    Ok(Err(guild_core::ClientError::Invalid(why))) => this.notify_error(format!("Couldn't save it: {why}."), cx),
-                    Ok(Err(e)) => this.notify_error(format!("Couldn't save it: {e}"), cx),
-                    Err(e) => this.notify_error(format!("Couldn't save it: {e}"), cx),
+                    Err(why) => this.notify_error(why, cx),
                 }
                 cx.notify()
             });
@@ -160,7 +152,7 @@ impl GuildApp {
 
     fn remove_gif(&mut self, id: String, cx: &mut Context<Self>) {
         if let Err(e) = self.client.remove_gif(&id) {
-            self.notify_error(format!("Couldn't remove it: {e}"), cx);
+            self.notify_error(outcome::because(W.not_removed.text(), &e), cx);
         }
         cx.notify();
     }
@@ -211,11 +203,11 @@ impl GuildApp {
             .flex()
             .items_center()
             .gap_1()
-            .child(tab("gif-tab-favourites", "star", gif_words::FAVOURITES, !on_search).on_click(cx.listener(|this, _, _, cx| {
+            .child(tab("gif-tab-favourites", "star", gif_words::FAVOURITES.text(), !on_search).on_click(cx.listener(|this, _, _, cx| {
                 this.gif.on_search = false;
                 cx.notify()
             })))
-            .child(tab("gif-tab-search", "search", "Search", on_search).on_click(cx.listener(|this, _, window, cx| {
+            .child(tab("gif-tab-search", "search", W.search_tab.text(), on_search).on_click(cx.listener(|this, _, window, cx| {
                 this.gif.on_search = true;
                 this.gif.query.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify()
@@ -237,7 +229,7 @@ impl GuildApp {
     fn render_gif_favourites(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let gifs = self.client.gifs();
         let mut grid = div().id("gif-grid").h(self.list_height(372., 130.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().gap_2().content_start();
-        grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(gif_words::FAVOURITES.to_uppercase()));
+        grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(gif_words::FAVOURITES.text())));
         if gifs.is_empty() {
             grid = grid.child(
                 div()
@@ -250,7 +242,7 @@ impl GuildApp {
                     .gap_2()
                     .child(tw::icon("star", px(32.)).text_color(t::faint()))
                     // Core's words, the phone's too (its own way to save).
-                    .child(div().text_sm().text_color(t::text()).words(gif_words::NONE_YET))
+                    .child(div().text_sm().text_color(t::text()).words(gif_words::NONE_YET.text()))
                     .child(div().text_xs().text_color(t::muted()).text_center().child(gif_words::none_yet_note(false))),
             );
         }
@@ -291,13 +283,13 @@ impl GuildApp {
                             .shows_over(group)
                             .hover(|s| s.bg(t::danger()))
                             .child(tw::icon("star-off", px(14.)).text_color(t::on_fill()))
-                            .says_tip(gif_words::REMOVE)
+                            .says_tip(gif_words::REMOVE.text())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.remove_gif(remove_id.clone(), cx)
                             })),
                     )
-                    .says_tip("Send")
+                    .says_tip(W.send.text())
                     .on_click(cx.listener(move |this, _, _, cx| this.send_gif(send_id.clone(), cx))),
             );
         }
@@ -318,14 +310,14 @@ impl GuildApp {
                 .gap_2()
                 .child(tw::icon("search", px(36.)).text_color(t::faint()))
                 // Core's words, the phone's too.
-                .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(gif_words::SEARCH_OFF))
-                .child(div().text_sm().text_color(t::muted()).text_center().words(gif_words::SEARCH_OFF_NOTE))
-                .child(div().pt_1().child(Button::new("gif-open-settings").primary().small().label(gif_words::OPEN_SETTINGS).on_click(cx.listener(|this, _, window, cx| {
+                .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(gif_words::SEARCH_OFF.text()))
+                .child(div().text_sm().text_color(t::muted()).text_center().words(gif_words::SEARCH_OFF_NOTE.text()))
+                .child(div().pt_1().child(Button::new("gif-open-settings").primary().small().label(gif_words::OPEN_SETTINGS.text()).on_click(cx.listener(|this, _, window, cx| {
                     this.composer_picker = None;
                     cx.notify();
                     super::safety::open_user_settings(cx.entity(), window, cx);
                 }))))
-                .child(div().pt_2().text_xs().text_color(t::faint()).text_center().words("Searches go straight to GIPHY, which sees your IP address and what you search for."))
+                .child(div().pt_2().text_xs().text_color(t::faint()).text_center().words(W.privacy.text()))
                 .into_any_element();
         }
         // Trending until someone searches.
@@ -345,8 +337,8 @@ impl GuildApp {
             .child(tw::icon("search", px(14.)).text_color(t::faint()))
             .child(div().flex_1().child(Input::new(&self.gif.query).appearance(false)));
         let label = match &self.gif.shown_for {
-            Some(s) if !s.is_empty() => format!("RESULTS FOR \"{}\"", s.to_uppercase()),
-            _ => "TRENDING".to_string(),
+            Some(s) if !s.is_empty() => pages::results(s),
+            _ => guild_core::lang::capitals(guild_core::gif_words::TRENDING.text()).into(),
         };
         let mut grid = div()
             .id("gif-search-grid")
@@ -376,15 +368,15 @@ impl GuildApp {
                     .gap_2()
                     .child(tw::icon("circle-alert", px(28.)).text_color(t::faint()))
                     .child(div().text_sm().text_color(t::danger_text()).text_center().words(e))
-                    .child(Button::new("gif-retry").small().label("Try Again").on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("gif-retry").small().label(W.try_again.text()).on_click(cx.listener(|this, _, _, cx| {
                         this.gif.seq += 1;
                         this.gif_fetch(true, cx)
                     }))),
             );
         } else if self.gif.results.is_empty() && self.gif.loading {
-            grid = grid.child(div().py_8().flex().justify_center().gap_2().text_sm().text_color(t::muted()).child(crate::invites::spinner()).words("Searching…"));
+            grid = grid.child(div().py_8().flex().justify_center().gap_2().text_sm().text_color(t::muted()).child(crate::invites::spinner()).words(W.searching.text()));
         } else if self.gif.results.is_empty() && self.gif.shown_for.is_some() {
-            grid = grid.child(div().py_8().flex().flex_col().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("search-x", px(28.)).text_color(t::faint())).words("No GIFs found. Try another word."));
+            grid = grid.child(div().py_8().flex().flex_col().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("search-x", px(28.)).text_color(t::faint())).words(W.none.text()));
         } else {
             let results = self.gif.results.clone();
             let mut row = div().flex().items_start().gap_2();
@@ -409,7 +401,7 @@ impl GuildApp {
             .child(grid)
             .child(
                 // GIPHY's terms ask for the attribution.
-                div().px_3().py_1p5().border_t_1().border_color(t::border()).flex().justify_end().text_xs().text_color(t::faint()).words("Powered by GIPHY"),
+                div().px_3().py_1p5().border_t_1().border_color(t::border()).flex().justify_end().text_xs().text_color(t::faint()).words(W.powered.text()),
             )
             .into_any_element()
     }
@@ -455,13 +447,13 @@ impl GuildApp {
                     .when(!saved, |d| d.shows_over(group))
                     .hover(|s| s.bg(rgba(0x000000f0)))
                     .child(tw::icon(if saved { "star-fill" } else { "star" }, px(14.)).text_color(if saved { rgb(0xf0b232) } else { t::on_fill() }))
-                    .says_tip(if saved { gif_words::SAVED } else { gif_words::SAVE })
+                    .says_tip(if saved { gif_words::SAVED.text() } else { gif_words::SAVE.text() })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.save_found_gif(save.clone(), cx)
                     })),
             )
-            .says_tip(if g.title.trim().is_empty() { "Send".to_string() } else { format!("Send \u{201c}{}\u{201d}", g.title.trim()) })
+            .says_tip(pages::send_named(&g.title))
             .on_click(cx.listener(move |this, _, _, cx| this.send_found_gif(send.clone(), cx)))
             .into_any_element()
     }
@@ -542,8 +534,8 @@ impl GuildApp {
                         }
                         this.gif.shown_for = Some(q);
                     }
-                    Ok(Err(e)) => this.gif.error = Some(sentence(&e)),
-                    Err(e) => this.gif.error = Some(e.to_string()),
+                    Ok(Err(e)) => this.gif.error = Some(outcome::why(&e)),
+                    Err(e) => this.gif.error = Some(outcome::broke_off(&e)),
                 }
                 cx.notify()
             });
@@ -571,12 +563,11 @@ impl GuildApp {
         cx.spawn(async move |this, cx| {
             let res = h.await;
             let _ = this.update(cx, |this, cx| {
-                match res {
-                    Ok(Ok(_)) => {
+                match outcome::after(W.not_saved.text(), res) {
+                    Ok(_) => {
                         this.gif.saved.insert(id);
                     }
-                    Ok(Err(e)) => this.notify_error(format!("Couldn't save it: {}", sentence(&e)), cx),
-                    Err(e) => this.notify_error(format!("Couldn't save it: {e}"), cx),
+                    Err(why) => this.notify_error(why, cx),
                 }
                 cx.notify()
             });
@@ -646,6 +637,7 @@ impl GuildApp {
     pub fn debug_gif_settings(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer_picker = None;
         let form = super::safety::open_user_settings(cx.entity(), window, cx);
+        form.read(cx).scroll.scroll_to_item(super::safety::GIFS);
         let key = key.to_string();
         form.update(cx, |f, cx| f.gif.update(cx, |g, cx| g.key.update(cx, |s, cx| s.set_value(key, window, cx))));
     }
@@ -663,7 +655,7 @@ pub struct GifKeySettings {
 impl GifKeySettings {
     /// Made while the app is mid-update (opened from it): don't read it here.
     pub fn new(app: Entity<GuildApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Your GIPHY API key"));
+        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(W.key.text()));
         cx.observe(&key, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(&key, window, |g, key, ev: &InputEvent, w, cx| {
             if crate::forms::entered(key, ev, cx) {
@@ -689,9 +681,9 @@ impl GifKeySettings {
             Ok(()) => {
                 self.key.update(cx, |s, cx| s.set_value("", window, cx));
                 self.app.update(cx, |a, cx| a.gif_key_changed(cx));
-                (if on { "Saved. GIF search is on." } else { "Removed. GIF search is off." }.to_string(), false)
+                (if on { W.is_on } else { W.is_off }.to_string(), false)
             }
-            Err(e) => (sentence(&e), true),
+            Err(e) => (outcome::why(&e), true),
         });
         cx.notify();
     }
@@ -705,44 +697,39 @@ impl Render for GifKeySettings {
             .flex()
             .flex_col()
             .pb_4()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("GIF SEARCH"))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.heading.text()))
             .child(
                 div()
                     .pt_1()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_color(t::text_strong()).words("Search GIFs with GIPHY"))
+                    .child(div().text_color(t::text_strong()).words(W.title.text()))
                     .child(
                         div()
                             .px_1p5()
                             .rounded(px(4.))
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
-                            .when(on, |d| d.bg(t::green_tint()).text_color(t::green()).words("ON"))
-                            .when(!on, |d| d.bg(t::hover_strong()).text_color(t::muted()).words("OFF")),
+                            .when(on, |d| d.bg(t::green_tint()).text_color(t::green()).words(W.on_mark.text()))
+                            .when(!on, |d| d.bg(t::hover_strong()).text_color(t::muted()).words(W.off_mark.text())),
                     )
-                    .when(on && typed.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).words("A key is saved; paste a new one to replace it.")))
+                    .when(on && typed.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).words(W.replace.text())))
             )
             .child(
-                div()
-                    .pt_0p5()
-                    .flex()
-                    .flex_wrap()
-                    .text_sm()
-                    .text_color(t::muted())
-                    .words("It uses your own free GIPHY API key, from\u{a0}")
-                    .child(
-                        div()
-                            .id("giphy-dev-link")
-                            .text_color(t::link())
-                            .cursor_pointer()
-                            .hover(|s| s.underline())
-                            .child("developers.giphy.com")
-                            .says("developers.giphy.com")
-                            .on_click(|_, _, cx| cx.open_url("https://developers.giphy.com/")),
-                    )
-                    .child("."),
+                // Word by word, so the lines break around the link.
+                div().pt_0p5().flex().flex_wrap().text_sm().text_color(t::muted()).children(guild_core::lang::Line::marked(&pages::about()).0.into_iter().flat_map(|part| match part.bold {
+                    true => vec![div()
+                        .id("giphy-dev-link")
+                        .text_color(t::link())
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .child(pages::SITE)
+                        .says(pages::SITE)
+                        .on_click(|_, _, cx| cx.open_url("https://developers.giphy.com/"))
+                        .into_any_element()],
+                    false => part.text.split_inclusive(' ').map(|word| div().child(SharedString::from(word.replace(' ', "\u{a0}"))).into_any_element()).collect(),
+                })),
             )
             .child(
                 div()
@@ -750,13 +737,11 @@ impl Render for GifKeySettings {
                     .flex()
                     .gap_2()
                     .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.key).mask_toggle()))
-                    .child(Button::new("gif-key-save").primary().label("Save").disabled(typed.is_empty()).on_click(cx.listener(|g, _, w, cx| g.save(w, cx))))
-                    .when(on, |d| d.child(Button::new("gif-key-remove").ghost().label("Remove").on_click(cx.listener(|g, _, w, cx| g.set(None, w, cx))))),
+                    .child(Button::new("gif-key-save").primary().label(guild_core::button_words::SAVE.text()).disabled(typed.is_empty()).on_click(cx.listener(|g, _, w, cx| g.save(w, cx))))
+                    .when(on, |d| d.child(Button::new("gif-key-remove").ghost().label(W.remove_key.text()).on_click(cx.listener(|g, _, w, cx| g.set(None, w, cx))))),
             )
             .children(self.said.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).words(text.clone())))
-            .child(div().pt_1p5().text_xs().text_color(t::faint()).child(
-                "Searches go straight to GIPHY, which sees your IP address and what you search for. Signal's apps send them through Signal's proxy instead.",
-            ))
+            .child(div().pt_1p5().text_xs().text_color(t::faint()).child(SharedString::from(pages::privacy_whole())))
     }
 }
 

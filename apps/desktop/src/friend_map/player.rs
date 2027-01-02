@@ -182,7 +182,7 @@ impl MapScreen {
                     .child(button("map-play-pause", if paused { "play" } else { "pause" }).says(if paused { "Play" } else { "Pause" }).on_click(cx.listener(move |s, _, _, cx| s.pause(!paused, cx))))
                     .child(button("map-play-on", "chevron-right").says("Next").on_click(cx.listener(|s, _, _, cx| s.play_step(1, cx))))
             })
-            .child(button("map-play-close", "x").says_tip(WORDS.close).on_click(cx.listener(|s, _, _, cx| {
+            .child(button("map-play-close", "x").says_tip(WORDS.close.text()).on_click(cx.listener(|s, _, _, cx| {
                 s.stop_playing(cx);
             })));
         let words = match view.items.get(at) {

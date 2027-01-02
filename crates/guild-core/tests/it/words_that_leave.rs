@@ -10,10 +10,11 @@
 //! no other test hears of it.
 
 use guild_core::activity::ActivityDef;
-use guild_core::backend::{Backend, BackendEvent, OutgoingMessage};
+use guild_core::backend::{Backend, BackendEvent, OutgoingMessage, StickerUpload};
 use guild_core::client::{ChannelEdit, Client, ClientOptions, EventSpec, NewEmoji};
 use guild_core::control::{self, ReactionEmoji, Reassembler};
-use guild_core::friend_map::places::PlaceKind;
+use guild_core::friend_map::gates::{Instead, Spot};
+use guild_core::friend_map::places::{PlaceKind, PICKED};
 use guild_core::friend_map::trip::TripDest;
 use guild_core::friend_map::{Fix, Share, ShareMode};
 use guild_core::ids::*;
@@ -21,9 +22,11 @@ use guild_core::manifest::*;
 use guild_core::mock::{MockBackend, MockNetwork};
 use guild_core::my_profile::ProfileEdit;
 use guild_core::new_group::{new_key, NewGroupAsk};
+use guild_core::options::{CommandOption, OptionKind};
 use guild_core::presence::PresenceState;
 use guild_core::report::{Action, Reason};
 use guild_core::stories::{StoryRef, TextStory, MY_STORY};
+use guild_core::views::sticker_pack::PackAction;
 use guild_core::{lang, scheduled, share_contact, stories};
 use std::collections::BTreeMap;
 use std::io::Read as _;
@@ -233,6 +236,10 @@ async fn one_of_each(letters: &[char]) {
     ada.set_interested(&sid, &event, true).await.unwrap();
     you.cancel_event(&sid, &event, false).await.unwrap();
     let pack = you.upload_emoji(&sid, vec![NewEmoji { name: "owl".into(), image: png(), fallback: "🦉".into() }]).await.unwrap();
+    // A sticker pack nobody gave a name, for everyone here: it gets ours.
+    let nameless = ada_b.upload_sticker_pack(StickerUpload { title: String::new(), author: String::new(), stickers: vec![(png(), "🌙".into())], cover: None }).await.unwrap();
+    you.act_on_sticker_pack(&nameless, PackAction::AddToServer, Some(&sid)).await.unwrap();
+    assert!(you.manifest(&sid).unwrap().sticker_packs.iter().any(|p| p.pack == nameless && p.title == "Sticker pack"));
     you.timeout_member(&sid, &bob, Some(now_ms() + HOUR)).await.unwrap();
     you.timeout_member(&sid, &bob, None).await.unwrap();
 
@@ -297,9 +304,23 @@ async fn one_of_each(letters: &[char]) {
     you.schedule(&general, later, now_ms() + HOUR).await.unwrap();
 
     // ------------------------------------------------- bots and the web
-    ada.register_command_list(&sid, &her, vec![SlashCommand { name: "moon".into(), description: "Tonight's moon".into(), usage: "<city>".into(), bot: her.clone(), ..Default::default() }]).await.unwrap();
+    let moon = SlashCommand { name: "moon".into(), description: "Tonight's moon".into(), usage: "<city>".into(), bot: her.clone(), ..Default::default() };
+    let days = CommandOption { name: "days".into(), kind: OptionKind::Integer, required: true, ..Default::default() };
+    let tide = SlashCommand { name: "tide".into(), description: "The next tides".into(), options: vec![days], bot: her.clone(), ..Default::default() };
+    ada.register_command_list(&sid, &her, vec![moon, tide]).await.unwrap();
     until("the command is there", || !you.commands(&sid, "moon").is_empty()).await;
     you.run_command(&general, "/moon Oslo", None, false).await.unwrap();
+    // Used wrongly, and a bot says so: in its answer, whoever reads it.
+    let mut used = ada.interactions();
+    bo_b.send(&general, typed("/tide many")).await.unwrap();
+    let wrong_use = loop {
+        let i = tokio::time::timeout(Duration::from_secs(20), used.recv()).await.unwrap().unwrap();
+        if i.command == "tide" {
+            break i;
+        }
+    };
+    assert!(!wrong_use.invalid.is_empty(), "{wrong_use:?}");
+    ada.reply_privately(&wrong_use, &format!("⚠️ {}", wrong_use.invalid)).await.unwrap();
     ada.post_app_listing(&general, "Tonight's sky", &["moon".into()]).await.unwrap();
     ada.set_activities(vec![ActivityDef { name: "Chess".into(), url: "https://chess.example.org/".into() }]).unwrap();
     ada.host_webhooks("https://hooks.example.org/").await.unwrap();
@@ -342,6 +363,14 @@ async fn one_of_each(letters: &[char]) {
     you.map_fix(fix(37.8020)).await;
     ada.map_fix(fix(37.8100)).await;
     until("each sees the other", || ada.map_view().friends.iter().any(|f| f.aci == us && f.lat.is_some()) && you.map_view().friends.iter().any(|f| f.aci == her && f.lat.is_some())).await;
+    // To a spot picked on the map, then to one kept from her ("somewhere"),
+    // protected without a name ("A spot").
+    let to = |lat| TripDest::Place { name: PICKED.into(), lat, lon: -122.45 };
+    you.map_start_trip(to(37.75), [her.clone()].into()).await.unwrap();
+    until("Ada hears of the spot", || ada.map_view().friends.iter().any(|f| f.trip.as_ref().is_some_and(|t| t.n == PICKED))).await;
+    you.map_area(&Spot::New { name: String::new(), lat: 37.6, lon: -122.45 }, None, Some(Instead::Approximate)).await.unwrap();
+    you.map_start_trip(to(37.6), [her.clone()].into()).await.unwrap();
+    until("Ada hears of somewhere", || ada.map_view().friends.iter().any(|f| f.trip.as_ref().is_some_and(|t| t.n == "somewhere"))).await;
     you.map_start_trip(TripDest::Friend { aci: her.clone(), name: "Ada".into() }, [her.clone()].into()).await.unwrap();
     you.map_buzz(&her).await.unwrap();
 

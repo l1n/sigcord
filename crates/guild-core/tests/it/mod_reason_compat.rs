@@ -23,7 +23,7 @@ use crate::support::*;
 /// event that carries it, copied from crates/guild-core-base/src/delta.rs and
 /// control.rs as they were (main at 9dc97a4), with the chain id it checks.
 /// Like every type there, no `deny_unknown_fields`.
-mod old {
+pub(crate) mod old {
     use guild_core::delta::Header;
     use guild_core::ids::*;
     use guild_core::manifest::*;
@@ -34,6 +34,15 @@ mod old {
     #[serde(rename_all = "snake_case", tag = "type")]
     pub enum ControlEvent {
         Delta { delta: ManifestDelta },
+    }
+
+    /// Without the list of channels it has since.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Bridge {
+        pub id: String,
+        pub name: String,
+        pub host: Aci,
+        pub created_by: Aci,
     }
 
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +164,7 @@ fn opts() -> ClientOptions {
 
 /// The control group's messages, as Signal carried them: each control
 /// event's bodies, in order.
-fn control_events(net: &MockNetwork, control: &GroupId, from: &Aci) -> Vec<Vec<String>> {
+pub(crate) fn control_events(net: &MockNetwork, control: &GroupId, from: &Aci) -> Vec<Vec<String>> {
     let mut out: Vec<(String, Vec<String>)> = vec![];
     for (g, author, body) in net.log() {
         if &g != control || &author != from || !control::is_control_body(&body) {
@@ -209,7 +218,8 @@ async fn a_change_with_a_reason_verifies_on_an_older_app() {
     // And the audit log here has them.
     let log = ada.audit_log(sid.as_str());
     let ban = log.iter().find(|r| r.kind == "member_ban").unwrap();
-    assert_eq!((ban.reason.as_str(), ban.reason_label.as_str()), ("spamming invite links", ": spamming invite links"));
+    assert_eq!(ban.reason, "spamming invite links");
+    assert!(ban.line.plain().ends_with(": spamming invite links"), "{:?}", ban.line);
 }
 
 /// Changes an app from before reasons made (a kick, a ban, a timeout)
@@ -234,7 +244,7 @@ fn changes_from_before_reasons_still_read_and_verify() {
         cur.validate_update(&next, &delta.updated_by).unwrap();
         assert_eq!(next.reason.0, None);
         for r in guild_core::audit::describe(&cur, &next, &|a| a.0.clone()) {
-            assert!(r.reason.is_empty() && guild_core::mod_reason::audit_words(&r.reason).is_empty());
+            assert!(r.reason.is_empty());
             kinds.push(r.kind);
         }
         cur = next;

@@ -33,13 +33,15 @@
 //! color_editor {draft}      → Editor (guild_core::chat_style::custom)
 //! readable_ink {ink, ground} → ink, as it's readable there (a role's
 //!                             colour on a wallpaper)
+//! mark_ink {ink, ground | theme} → ink, as a service's mark stands out in it
+//!                             on a wallpaper, or the theme's own pane
 //! ```
 
 use crate::Session;
 use base64::Engine as _;
 use guild_core::chat_style::custom::{editor, Draft};
 use guild_core::chat_style::deep::Depth;
-use guild_core::chat_style::ink::{readable, Ground, Theme};
+use guild_core::chat_style::ink::{mark_ink, plain_ground, readable, Ground, Theme};
 use guild_core::chat_style::page::{self, SwitchId};
 use guild_core::chat_style::{Color, Paper, Place, Reset};
 use guild_core::client::group_id;
@@ -129,15 +131,29 @@ enum Req {
     ChatStyleWords,
     ColorEditor { draft: Draft },
     ReadableInk { ink: u32, ground: Ground },
+    MarkInk {
+        ink: u32,
+        #[serde(flatten)]
+        on: On,
+    },
 }
 
-pub(crate) const METHODS: [&str; 3] = ["chat_style_words", "color_editor", "readable_ink"];
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum On {
+    Ground(Ground),
+    Theme(Theme),
+}
+
+pub(crate) const METHODS: [&str; 4] = ["chat_style_words", "color_editor", "readable_ink", "mark_ink"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
         Req::ChatStyleWords => json!(page::words()),
         Req::ColorEditor { draft } => json!(editor(&draft)),
         Req::ReadableInk { ink, ground } => json!(readable(ink, ground)),
+        Req::MarkInk { ink, on: On::Ground(g) } => json!(mark_ink(ink, g)),
+        Req::MarkInk { ink, on: On::Theme(t) } => json!(mark_ink(ink, plain_ground(&t))),
     })
 }
 
@@ -229,9 +245,9 @@ mod tests {
         let ask = |req: Value| -> Value { serde_json::from_str(&crate::pure::pure(&req.to_string())).unwrap() };
         assert_eq!(ask(json!({"method": "chat_style_words"}))["ok"]["title"], "Chat color & wallpaper");
         assert_eq!(ask(json!({"method": "readable_ink", "ink": 0xffffff, "ground": {"worst": 0x303030, "dark": true, "high": false}}))["ok"], 0xffffff);
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+        let dir = format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap());
         for m in super::METHODS {
-            assert!(std::path::Path::new(dir).join(format!("{m}.json")).exists(), "{m} has no vectors");
+            assert!(std::path::Path::new(&dir).join(format!("{m}.json")).exists(), "{m} has no vectors");
         }
     }
 }

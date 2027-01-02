@@ -120,6 +120,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         }
         Req::DemoChat { group } => {
             let d = s.demo.lock().unwrap();
+            // Not translated: the demo.
             let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has other worlds"))?;
             json!(guild_core::demo::chats::same_chat(c, &d.last_places, &group_id(&group)?).map(|g| g.to_base64()))
         }
@@ -131,6 +132,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         }
         Req::DemoSendTrouble { plan, uploads } => {
             let d = s.demo.lock().unwrap();
+            // Not translated: the demo.
             let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo can make sends fail"))?;
             let plan: Vec<_> = plan.into_iter().take(20).map(|(ms, fail)| (Duration::from_millis(ms.min(60_000)), fail)).collect();
             d.network.trouble_sends(&d.you.me(), &plan);

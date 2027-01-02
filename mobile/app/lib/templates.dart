@@ -8,9 +8,13 @@ import 'package:flutter/services.dart';
 
 import 'attachments.dart';
 import 'copied.dart';
+import 'fit_title.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
+
+/// A word of these screens, asked of core (guild_core::server_words::template).
+String _w(String key) => Pure.serverWords('template')[key] as String;
 
 /// This server's template, to share or copy.
 Future<void> showTemplate(BuildContext context, GuildStore store) async {
@@ -24,22 +28,18 @@ Future<void> showTemplate(BuildContext context, GuildStore store) async {
   if (!context.mounted) return;
   await Navigator.of(context).push(MaterialPageRoute(
     builder: (ctx) => Scaffold(
-      appBar: AppBar(title: const Text('Server template'), actions: [
+      appBar: AppBar(title: FitTitle(Pure.page('template')), actions: [
         IconButton(
-          tooltip: 'Copy',
+          tooltip: _w('copy'),
           icon: const Icon(Icons.copy_rounded),
-          onPressed: () => copyText(json, 'Template copied.', store.showNotice, what: Copying.text),
+          onPressed: () => copyText(json, _w('copied_notice'), store.showNotice, what: Copying.text),
         ),
-        IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded), onPressed: () => NativeFiles.shareText(json)),
+        IconButton(tooltip: _w('share'), icon: const Icon(Icons.share_rounded), onPressed: () => NativeFiles.shareText(json)),
       ]),
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Text(
-            'Channels, categories, roles and settings, without people or messages. Anyone can make a server laid out '
-            'like this one from it.',
-            style: TextStyle(color: Palette.muted),
-          ),
+          child: Text(_w('intro'), style: TextStyle(color: Palette.muted)),
         ),
         Expanded(
           child: Container(
@@ -58,7 +58,7 @@ Future<void> showTemplate(BuildContext context, GuildStore store) async {
             child: FilledButton.icon(
               onPressed: () => NativeFiles.shareText(json),
               icon: const Icon(Icons.share_rounded),
-              label: const Text('Share template'),
+              label: Text(_w('share')),
             ),
           ),
         ),
@@ -104,6 +104,12 @@ class _CreateFromTemplateScreenState extends State<CreateFromTemplateScreen> {
     }
   }
 
+  /// Another template: what went wrong with the last one isn't about it.
+  void _changed(VoidCallback change) => setState(() {
+        change();
+        error = null;
+      });
+
   Widget _preview(Json p) {
     final problem = p['error'] as String?;
     return Padding(
@@ -113,7 +119,7 @@ class _CreateFromTemplateScreenState extends State<CreateFromTemplateScreen> {
             size: 16, color: problem == null ? Palette.green : Palette.danger),
         const SizedBox(width: 6),
         Expanded(
-          child: Text(problem ?? '${p['name']} — ${p['summary']}',
+          child: Text(problem ?? p['line'] as String? ?? '',
               style: TextStyle(fontSize: 12.5, color: problem == null ? Palette.green : Palette.danger)),
         ),
       ]),
@@ -121,52 +127,56 @@ class _CreateFromTemplateScreenState extends State<CreateFromTemplateScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Server from a template')),
-        body: AbsorbPointer(
-          absorbing: busy,
-          child: ListView(padding: const EdgeInsets.all(16), children: [
-            Text('Paste a template someone shared. The new server is yours, with none of their people or messages.',
-                style: TextStyle(color: Palette.muted)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: template,
-              minLines: 6,
-              maxLines: 12,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-              decoration: InputDecoration(
-                labelText: 'Template',
-                alignLabelWithHint: true,
-                errorText: error,
-                errorMaxLines: 4,
-                suffixIcon: IconButton(
-                  tooltip: 'Paste',
-                  icon: const Icon(Icons.content_paste_rounded),
-                  onPressed: () async {
-                    final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-                    if (t != null) setState(() => template.text = t);
-                  },
-                ),
+  Widget build(BuildContext context) {
+    // Core reads it first, as the desktop does: what it makes, or why it can't.
+    final read = template.text.trim().isEmpty ? null : Pure.templatePreview(template.text);
+    return Scaffold(
+      appBar: AppBar(title: FitTitle(_w('create_title'))),
+      body: AbsorbPointer(
+        absorbing: busy,
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          Text(Pure.sentences([_w('empty_hint_phone'), _w('create_intro')]),
+              style: TextStyle(color: Palette.muted)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: template,
+            minLines: 6,
+            maxLines: 12,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            decoration: InputDecoration(
+              labelText: _w('template'),
+              alignLabelWithHint: true,
+              errorText: error,
+              errorMaxLines: 4,
+              suffixIcon: IconButton(
+                tooltip: _w('paste'),
+                icon: const Icon(Icons.content_paste_rounded),
+                onPressed: () async {
+                  final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+                  if (t != null) _changed(() => template.text = t);
+                },
               ),
-              onChanged: (_) => setState(() {}),
             ),
-            // Core reads it first, as the desktop does: what it makes, or why it can't.
-            if (template.text.trim().isNotEmpty) _preview(Pure.templatePreview(template.text)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: 'Server name', helperText: 'Empty keeps the template’s name'),
-            ),
-            const SizedBox(height: 20),
-            if (busy)
-              Column(children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 12),
-                Text('Making a Signal group for each channel…', style: TextStyle(color: Palette.muted)),
-              ])
-            else
-              FilledButton(onPressed: template.text.trim().isEmpty ? null : _create, child: const Text('Create server')),
-          ]),
-        ),
-      );
+            onChanged: (_) => _changed(() {}),
+          ),
+          if (read != null) _preview(read),
+          const SizedBox(height: 12),
+          TextField(
+            controller: name,
+            decoration: InputDecoration(labelText: Pure.serverWords('overview')['name'] as String, helperText: _w('name_note'), helperMaxLines: 3),
+          ),
+          const SizedBox(height: 20),
+          if (busy)
+            Column(children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 12),
+              Text(_w('creating_each'), textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+            ])
+          else
+            // One that can't be read says why over there, and only there.
+            FilledButton(onPressed: read == null || read['error'] != null ? null : _create, child: Text(_w('create'))),
+        ]),
+      ),
+    );
+  }
 }

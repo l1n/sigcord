@@ -24,6 +24,7 @@ import 'expressions.dart' show StickerChoice;
 import 'sticker_panel.dart' show stickerSeg;
 import 'store.dart';
 import 'theme.dart';
+import 'pure.dart';
 
 /// A picker cell's width, as the picker's grid.
 const _cellExtent = 84.0;
@@ -118,7 +119,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
   }
 
   // "Copied" on the button where the system doesn't say it (copied.dart).
-  Future<void> _copy(String link) => copyText(link, 'Copied', (_) {
+  Future<void> _copy(String link) => copyText(link, Pure.chat('stickers', 'copied'), (_) {
         if (!mounted) return;
         _copiedTimer?.cancel();
         setState(() => copied = true);
@@ -184,7 +185,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
             ],
           ]),
         ),
-        if (link != null) IconButton(tooltip: 'Share', icon: Icon(Icons.share_outlined, color: Palette.muted), onPressed: () => NativeFiles.shareText(link)),
+        if (link != null) IconButton(tooltip: Pure.chat('stickers', 'share'), icon: Icon(Icons.share_outlined, color: Palette.muted), onPressed: () => NativeFiles.shareText(link)),
       ]),
     );
   }
@@ -194,7 +195,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(why, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
           const SizedBox(height: 10),
-          OutlinedButton(onPressed: _load, child: const Text('Try again')),
+          OutlinedButton(onPressed: _load, child: Text(Pure.chat('stickers', 'try_again'))),
         ]),
       );
 
@@ -230,7 +231,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
           child: Semantics(
             image: true,
             selected: on,
-            label: 'Sticker ${st['fallback'] ?? ''}',
+            label: Pure.chatLine('sticker', {'emoji': st['fallback'] ?? ''}),
             child: PackImage(
               store: store,
               packId: st['pack_id'] as String,
@@ -256,7 +257,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
           TextButton.icon(
             onPressed: () => _copy(link),
             icon: Icon(copied ? Icons.check_rounded : Icons.link_rounded, size: 18),
-            label: Text(copied ? 'Copied' : 'Copy link'),
+            label: Text(copied ? Pure.chat('stickers', 'copied') : Pure.chat('stickers', 'copy_link')),
           ),
         for (final i in _ids)
           TextButton.icon(

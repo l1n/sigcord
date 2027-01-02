@@ -7,6 +7,7 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/discover.dart' show ListingCard;
 import 'package:signal_guilds/invites.dart' show JoinRequestsScreen, JoinServerScreen;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
@@ -105,7 +106,7 @@ void main() {
     await tester.pumpWidget(_app(JoinServerScreen(store: store, url: 'https://signal.group/#abc')));
     await tester.pumpAndSettle();
     expect(find.text('3 members · Signal group · An admin approves new members'), findsOneWidget);
-    await tester.tap(find.text('Ask to join'));
+    await tester.tap(find.text('Ask to Join'));
     await tester.pumpAndSettle();
     expect(find.text("Asked to join. You'll be in once an admin lets you in."), findsOneWidget);
 
@@ -114,5 +115,34 @@ void main() {
     await tester.pumpWidget(_app(JoinServerScreen(key: const ValueKey(2), store: store, url: 'https://signal.group/#abc')));
     await tester.pumpAndSettle();
     expect(find.text("You're in. It shows with your chats."), findsOneWidget);
+  });
+
+  testWidgets("Discover: back from asking, a server's card says so, and looks again next time", (tester) async {
+    final guild = _Guild();
+    final store = _Store(guild);
+    Json preview({bool requested = false, bool joined = false}) =>
+        {'title': 'Book club', 'member_count': 3, 'server': true, 'approval': true, 'requested': requested, 'joined': joined};
+    const url = 'https://signal.group/#discover-card';
+    Widget card(int opened) => _app(Scaffold(
+        body: ListingCard(key: ValueKey(opened), store: store, listing: const {'url': url, 'name': 'Book club', 'directory': 'Owls', 'channel': 'servers'})));
+    guild.answers['preview_invite'] = (_) => preview();
+    guild.answers['join_by_link'] = (_) => preview(requested: true);
+    await tester.pumpWidget(card(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ask to Join'));
+    await tester.pumpAndSettle();
+    guild.answers['preview_invite'] = (_) => preview(requested: true);
+    await tester.tap(find.text('Ask to Join'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Asked'), findsOneWidget);
+    expect(find.text('Ask to Join'), findsNothing);
+
+    // Let in since: Discover opened again knows.
+    guild.answers['preview_invite'] = (_) => preview(joined: true);
+    await tester.pumpWidget(card(2));
+    await tester.pumpAndSettle();
+    expect(find.text('Joined'), findsOneWidget);
   });
 }

@@ -1,6 +1,9 @@
 //! Where the app keeps things, by each OS's custom (docs/design/desktop-platforms.md).
 //! The folders keep the old name, signal-guilds, on purpose: renaming them
 //! would cut off linked accounts (CLAUDE.md).
+//!
+//! Not translated: folders and variables, and the name other devices list
+//! this one by.
 
 use std::path::{Path, PathBuf};
 

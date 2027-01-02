@@ -128,12 +128,6 @@ impl Says for Stateful<Div> {
     }
 }
 
-/// What a row's own button does and to whom: "Add, Ada". Tab stops at the
-/// button, not at the name beside it.
-pub fn of(does: &str, whose: &str) -> String {
-    guild_core::spoken::line([does.to_string(), whose.to_string()])
-}
-
 /// Words outside any button, which GPUI tells a screen reader nothing of:
 /// `words` draws them just as `child` does and has them read too. Inside a
 /// button or a row, whose name says it all, `child` is right: a second

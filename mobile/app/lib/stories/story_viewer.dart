@@ -616,7 +616,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
               for (final e in quickReactionsOf(widget.store).emoji.take(6))
-                Semantics(button: true, label: Pure.spoken('react_with', e), child: InkResponse(
+                Semantics(button: true, label: Pure.spokenDoes('react_with', e), child: InkResponse(
                   key: ValueKey('story-react-$e'),
                   radius: 24,
                   onTap: () => _react(e),
@@ -807,7 +807,7 @@ class _Failed extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
           const SizedBox(height: 8),
-          Text(text, style: const TextStyle(color: Colors.white70)),
+          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
         ]),
       );
 }

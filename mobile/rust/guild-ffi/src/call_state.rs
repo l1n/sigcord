@@ -24,6 +24,7 @@
 //! Vectors: crates/guild-core/tests/vectors/<method>.json (pure.rs's test
 //! runs them through `sg_pure`).
 
+use crate::refusal::bad_request;
 use guild_core::calls::{door, words};
 use serde_json::{json, Value};
 
@@ -31,6 +32,7 @@ use serde_json::{json, Value};
 pub(crate) const METHODS: [&str; 7] = ["call_state", "call_log_track", "call_screen", "ring_words", "call_place_label", "call_status", "video_react"];
 
 /// One of ours, answered; None for every other method.
+// Not translated: the app's own mistake.
 pub(crate) fn route(request: &str) -> Option<String> {
     // Most pure calls aren't ours: don't read them twice.
     if !METHODS.iter().any(|m| request.contains(m)) {
@@ -51,7 +53,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
     };
     Some(match r {
         Ok(ok) => json!({"ok": ok}),
-        Err(e) => json!({"err": format!("bad request: {e}")}),
+        Err(e) => json!({"err": bad_request(e).to_string()}),
     }
     .to_string())
 }
@@ -129,7 +131,7 @@ mod tests {
 
     #[test]
     fn each_has_vectors() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+        let dir = format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap());
         for m in METHODS {
             let v: Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/{m}.json")).unwrap()).unwrap();
             assert_eq!(v["pure"], m);

@@ -42,7 +42,7 @@ impl Engine {
         // Just before it: everything from it on is unread, its own
         // millisecond too.
         let at = r.sent_at.saturating_sub(1);
-        let unread = self.others_after(&g, at);
+        let unread = self.unread_after(&g, at);
         let mentions = self.mentions_among(&g, &unread);
         let a = self.activity.entry(g).or_default();
         a.read_up_to = at;

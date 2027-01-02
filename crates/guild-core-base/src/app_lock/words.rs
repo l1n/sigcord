@@ -2,22 +2,22 @@
 //! for each system: only what's true there. The apps have none of their own.
 
 use super::{Able, Device, Os, Settings, AFTER};
-use crate::lang::Word;
+use crate::lang::{self, Word};
 use crate::{tr, word};
 use serde::Serialize;
 
 /// The page they're on: the computer's settings, and the phone's row for it.
 pub const PAGE: Word = word!("Privacy & Safety");
 
-const LOCK: &str = "App lock";
+const LOCK: Word = word!("App lock", in "a setting: sigcord asks who it is before it opens");
 
 /// What a message's notification says while sigcord is locked, in place of
 /// the message (Signal-Android's words).
-pub const LOCKED_MESSAGE: &str = "Locked message";
+pub const LOCKED_MESSAGE: Word = word!("Locked message", in "a notification while sigcord is locked, in place of the message");
 /// The same for a reaction to ours and an event's reminder, whose
 /// notifications say more than who it was.
-pub const LOCKED_REACTION: &str = "A reaction to your message";
-pub const LOCKED_EVENT: &str = "An event is starting now";
+pub const LOCKED_REACTION: Word = word!("A reaction to your message", in "a notification while sigcord is locked");
+pub const LOCKED_EVENT: Word = word!("An event is starting now", in "a notification while sigcord is locked");
 
 /// What the phone's native code and Dart say outside the app: the friend
 /// map's notifications while locked (theirs say it all in the title), and
@@ -25,23 +25,23 @@ pub const LOCKED_EVENT: &str = "An event is starting now";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Outside {
     /// A notification whose words aren't known any more.
-    pub message: &'static str,
-    pub map_title: &'static str,
-    pub map_body: &'static str,
-    pub widget_title: &'static str,
-    pub widget_body: &'static str,
+    pub message: Word,
+    pub map_title: Word,
+    pub map_body: Word,
+    pub widget_title: Word,
+    pub widget_body: Word,
 }
 
 pub const OUTSIDE: Outside = Outside {
     message: LOCKED_MESSAGE,
-    map_title: "Friend map",
-    map_body: "Something new from a friend",
-    widget_title: "Hidden by App lock",
-    widget_body: "Tap to open your friend map",
+    map_title: word!("Friend map", in "a notification's title while sigcord is locked: where it's from"),
+    map_body: word!("Something new from a friend", in "a notification while sigcord is locked: on the friend map"),
+    widget_title: word!("Hidden by App lock", in "a home screen widget, in place of the friend map"),
+    widget_body: word!("Tap to open your friend map", in "a home screen widget whose map is hidden"),
 };
 
 /// The computer's menu item, and Settings' row.
-pub const LOCK_NOW: &str = "Lock sigcord";
+pub const LOCK_NOW: Word = word!("Lock sigcord", in "a menu's item, and a button: lock it now");
 
 /// Why the system's check is raised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub enum Why {
 pub struct Screen {
     pub title: &'static str,
     /// Under it: how to unlock, or why the last try couldn't be made.
-    pub line: &'static str,
+    pub line: String,
     pub button: &'static str,
 }
 
@@ -109,105 +109,101 @@ pub struct Page {
     pub incognito: Option<Row>,
 }
 
-/// "this phone", "this Mac", "this PC".
-const fn machine(os: Os) -> &'static str {
+/// How to unlock it.
+fn how(os: Os) -> &'static str {
     match os {
-        Os::Android | Os::Ios => "this phone",
-        Os::Mac => "this Mac",
-        Os::Windows => "this PC",
-        Os::Linux | Os::Web => "this computer",
+        Os::Android => tr!("Unlock with your fingerprint, face, or this phone’s PIN, pattern or password."),
+        Os::Ios => tr!("Unlock with Face ID, Touch ID or this phone’s passcode."),
+        Os::Mac => tr!("Unlock with Touch ID or this Mac’s password."),
+        Os::Windows => tr!("Unlock with Windows Hello."),
+        // Never shown: no lock there.
+        Os::Linux | Os::Web => tr!("Unlock to see your chats."),
     }
 }
 
-/// How to unlock it, after `$why`.
-macro_rules! unlock_with {
-    ($os:expr, $why:literal) => {
-        match $os {
-            Os::Android => concat!($why, "Unlock with your fingerprint, face, or this phone’s PIN, pattern or password."),
-            Os::Ios => concat!($why, "Unlock with Face ID, Touch ID or this phone’s passcode."),
-            Os::Mac => concat!($why, "Unlock with Touch ID or this Mac’s password."),
-            Os::Windows => concat!($why, "Unlock with Windows Hello."),
-            // Never shown: no lock there.
-            Os::Linux | Os::Web => concat!($why, "Unlock to see your chats."),
-        }
-    };
-}
-
-const fn how(os: Os) -> &'static str {
-    unlock_with!(os, "")
-}
-
-/// Its settings couldn't be read, so nobody knows whether it was on.
-const fn unread(os: Os) -> &'static str {
-    unlock_with!(os, "sigcord couldn’t read its App lock settings, so it’s locked. ")
+/// What it's for.
+fn covers(os: Os) -> &'static str {
+    match os {
+        Os::Android | Os::Ios => tr!("It covers the screen, for when somebody else has this phone in their hands."),
+        Os::Mac => tr!("It covers the screen, for when somebody else has this Mac in their hands."),
+        Os::Windows => tr!("It covers the screen, for when somebody else has this PC in their hands."),
+        Os::Linux | Os::Web => tr!("It covers the screen, for when somebody else has this computer in their hands."),
+    }
 }
 
 pub fn screen(d: Device, trouble: bool, unread_settings: bool) -> Screen {
     let line = match (trouble, unread_settings) {
-        (true, _) => later(d),
-        (_, true) => unread(d.os),
-        _ => how(d.os),
+        (true, _) => later(d).into(),
+        // Its settings couldn't be read, so nobody knows whether it was on.
+        (_, true) => lang::sentences([tr!("sigcord couldn’t read its App lock settings, so it’s locked."), how(d.os)]),
+        _ => how(d.os).into(),
     };
-    Screen { title: "sigcord is locked", line, button: "Unlock" }
+    Screen { title: tr!("sigcord is locked"), line, button: tr!("Unlock", in "a button: sigcord, while App lock has it locked") }
 }
 
 /// Why, in the system's own dialog. The Mac's says "sigcord is trying to …"
-/// before it.
-pub const fn reason(os: Os, why: Why) -> &'static str {
+/// before it, in the Mac's language.
+pub fn reason(os: Os, why: Why) -> &'static str {
     match (os, why) {
-        (Os::Mac, Why::Unlock) => "unlock your chats",
-        (Os::Mac, Why::TurnOn) => "turn on App lock",
-        (Os::Mac, Why::TurnOff) => "turn off App lock",
-        (Os::Mac, Why::Longer) => "wait longer before it locks",
-        (_, Why::Unlock) => "Unlock sigcord",
-        (_, Why::TurnOn) => "Turn on App lock",
-        (_, Why::TurnOff) => "Turn off App lock",
-        (_, Why::Longer) => "Wait longer before sigcord locks",
+        // For translators: macOS says this at the end of a sentence of its
+        // own, "sigcord is trying to unlock your chats." Give the piece that
+        // fits after macOS's words in your language: in German, where they
+        // are "sigcord versucht, …", "deine Chats zu entsperren". It begins
+        // small where your language does, and has no full stop.
+        (Os::Mac, Why::Unlock) => tr!("unlock your chats", in "after macOS's own words: sigcord is trying to …"),
+        (Os::Mac, Why::TurnOn) => tr!("turn on App lock", in "after macOS's own words: sigcord is trying to …"),
+        (Os::Mac, Why::TurnOff) => tr!("turn off App lock", in "after macOS's own words: sigcord is trying to …"),
+        // For translators: "it" is sigcord.
+        (Os::Mac, Why::Longer) => tr!("wait longer before it locks", in "after macOS's own words: sigcord is trying to …"),
+        (_, Why::Unlock) => tr!("Unlock sigcord", in "why the system asks who it is"),
+        (_, Why::TurnOn) => tr!("Turn on App lock", in "why the system asks who it is"),
+        (_, Why::TurnOff) => tr!("Turn off App lock", in "why the system asks who it is"),
+        (_, Why::Longer) => tr!("Wait longer before sigcord locks", in "why the system asks who it is"),
     }
 }
 
 /// The system couldn't ask just now: too many wrong tries, mostly.
-pub const fn later(d: Device) -> &'static str {
+pub fn later(d: Device) -> &'static str {
     match d.os {
-        Os::Android | Os::Ios => "This phone can’t check it’s you right now. Lock the phone, unlock it, and try again.",
-        Os::Mac => "This Mac can’t check it’s you right now. Try again in a moment.",
-        Os::Windows => "Windows Hello can’t check it’s you right now. Try again in a moment.",
-        Os::Linux | Os::Web => "Try again in a moment.",
+        Os::Android | Os::Ios => tr!("This phone can’t check it’s you right now. Lock the phone, unlock it, and try again."),
+        Os::Mac => tr!("This Mac can’t check it’s you right now. Try again in a moment."),
+        Os::Windows => tr!("Windows Hello can’t check it’s you right now. Try again in a moment."),
+        Os::Linux | Os::Web => tr!("Try again in a moment."),
     }
 }
 
 /// App lock was to be turned on, with nothing to unlock it by.
-pub const fn set_up_first(d: Device) -> &'static str {
+pub fn set_up_first(d: Device) -> &'static str {
     match d.os {
-        Os::Android => "App lock uses this phone’s own screen lock, and it has none. Set one in Android’s settings first.",
-        Os::Ios => "App lock uses this phone’s passcode, and it has none. Set one in iOS’s settings first.",
-        Os::Mac => "App lock uses your account’s password on this Mac, and it has none. Set one in System Settings first.",
-        Os::Windows => "App lock uses Windows Hello, and it isn’t set up. Set a PIN in Windows’ settings, under Sign-in options, first.",
+        Os::Android => tr!("App lock uses this phone’s own screen lock, and it has none. Set one in Android’s settings first."),
+        Os::Ios => tr!("App lock uses this phone’s passcode, and it has none. Set one in iOS’s settings first."),
+        Os::Mac => tr!("App lock uses your account’s password on this Mac, and it has none. Set one in System Settings first."),
+        Os::Windows => tr!("App lock uses Windows Hello, and it isn’t set up. Set a PIN in Windows’ settings, under Sign-in options, first."),
         Os::Linux | Os::Web => "",
     }
 }
 
 /// It let somebody in unasked: the device's own lock is gone.
-pub const fn no_lock_any_more(d: Device) -> &'static str {
+pub fn no_lock_any_more(d: Device) -> &'static str {
     match d.os {
-        Os::Android | Os::Ios => "This phone has no screen lock any more, so App lock can’t check it’s you, and let you in.",
-        Os::Mac => "Your account on this Mac has no password any more, so App lock can’t check it’s you, and let you in.",
-        Os::Windows => "Windows Hello isn’t set up any more, so App lock can’t check it’s you, and let you in.",
+        Os::Android | Os::Ios => tr!("This phone has no screen lock any more, so App lock can’t check it’s you, and let you in."),
+        Os::Mac => tr!("Your account on this Mac has no password any more, so App lock can’t check it’s you, and let you in."),
+        Os::Windows => tr!("Windows Hello isn’t set up any more, so App lock can’t check it’s you, and let you in."),
         Os::Linux | Os::Web => "",
     }
 }
 
 pub fn not_saved(why: &str) -> String {
-    format!("Couldn’t save the setting: {why}")
+    tr!("Couldn’t save the setting: {why}", in "App lock's or another on the Privacy & Safety page")
 }
 
 /// Starting to share the screen from sigcord while sigcord is hidden: what
 /// the others won't see. None where nothing's hidden.
-pub const fn sharing_note(d: Device, hidden: bool) -> Option<&'static str> {
+pub fn sharing_note(d: Device, hidden: bool) -> Option<&'static str> {
     match d.os {
         _ if !hidden => None,
-        Os::Android => Some("The others see everything but sigcord, which is blank: it’s hidden in Privacy & Safety."),
-        Os::Mac | Os::Windows => Some("The others may see everything but sigcord: it’s hidden in Privacy & Safety."),
+        Os::Android => Some(tr!("The others see everything but sigcord, which is blank: it’s hidden in Privacy & Safety.")),
+        Os::Mac | Os::Windows => Some(tr!("The others may see everything but sigcord: it’s hidden in Privacy & Safety.")),
         // iPhones show it, and Linux has nothing to hide it with.
         Os::Ios | Os::Linux | Os::Web => None,
     }
@@ -220,57 +216,59 @@ fn choice_of(secs: u32) -> u32 {
 
 fn after_label(secs: u32) -> &'static str {
     match choice_of(secs) {
-        0 => "At once",
-        60 => "After 1 minute",
-        300 => "After 5 minutes",
-        900 => "After 15 minutes",
-        1800 => "After 30 minutes",
-        _ => "After 1 hour",
+        0 => tr!("At once", in "when sigcord locks by itself: as you leave it"),
+        60 => tr!("After 1 minute", in "when sigcord locks by itself, once you left it"),
+        300 => tr!("After 5 minutes", in "when sigcord locks by itself, once you left it"),
+        900 => tr!("After 15 minutes", in "when sigcord locks by itself, once you left it"),
+        1800 => tr!("After 30 minutes", in "when sigcord locks by itself, once you left it"),
+        _ => tr!("After 1 hour", in "when sigcord locks by itself, once you left it"),
     }
 }
 
 fn lock_rows(d: Device, able: Able, s: Settings) -> LockRows {
     // Said plainly, on every system.
-    let what = "It covers the screen, for when somebody else has {machine} in their hands. It isn’t encryption, and messages and calls still come in; notifications don’t show messages while it’s locked.";
-    let what = what.replace("{machine}", machine(d.os));
+    let isnt = tr!("It isn’t encryption, and messages and calls still come in; notifications don’t show messages while it’s locked.");
     let (note, enabled) = match (able, s.on) {
         (Able::NotSetUp, false) => (set_up_first(d).to_string(), false),
-        (Able::NotSetUp, true) => (format!("Not locking anything now. {}", set_up_first(d)), true),
-        _ => (format!("{} {what}", how(d.os)), true),
+        (Able::NotSetUp, true) => (lang::sentences([tr!("Not locking anything now.", in "App lock, whose device has no screen lock any more"), set_up_first(d)]), true),
+        _ => (lang::sentences([how(d.os), covers(d.os), isnt]), true),
     };
     LockRows {
-        switch: Row { title: LOCK, note, on: s.on, enabled },
-        after_title: "Lock by itself",
+        switch: Row { title: LOCK.text(), note, on: s.on, enabled },
+        after_title: tr!("Lock by itself", in "a setting: when sigcord does"),
         after_note: match d.os {
-            Os::Android | Os::Ios => "Once you’ve left sigcord or the screen’s gone off. It’s always locked when it starts.",
-            Os::Mac => "Once another app’s in front. It’s always locked when it starts, and when this Mac locks or sleeps.",
-            _ => "Once another app’s in front. It’s always locked when it starts, and when this PC locks or sleeps.",
+            Os::Android | Os::Ios => tr!("Once you’ve left sigcord or the screen’s gone off. It’s always locked when it starts."),
+            Os::Mac => tr!("Once another app’s in front. It’s always locked when it starts, and when this Mac locks or sleeps."),
+            _ => tr!("Once another app’s in front. It’s always locked when it starts, and when this PC locks or sleeps."),
         },
         after_label: after_label(s.after),
         after: AFTER.into_iter().map(|secs| Choice { secs, label: after_label(secs), on: secs == choice_of(s.after) }).collect(),
-        now: LOCK_NOW,
+        now: LOCK_NOW.text(),
     }
 }
 
 fn hide_row(d: Device, s: Settings) -> Option<Row> {
-    let locks = |also: &str| if s.on { format!(" App lock {also}.") } else { String::new() };
+    let locks = |also: &'static str| if s.on { also } else { "" };
     let (title, note) = match d.os {
         Os::Android => (
-            "Hide in the app switcher and screenshots",
-            format!(
-                "Android shows sigcord blank there, and in recordings and shared screens, yours in a call too.{}",
-                locks(if d.hides_switcher_alone() { "hides it in the app switcher by itself" } else { "does this by itself on Android 12 and older" })
-            ),
+            tr!("Hide in the app switcher and screenshots", in "a setting: sigcord, from who looks at the phone"),
+            lang::sentences([
+                tr!("Android shows sigcord blank there, and in recordings and shared screens, yours in a call too."),
+                locks(if d.hides_switcher_alone() { tr!("App lock hides it in the app switcher by itself.") } else { tr!("App lock does this by itself on Android 12 and older.") }),
+            ]),
         ),
         Os::Ios => (
-            "Hide in the app switcher",
-            format!("A blank page stands there for sigcord. iPhones don’t let apps block screenshots.{}", locks("does this by itself")),
+            tr!("Hide in the app switcher", in "a setting: sigcord, from who looks at the phone"),
+            lang::sentences([tr!("A blank page stands there for sigcord. iPhones don’t let apps block screenshots."), locks(tr!("App lock does this by itself."))]),
         ),
         Os::Mac => (
-            "Hide in screenshots",
-            "Asks macOS to leave sigcord’s windows out of screenshots, recordings and shared screens. From macOS 15 many apps capture them all the same.".to_string(),
+            tr!("Hide in screenshots", in "a setting: sigcord's windows"),
+            tr!("Asks macOS to leave sigcord’s windows out of screenshots, recordings and shared screens. From macOS 15 many apps capture them all the same.").to_string(),
         ),
-        Os::Windows => ("Hide in screenshots", "Windows leaves sigcord’s windows out of screenshots, recordings and shared screens.".to_string()),
+        Os::Windows => (
+            tr!("Hide in screenshots", in "a setting: sigcord's windows"),
+            tr!("Windows leaves sigcord’s windows out of screenshots, recordings and shared screens.").to_string(),
+        ),
         // X11 and Wayland have no way for an app to ask.
         Os::Linux | Os::Web => return None,
     };
@@ -287,16 +285,16 @@ pub fn page(d: Device, able: Able, s: Settings) -> Page {
             _ => tr!("App lock, screenshots"),
         },
         no_lock: lock.is_none().then_some(match d.os {
-            Os::Linux => "App lock isn’t on Linux: its desktops have no one way for an app to ask who’s there. Lock your screen instead.",
-            Os::Web => "App lock isn’t in the browser. Lock your screen instead.",
-            _ => "App lock isn’t here: this system gives sigcord no way to check it’s you.",
+            Os::Linux => tr!("App lock isn’t on Linux: its desktops have no one way for an app to ask who’s there. Lock your screen instead."),
+            Os::Web => tr!("App lock isn’t in the browser. Lock your screen instead."),
+            _ => tr!("App lock isn’t here: this system gives sigcord no way to check it’s you."),
         }),
         lock,
         hide: hide_row(d, s),
         // Only Android's keyboards can be asked, from 8 on.
         incognito: (d.os == Os::Android && d.sdk >= 26).then(|| Row {
-            title: "Incognito keyboard",
-            note: "Asks your keyboard not to learn from what you type in sigcord. It’s a request: your keyboard may ignore it.".into(),
+            title: tr!("Incognito keyboard", in "a setting, as Signal calls it"),
+            note: tr!("Asks your keyboard not to learn from what you type in sigcord. It’s a request: your keyboard may ignore it.").into(),
             on: s.incognito,
             enabled: true,
         }),

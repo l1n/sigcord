@@ -6,10 +6,14 @@
 import 'package:flutter/material.dart';
 
 import 'emoji.dart';
+import 'fit_title.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
+
+/// A word of these screens, asked of core (guild_core::server_words::follows).
+String _w(String key) => Pure.serverWords('follows')[key] as String;
 
 /// Pick where the open announcement channel's posts go.
 Future<void> showFollowPicker(BuildContext context, GuildStore store) async {
@@ -25,16 +29,13 @@ Future<void> showFollowPicker(BuildContext context, GuildStore store) async {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: EmojiText('Follow #${ch['name']}',
-                store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+            child: EmojiText(Pure.serverLine('follow_title', {'channel': ch['name'] as String? ?? ''}),
+                store: store, ours: true, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Text(
-              'Its new posts show up in a channel of another server you manage, headed by where they came from. '
-              'Your app passes them on while it runs.',
-              style: TextStyle(color: Palette.muted),
-            ),
+            child: EmojiText(Pure.serverLine('follow_about', {'channel': ch['name'] as String? ?? ''}),
+                store: store, ours: true, style: TextStyle(color: Palette.muted)),
           ),
           Flexible(
             child: ListView(shrinkWrap: true, children: [
@@ -54,7 +55,7 @@ Future<void> showFollowPicker(BuildContext context, GuildStore store) async {
   if (picked != null) await store.followInto(picked);
 }
 
-/// Server settings → Channel follows: announcement channels whose posts
+/// Server settings → Channels Followed: announcement channels whose posts
 /// come into this server's channels.
 Future<void> showChannelFollows(BuildContext context, GuildStore store) async {
   final server = store.serverId;
@@ -102,7 +103,7 @@ class _ChannelFollowsScreenState extends State<ChannelFollowsScreen> {
     final f = follows;
     final manage = store.can('manage_channels');
     return Scaffold(
-      appBar: AppBar(title: const Text('Channel follows')),
+      appBar: AppBar(title: FitTitle(Pure.page('follows'))),
       body: f == null
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -110,25 +111,23 @@ class _ChannelFollowsScreenState extends State<ChannelFollowsScreen> {
               child: ListView(children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Text(
-                    'Announcement channels from other servers whose posts come into channels here. To add one, open an '
-                    'announcement channel you’re in and tap Follow.',
-                    style: TextStyle(color: Palette.muted),
-                  ),
+                  child: Text(_w('intro'), style: TextStyle(color: Palette.muted)),
                 ),
                 if (f.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(32),
-                    child: Center(child: Text('Nothing is followed into this server.', style: TextStyle(color: Palette.muted))),
+                    child: Center(child: Text(_w('none'), style: TextStyle(color: Palette.muted))),
                   ),
                 for (final x in f)
                   ListTile(
                     leading: CircleAvatar(backgroundColor: Palette.rail, child: Icon(Icons.campaign_rounded, color: Palette.text)),
                     title: EmojiText(x['source'] as String? ?? '', store: store),
-                    subtitle: EmojiText('into #${x['target']} · passed on by ${x['mine'] == true ? 'you' : x['by']}', store: store, ours: true),
+                    subtitle: EmojiText(
+                        Pure.serverLine('follow_into', {'target': x['target'] as String? ?? '', 'mine': x['mine'] == true, 'by': x['by'] as String? ?? ''}),
+                        store: store, ours: true),
                     trailing: manage || x['mine'] == true
                         ? IconButton(
-                            tooltip: 'Stop following',
+                            tooltip: _w('stop'),
                             icon: Icon(Icons.link_off_rounded, color: Palette.danger),
                             onPressed: () => _remove(x),
                           )

@@ -16,7 +16,8 @@
 //!   cloud-clipboard formats, X11's and Wayland's x-kde-passwordManagerHint.
 //!   Still ours: the clipboard's text is the secret.
 
-use gpui_kit::{App, ClipboardItem, Global};
+use gpui_kit::component::input::{Copy, Cut, InputState};
+use gpui_kit::{div, App, ClipboardItem, Div, Entity, Global, InteractiveElement as _};
 pub use guild_core::copied::What;
 use std::time::Duration;
 
@@ -29,6 +30,9 @@ mod mac;
 /// its own.
 #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 pub const SECRET_METADATA: &str = "sigcord:secret";
+
+/// On a Copy button, for as long as what it's on stays.
+pub const COPIED: guild_core::lang::Word = guild_core::word!("Copied", in "on a button that was pressed: it's on the clipboard");
 
 /// Puts `text`, a `what`, on the clipboard as core says it goes.
 pub fn copy(text: String, what: What, cx: &mut App) {
@@ -66,6 +70,34 @@ pub fn copy_with(text: String, secret: bool, clear_after: Option<Duration>, cx: 
         });
     })
     .detach();
+}
+
+/// Round a field that holds a `what`: what's copied or cut out of it goes as
+/// [`copy`] has it. The field's own would put a key there unmarked, to stay.
+pub fn field(input: &Entity<InputState>, what: What) -> Div {
+    let (copied, cut) = (input.clone(), input.clone());
+    div()
+        .capture_action(move |_: &Copy, _, cx| {
+            take(&copied, what, cx);
+        })
+        .capture_action(move |_: &Cut, window, cx| {
+            if cut.read(cx).is_editable() && take(&cut, what, cx) {
+                cut.update(cx, |s, cx| s.replace("", window, cx));
+            }
+        })
+}
+
+/// Copies what's selected in `input`, in the field's place. Not if nothing
+/// is, or it's hidden: the field knows what to do then.
+fn take(input: &Entity<InputState>, what: What, cx: &mut App) -> bool {
+    let s = input.read(cx);
+    if !s.is_copyable() {
+        return false;
+    }
+    let text = s.selected_value().to_string();
+    copy(text, what, cx);
+    cx.stop_propagation();
+    true
 }
 
 /// How we tell the secret is still on the clipboard.

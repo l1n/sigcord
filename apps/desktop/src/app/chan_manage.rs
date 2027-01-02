@@ -26,7 +26,7 @@ impl GuildApp {
         let mut rows = vec![div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()).into_any_element()];
         let id = ch.id.clone();
         rows.push(
-            menu_item("chan-menu-edit", guild_core::menu_words::EDIT_CHANNEL, false)
+            menu_item("chan-menu-edit", guild_core::menu_words::EDIT_CHANNEL.text(), false)
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.chan_menu = None;
                     forms::open_channel_settings(cx.entity(), this, id.clone(), w, cx);
@@ -36,7 +36,7 @@ impl GuildApp {
         if can.manage_roles {
             let id = ch.id.clone();
             rows.push(
-                menu_item("chan-menu-perms", guild_core::menu_words::PERMISSIONS, false)
+                menu_item("chan-menu-perms", guild_core::menu_words::PERMISSIONS.text(), false)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.chan_menu = None;
                         forms::open_channel_settings_page(cx.entity(), this, id.clone(), true, w, cx);
@@ -46,7 +46,7 @@ impl GuildApp {
         }
         let (id, name) = (ch.id.clone(), ch.name.clone());
         rows.push(
-            menu_item("chan-menu-delete", guild_core::menu_words::DELETE_CHANNEL, true)
+            menu_item("chan-menu-delete", guild_core::menu_words::DELETE_CHANNEL.text(), true)
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.chan_menu = None;
                     let Some(sid) = this.server_id() else { return };

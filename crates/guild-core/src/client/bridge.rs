@@ -1,9 +1,22 @@
 //! Bridges to Discord, on the sigcord side: what a bridge's own account
 //! (guild-admind `--bridge`) does in the servers it mirrors. See
 //! `crate::bridge` for the posts' format and DESIGN.md "Bridges".
+//!
+//! Not translated: for whoever runs the bridge.
 
 use super::*;
 use crate::history::HistoryItem;
+
+/// A file as the bridge uploads it ([`Client::bridge_file`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeFile {
+    pub bytes: Vec<u8>,
+    pub content_type: String,
+    /// None for a photo or video, as the apps' go.
+    pub file_name: Option<String>,
+    /// A picture's width and height.
+    pub dimensions: Option<(u32, u32)>,
+}
 
 /// A category to mirror: an existing one (`id`) or a new one.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -28,9 +41,10 @@ pub struct LayoutChannel {
     pub position: i32,
     pub kind: ChannelKind,
     pub forum: bool,
-    /// Only the server's administrators see it (a Discord channel
-    /// @everyone can't read: its members don't map to ours).
-    pub private: bool,
+    /// Who sees it. A Discord channel @everyone can't read is for no role,
+    /// or a role only the bridge's account has: the server's administrators
+    /// see it, and the bridge.
+    pub visibility: Visibility,
     pub age_restricted: bool,
 }
 
@@ -52,13 +66,36 @@ impl Client {
             return Ok(b.id.clone());
         }
         let id = ChannelId::random().0;
-        let b = Bridge { id: id.clone(), name: name.trim().chars().take(crate::webhook::MAX_NAME).collect(), host: me.clone(), created_by: me };
+        let b = Bridge { id: id.clone(), name: name.trim().chars().take(crate::webhook::MAX_NAME).collect(), host: me.clone(), created_by: me, channels: None };
         self.edit(server, move |m| {
             m.bridges.push(b);
             Ok(())
         })
         .await?;
         Ok(id)
+    }
+
+    /// Say which channels our bridge carries, for its mark on them in our
+    /// apps (`Bridge::channels`): one edit, or none when it says so
+    /// already. Whether it took one.
+    pub async fn bridge_channels(&self, server: &ServerId, channels: BTreeSet<ChannelId>) -> CResult<bool> {
+        let me = self.me();
+        let m = self.manifest(server).ok_or(ClientError::NoServer)?;
+        let b = m.bridges.iter().find(|b| b.host == me).ok_or_else(|| ClientError::Invalid("no bridge of ours in this server".into()))?;
+        // One deleted since isn't the server's any more.
+        let channels: BTreeSet<ChannelId> = channels.into_iter().filter(|c| m.channel(c).is_some()).collect();
+        if b.channels.as_ref() == Some(&channels) {
+            return Ok(false);
+        }
+        let id = b.id.clone();
+        self.edit(server, move |m| {
+            if let Some(b) = m.bridges.iter_mut().find(|b| b.id == id) {
+                b.channels = Some(channels);
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(true)
     }
 
     /// Mirror categories and channels in one edit: existing ones take the
@@ -72,7 +109,7 @@ impl Client {
             return Err(Rejection::MissingPermission("manage_channels").into());
         }
         if let Some(c) = cats.iter().find(|c| c.keep && !c.id.as_ref().is_some_and(|id| m.categories.iter().any(|x| &x.id == id))) {
-            return Err(ClientError::Invalid(format!("no category {:?} to keep", c.name)));
+            return Err(ClientError::Invalid(format!("no category {:?} to keep", c.name).into()));
         }
         let cat_ids: Vec<CategoryId> = cats.iter().map(|c| c.id.clone().unwrap_or_else(CategoryId::random)).collect();
         let mut built = vec![];
@@ -109,7 +146,7 @@ impl Client {
             ch.kind = kind;
             ch.forum = spec.forum;
             ch.age_restricted = spec.age_restricted;
-            ch.visibility = if spec.private { Visibility::Roles(BTreeSet::new()) } else { Visibility::Everyone };
+            ch.visibility = spec.visibility.clone();
             if ch.group.id == GroupId([0; 32]) {
                 ch.group = self.inner.backend.create_group(&planner::channel_title(&m, &ch), &planner::channel_description(&m, &ch), &[]).await?;
                 self.refresh_group(&ch.group.id).await;
@@ -181,15 +218,20 @@ impl Client {
         Ok(ids)
     }
 
-    /// Post as `name` (a Discord author): `🪝 name` and the text, with
-    /// files (local paths) and a reply. Needs our bridge in the server.
+    /// [`Client::bridge_post_card`] with no card.
     pub async fn bridge_post(&self, group: &GroupId, name: &str, text: &str, attachments: Vec<String>, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.bridge_post_card(group, name, text, attachments, reply_to, None).await
+    }
+
+    /// Post as `name` (a Discord author): `🪝 name` and the text, which is in
+    /// Discord's markdown, with files (local paths), a reply and a link's
+    /// card. Needs our bridge in the server.
+    pub async fn bridge_post_card(&self, group: &GroupId, name: &str, text: &str, attachments: Vec<String>, reply_to: Option<&MessageRef>, card: Option<&BridgeCard>) -> CResult<u64> {
         self.bridged_here(group)?;
         let body = crate::bridge::body(name, text);
         let quote = reply_to.map(|r| {
-            let e = self.inner.engine.lock().unwrap();
-            let m = e.find_message(r);
-            Quote { author: r.author.clone(), sent_at: r.sent_at, text: m.as_ref().map(|m| m.body.clone()).unwrap_or_default(), ranges: m.map(|m| m.ranges.clone()).unwrap_or_default() }
+            let (text, ranges) = self.quoted(r).unwrap_or_default();
+            Quote { author: r.author.clone(), sent_at: r.sent_at, text, ranges }
         });
         // One damaged file mustn't lose the message.
         let mut ready = vec![];
@@ -201,19 +243,56 @@ impl Client {
         }
         let attachments = ready.iter().flat_map(|r| r.paths.clone()).collect();
         let msg = self.with_timer(group, OutgoingMessage { body, quote, attachments, ..Default::default() });
-        let sent = self.inner.backend.send_full(group, msg.clone()).await?;
+        let msg = self.with_card(card, msg).await;
+        let sent = Self::cards_sent(self.inner.backend.send_full(group, msg.clone()).await?, &msg);
         let at = sent.sent_at;
         let ch = self.inner.engine.lock().unwrap().record_sent_with(*group, &msg, sent);
         self.emit(ch);
         Ok(at)
     }
 
-    /// Edit a bridged post (live or copied): `name` heads it again.
+    /// The Discord file at `path`, called `name` there, as it goes to Signal
+    /// without a message (a copied message's, which is never sent): cleaned
+    /// as a live post's is, and with what its pointer says of it.
+    ///
+    /// The same file is the same bytes every time, and has to be: one that
+    /// Signal has deleted is fetched and made ready again, and only the very
+    /// bytes that went up first match the digest in the message. So a change
+    /// to what's done here costs every file uploaded before it (see
+    /// docs/design/bridges.md, Copied history).
+    pub async fn bridge_file(&self, path: &str, name: &str) -> CResult<BridgeFile> {
+        let ready = self.ready_files(&[path.to_string()], None, &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
+        let (path, name) = (ready.paths[0].clone(), name.to_string());
+        let read = move || {
+            let bytes = crate::at_rest::read(&path)?;
+            let content_type = crate::file_types::sent_type(&name);
+            let file_name = crate::file_types::sent_name(&name, &bytes, content_type);
+            // By what it is, not by the name of the copy.
+            let dimensions = crate::file_types::type_of_bytes(&bytes).filter(|t| t.starts_with("image/")).and_then(|_| crate::outbox::image_size(&path));
+            Ok::<_, std::io::Error>(BridgeFile { bytes, content_type: content_type.into(), file_name, dimensions })
+        };
+        let file = tokio::task::spawn_blocking(read).await.map_err(|e| ClientError::Io(e.to_string()))?;
+        file.map_err(|e| ClientError::Io(e.to_string()))
+    }
+
+    /// A message's files as its history has them, for a bridge that uploads
+    /// them once more (see docs/design/bridges.md, Live posts' files). None:
+    /// it's never history.
+    pub fn bridged_files(&self, target: &MessageRef) -> Option<Vec<Attachment>> {
+        self.inner.engine.lock().unwrap().bridged_files(target)
+    }
+
+    /// Its files are these now. On disk when it returns: what they replace
+    /// may be deleted then.
+    pub fn set_bridged_files(&self, target: &MessageRef, files: Vec<Attachment>) {
+        let changes = self.inner.engine.lock().unwrap().set_bridged_files(target, files);
+        self.emit(changes);
+        self.save_now();
+    }
+
+    /// [`Client::bridge_edit_card`] with no card.
     pub async fn bridge_edit(&self, group: &GroupId, sent_at: u64, name: &str, text: &str) -> CResult<()> {
-        self.bridged_here(group)?;
-        let ch = self.send_edit(group, sent_at, OutgoingMessage { body: crate::bridge::body(name, text), ..Default::default() }).await?;
-        self.emit(ch);
-        Ok(())
+        self.bridge_edit_card(group, sent_at, name, text, None).await
     }
 
     /// A bridge's copy of a channel's past, kept here and shared as
@@ -260,8 +339,8 @@ impl Client {
         }
         let name = crate::webhook::display_name("Discord", Some(name));
         let ev = ControlEvent::Persona { server_id: server.clone(), name, sha256: control::sha256_hex(&bytes) };
-        let body = control::encode(&ev).remove(0);
-        self.inner.backend.send(&control, OutgoingMessage { body, attachments: ready.paths.clone(), ..Default::default() }).await?;
+        let body = one_message(&ev)?;
+        self.inner.backend.send(&control, OutgoingMessage { body, attachments: ready.paths.clone(), turn: FilesTurn::Picture, ..Default::default() }).await?;
         Ok(())
     }
 
@@ -276,9 +355,22 @@ impl Client {
         Ok(self.group_info(&m.control_group.id).and_then(|i| i.invite_link).map(|l| l.url))
     }
 
-    /// A message's text as kept (to quote it), if we have it.
+    /// Channels whose history we couldn't give someone who asked, since this
+    /// was last called. Their app won't ask again for a while, if at all,
+    /// unless it's told that there's some (`announce_history`).
+    pub fn history_lost(&self) -> Vec<GroupId> {
+        std::mem::take(&mut *self.inner.history_lost.lock().unwrap()).into_iter().collect()
+    }
+
+    /// A message's text as kept, if we have it.
     pub fn message_text(&self, r: &MessageRef) -> Option<String> {
         self.inner.engine.lock().unwrap().find_message(r).map(|m| m.body.clone())
+    }
+
+    /// A message's text and styles to quote it, if we have it.
+    pub fn quoted(&self, r: &MessageRef) -> Option<(String, Vec<crate::rich::BodyRange>)> {
+        let e = self.inner.engine.lock().unwrap();
+        e.find_message(r).map(|m| e.passed(&r.group, m))
     }
 
     /// Someone's name in the server a channel is in: their nickname there,
@@ -290,7 +382,7 @@ impl Client {
     }
 
     /// Our bridge may post here.
-    fn bridged_here(&self, group: &GroupId) -> CResult<()> {
+    pub(super) fn bridged_here(&self, group: &GroupId) -> CResult<()> {
         let me = self.me();
         let e = self.inner.engine.lock().unwrap();
         match e.locate(group) {

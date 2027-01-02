@@ -12,27 +12,33 @@
 //! are Signal's; the menus' rows are cased as the questions they ask
 //! (`asks`: Block & Delete, Report Spam, Delete Chat).
 
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::Serialize;
 
 /// Block and Unblock: a chat's and a member's menus (no name: the menu is
 /// already theirs, as Discord's and Signal's).
 pub fn block_label(blocked: bool) -> &'static str {
     if blocked {
-        UNBLOCK
+        UNBLOCK.text()
     } else {
-        BLOCK
+        BLOCK.text()
     }
 }
 
-pub const BLOCK: &str = "Block";
-pub const UNBLOCK: &str = "Unblock";
+pub const BLOCK: Word = word!("Block", in "a button or a row in a menu: this person can't message or call you any more");
+pub const UNBLOCK: Word = word!("Unblock", in "a button or a row in a menu: this person can message and call you again");
+/// A message request's answers, and the questions they ask (`asks`).
+pub(crate) const BLOCK_AND_DELETE: Word = word!("Block & Delete", in "a button: blocks the person and deletes the chat");
+pub(crate) const REPORT_SPAM: Word = word!("Report Spam", in "a button: tells Signal that somebody sends spam");
 /// A 1:1 chat's menu row (its question is `asks::delete_chat_confirm`).
-pub const DELETE_CHAT: &str = "Delete Chat";
+pub const DELETE_CHAT: Word = word!("Delete Chat", in "a row in a menu");
 /// Where the safety number opens from: a chat's menu, the header, a
 /// profile, a member's sheet (Signal's words).
-pub const VIEW_SAFETY_NUMBER: &str = "View safety number";
+// For translators: "safety number" is Signal's own name for it: use what Signal's app says in your language.
+pub const VIEW_SAFETY_NUMBER: Word = word!("View safety number");
 /// The safety number's own page or dialog.
-pub const SAFETY_NUMBER: &str = "Safety number";
+pub const SAFETY_NUMBER: Word = word!("Safety number", in "the heading of a page: the number two people compare to know that nobody listens in");
 
 /// What stands in for the composer: its title and line, and its buttons by
 /// what they do.
@@ -60,14 +66,14 @@ fn button(id: &'static str, label: &'static str) -> GateButton {
 /// shares our name and photo, and what tells them we've read it.
 pub fn request_gate(name: &str) -> Gate {
     Gate {
-        title: format!("Message request from {name}"),
-        body: format!("Let {name} message you and share your name and photo with them? They won't know you've seen their messages until you accept."),
+        title: tr!("Message request from {name}"),
+        body: tr!("Let {name} message you and share your name and photo with them? They won't know you've seen their messages until you accept."),
         buttons: vec![
-            button("accept", "Accept"),
-            button("block", BLOCK),
-            button("delete", "Delete"),
-            button("block_and_delete", "Block & Delete"),
-            button("report_spam", "Report Spam"),
+            button("accept", tr!("Accept", in "a button: this person may message you")),
+            button("block", BLOCK.text()),
+            button("delete", crate::asks::DELETE.text()),
+            button("block_and_delete", BLOCK_AND_DELETE.text()),
+            button("report_spam", REPORT_SPAM.text()),
         ],
     }
 }
@@ -75,31 +81,31 @@ pub fn request_gate(name: &str) -> Gate {
 /// A chat with `name`, whom we blocked.
 pub fn blocked_gate(name: &str) -> Gate {
     Gate {
-        title: format!("You blocked {name}"),
-        body: "You won't get their messages or calls. Unblock them to talk again.".into(),
-        buttons: vec![button("unblock", UNBLOCK)],
+        title: tr!("You blocked {name}"),
+        body: tr!("You won't get their messages or calls. Unblock them to talk again.").into(),
+        buttons: vec![button("unblock", UNBLOCK.text())],
     }
 }
 
 /// Under the safety number with `name`: how to use it (Signal's, without
 /// the QR code we don't draw).
 pub fn safety_compare(name: &str) -> String {
-    format!("To verify the security of your end-to-end encryption with {name}, compare the numbers above with their device.")
+    tr!("To verify the security of your end-to-end encryption with {name}, compare the numbers above with their device.")
 }
 
 /// Over a 1:1 chat whose safety number with `name` changed.
 pub fn safety_changed(name: &str) -> String {
-    format!("Your safety number with {name} has changed. This could mean they reinstalled Signal or changed devices.")
+    tr!("Your safety number with {name} has changed. This could mean they reinstalled Signal or changed devices.")
 }
 
 /// The words above, for the phone (`sg_pure`'s `dm_words`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub block: &'static str,
-    pub unblock: &'static str,
-    pub delete_chat: &'static str,
-    pub view_safety_number: &'static str,
-    pub safety_number: &'static str,
+    pub block: Word,
+    pub unblock: Word,
+    pub delete_chat: Word,
+    pub view_safety_number: Word,
+    pub safety_number: Word,
 }
 
 pub fn words() -> Words {
@@ -129,7 +135,7 @@ mod tests {
         let g = blocked_gate("Bo");
         assert_eq!((g.title.as_str(), g.buttons.len(), g.buttons[0].id, g.buttons[0].label), ("You blocked Bo", 1, "unblock", "Unblock"));
         assert_eq!((block_label(false), block_label(true)), ("Block", "Unblock"));
-        assert_eq!(words().delete_chat, "Delete Chat");
+        assert_eq!(words().delete_chat.text(), "Delete Chat");
         assert!(safety_compare("Ada").contains("with Ada"));
         assert!(safety_changed("Ada").starts_with("Your safety number with Ada has changed."));
     }

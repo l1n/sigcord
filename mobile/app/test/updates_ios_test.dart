@@ -151,7 +151,7 @@ void main() {
     await tester.tap(find.text('Install'));
     await tester.pump();
     expect(native.opened, [page]);
-    await tester.tap(find.byTooltip('Not now'));
+    await tester.tap(find.byTooltip('Later'));
     await tester.pump();
     expect(find.byIcon(Icons.system_update_rounded), findsNothing);
   });

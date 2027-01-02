@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The key context of one, which `keys.rs` asks after.
+// Not translated: a name for the program.
 pub const CONTEXT: &str = "Popup";
 
 actions!(popup, [ClosePopup]);
@@ -26,6 +27,12 @@ thread_local! {
     /// The next to open is asked for by a key, though it opens as if by the
     /// mouse (the menu key): for how many frames that's so.
     static ASKED: Cell<u8> = const { Cell::new(0) };
+    /// Where the keyboard goes into each one that's drawn in this frame and
+    /// keeps Tab in it, the one on top last. Every window's are here, and any
+    /// window's next frame clears them: if a call's or a picture's draws just
+    /// as one panel takes another's place, the keyboard goes back to where it
+    /// was before they opened, and the way back is used up.
+    static OPEN: RefCell<Vec<WeakFocusHandle>> = const { RefCell::new(Vec::new()) };
 }
 
 pub trait Closes: Sized {
@@ -52,7 +59,7 @@ impl Closes for Stateful<Div> {
     fn over(self) -> Self {
         // Its stops are together, whatever's drawn between them. And a press
         // is its own, not what's under it too.
-        self.occlude().role(Role::Group).aria_label("Menu").key_context(CONTEXT).tab_group().child(Start { of: "popup-start".into(), stays: true })
+        self.occlude().role(Role::Group).aria_label(guild_core::tr!("Menu", in "what a screen reader calls a menu or a panel that opened")).key_context(CONTEXT).tab_group().child(Start { of: "popup-start".into(), stays: true })
     }
 }
 
@@ -92,6 +99,9 @@ impl RenderOnce for Start {
             start
         });
         let start = start.read(cx).clone();
+        if stays {
+            OPEN.with_borrow_mut(|o| o.push(start.downgrade()));
+        }
         div().absolute().track_focus(&start)
     }
 }
@@ -111,6 +121,7 @@ pub fn asked_for(open: impl FnOnce()) {
 /// A frame is about to be drawn.
 pub fn frame() {
     ASKED.set(ASKED.get().saturating_sub(1));
+    OPEN.with_borrow_mut(Vec::clear);
 }
 
 /// One that's open has where to take the keyboard back to.
@@ -133,6 +144,10 @@ fn go_in(start: &FocusHandle, asked: bool, stays: bool, window: &mut Window, cx:
     if stays && inside(window) {
         return;
     }
+    to_first(start, stays, window, cx);
+}
+
+fn to_first(start: &FocusHandle, stays: bool, window: &mut Window, cx: &mut App) {
     start.focus(window, cx);
     window.focus_next(cx);
     if stays && !inside(window) {
@@ -155,7 +170,8 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) {
 }
 
 /// What had the keyboard is gone: back to where it was before that opened,
-/// if that's still there.
+/// if that's still there. Or only what was in it is gone, and it's still open
+/// (another picker in its place): into that, and the way back stays.
 pub fn back(window: &mut Window, cx: &mut App) {
     if !by_keyboard(window) {
         return BACK.with_borrow_mut(Vec::clear);
@@ -164,13 +180,19 @@ pub fn back(window: &mut Window, cx: &mut App) {
     let taken = window.focused(cx).filter(|_| window.has_active_dialog(cx));
     // GPUI doesn't draw again for focus moved now, and the line wouldn't show.
     window.defer(cx, |window, _| window.refresh());
-    while let Some(was) = BACK.with_borrow_mut(Vec::pop) {
+    let open = OPEN.with_borrow(|o| o.last().and_then(WeakFocusHandle::upgrade));
+    while let Some(was) = BACK.with_borrow(|b| b.last().cloned()) {
         if let Some(was) = was.upgrade() {
             was.focus(window, cx);
+            if let Some(open) = open.as_ref().filter(|_| drawn(window) && !inside(window)) {
+                return to_first(open, true, window, cx);
+            }
             if drawn(window) {
+                BACK.with_borrow_mut(Vec::pop);
                 return;
             }
         }
+        BACK.with_borrow_mut(Vec::pop);
     }
     match taken {
         Some(dialog) => dialog.focus(window, cx),

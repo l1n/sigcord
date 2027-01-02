@@ -69,18 +69,18 @@ impl Sweep {
         Some(out.remove(0))
     }
 
-    fn focus_says(&self) -> String {
+    pub(super) fn focus_says(&self) -> String {
         self.focused().map(|s| s.says).unwrap_or_default()
     }
 
-    fn strike(&self, keys: &str) {
+    pub(super) fn strike(&self, keys: &str) {
         self.vcx().simulate_keystrokes(keys);
         self.draw();
         self.draw();
     }
 
     /// Pressed and let go: a control is pressed as its key comes up.
-    fn press_key(&self, key: &'static str) {
+    pub(super) fn press_key(&self, key: &'static str) {
         let mut cx = self.vcx();
         let keystroke = Keystroke::parse(key).unwrap();
         cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
@@ -441,7 +441,7 @@ fn news_is_told_as_it_happens(cx: &mut TestAppContext) {
 
 impl Sweep {
     /// Presses `key` until what has the keyboard is called `name`.
-    fn go_to(&self, key: &str, name: &str) -> Stop {
+    pub(super) fn go_to(&self, key: &str, name: &str) -> Stop {
         let mut seen = vec![];
         for _ in 0..80 {
             self.strike(key);

@@ -1,7 +1,6 @@
 //! Pure conversions between presage/libsignal-service types and guild-core's
 //! backend types. No I/O here, so it is unit-tested directly.
 
-use base64::Engine as _;
 use guild_core::backend::{
     CallSignal, CallUpdate, HangupKind,
     Attachment, BackendEvent, Contact, GroupAccess, GroupInfo, GroupLink, LinkPreview, MessageMeta, PollSpec, Quote, RequestAnswer,
@@ -22,8 +21,6 @@ use std::collections::BTreeSet;
 mod special;
 pub(crate) use special::card as contact_card;
 pub(crate) mod stories;
-
-const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// The 32-byte group identifier Signal (and signal-cli) uses for a group v2.
 pub fn group_id_of(master_key: &[u8; 32]) -> GroupId {
@@ -58,11 +55,11 @@ pub fn uuid_of(aci: &Aci) -> Option<Uuid> {
 /// Attachments are fetched later through `Backend::attachment(id)`; the id
 /// is the whole encoded AttachmentPointer, which holds the CDN location and keys.
 pub fn attachment_id(p: &AttachmentPointer) -> String {
-    B64.encode(p.encode_to_vec())
+    Attachment::handle(&p.encode_to_vec())
 }
 
 pub fn pointer_from_id(id: &str) -> anyhow::Result<AttachmentPointer> {
-    let bytes = B64.decode(id)?;
+    let bytes = Attachment::pointer(id)?;
     Ok(AttachmentPointer::decode(bytes.as_slice())?)
 }
 
@@ -301,6 +298,10 @@ pub fn map_content(me: &Aci, sender: Aci, client_ts: u64, body: &ContentBody) ->
             out.extend(crate::call_link_sync::event_of(s));
             // Our phone viewed or played something (DESIGN.md, Viewed receipts).
             out.extend(crate::viewed::sync_event(s));
+            // Our phone has a message's files for us again.
+            if let Some(SyncContent::AttachmentBackfillResponse(a)) = &s.content {
+                out.extend(crate::phone_files::answer(a));
+            }
             // The phone's whole blocked list (people only; we don't block
             // groups).
             if let Some(SyncContent::Blocked(b)) = &s.content {

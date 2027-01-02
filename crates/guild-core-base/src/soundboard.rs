@@ -11,22 +11,25 @@
 //! recordings to license or ship: [`pcm`] gives 16-bit mono samples at
 //! [`SAMPLE_RATE`], [`wav`] the same as a WAV file for players that want one.
 
+use crate::lang::Word;
+use crate::word;
+
 /// One of the soundboard's sounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sound {
     pub emoji: &'static str,
-    pub name: &'static str,
+    pub name: Word,
 }
 
 /// Every sound, in the order the apps show them.
 pub const SOUNDS: &[Sound] = &[
-    Sound { emoji: "📯", name: "Air horn" },
-    Sound { emoji: "🥁", name: "Ba dum tss" },
-    Sound { emoji: "🦗", name: "Crickets" },
-    Sound { emoji: "🎺", name: "Sad trombone" },
-    Sound { emoji: "🔔", name: "Ding" },
-    Sound { emoji: "🙌", name: "Applause" },
-    Sound { emoji: "✨", name: "Ta-da" },
+    Sound { emoji: "📯", name: word!("Air horn", in "a sound to play in a call") },
+    Sound { emoji: "🥁", name: word!("Ba dum tss", in "a sound to play in a call") },
+    Sound { emoji: "🦗", name: word!("Crickets", in "a sound to play in a call") },
+    Sound { emoji: "🎺", name: word!("Sad trombone", in "a sound to play in a call") },
+    Sound { emoji: "🔔", name: word!("Ding", in "a sound to play in a call") },
+    Sound { emoji: "🙌", name: word!("Applause", in "a sound to play in a call") },
+    Sound { emoji: "✨", name: word!("Ta-da", in "a sound to play in a call") },
 ];
 
 pub const SAMPLE_RATE: u32 = 22_050;

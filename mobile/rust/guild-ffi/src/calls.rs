@@ -66,6 +66,7 @@ fn hangup_name(k: HangupKind) -> &'static str {
     }
 }
 
+// Not translated: the app's own mistake.
 fn hangup_of(s: &str) -> anyhow::Result<HangupKind> {
     Ok(match s {
         "normal" => HangupKind::Normal,
@@ -94,6 +95,7 @@ pub(crate) fn signal_json(s: &CallSignal) -> Value {
     }
 }
 
+// Not translated: the app's own mistake.
 pub(crate) fn signal_of(v: &Value) -> anyhow::Result<CallSignal> {
     let s = |k: &str| v[k].as_str().ok_or_else(|| anyhow::anyhow!("call signal needs {k:?}"));
     let id = || -> anyhow::Result<u64> { Ok(s("id")?.parse()?) };
@@ -233,6 +235,7 @@ pub(crate) fn forward_signals(s: &Session, client: &Client) {
 }
 
 /// The demo's calls, started (and their events forwarded) on first use.
+// Not translated: the app's own mistake.
 fn demo_calls(s: &Arc<Session>, c: &Client) -> anyhow::Result<Arc<DemoCalls>> {
     anyhow::ensure!(s.demo.lock().unwrap().is_some(), "calls run in the phone's RingRTC under Signal: use call_signal_send");
     let mut slot = s.calls.lock().unwrap();
@@ -262,6 +265,7 @@ fn demo_calls(s: &Arc<Session>, c: &Client) -> anyhow::Result<Arc<DemoCalls>> {
     Ok(d)
 }
 
+// Not translated: the app's own mistake.
 fn call_id(s: &str) -> anyhow::Result<u64> {
     s.parse().map_err(|_| anyhow::anyhow!("bad call id {s:?}"))
 }
@@ -427,6 +431,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         }
         Req::Soundboard => json!(guild_core::soundboard::SOUNDS.iter().map(|s| json!({"emoji": s.emoji, "name": s.name})).collect::<Vec<_>>()),
         Req::SoundWav { emoji } => {
+            // Not translated: the app's own mistake.
             json!(B64.encode(guild_core::soundboard::wav(&emoji).ok_or_else(|| anyhow::anyhow!("no such sound"))?))
         }
         Req::DemoCallHandBy { who, raised } => {
@@ -481,6 +486,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
             demo_calls(s, c)?.remote_video(on, screen);
             Value::Null
         }
+        // Not translated: the app's own mistake.
         other => anyhow::bail!("not a call request: {other:?}"),
     })
 }

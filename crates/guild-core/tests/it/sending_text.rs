@@ -265,3 +265,25 @@ proptest::proptest! {
         });
     }
 }
+
+/// A new message's time is after our newest one's here, also when that one
+/// shows in a thread: two with one time would be one message.
+#[tokio::test]
+async fn its_time_is_after_our_newest_in_a_thread() {
+    let net = MockNetwork::new();
+    let (you_b, ada_b) = (net.account("You"), net.account("Ada"));
+    let you = client(&you_b).await;
+    let sid = you.create_server("Night Owls", None).await.unwrap();
+    let g = you.manifest(&sid).unwrap().channels[0].group.id;
+    let root = you.send_text(&g, "the roof", None).await.unwrap();
+    let t = you.create_thread(&MessageRef { group: g, author: you.me(), sent_at: root }, "Roof").await.unwrap();
+    // The network's clock is a minute ahead from here on.
+    let chat = ada_b.create_group("Ahead", "", &[]).await.unwrap().id;
+    let ahead = now_ms() + 60_000;
+    ada_b.send(&chat, OutgoingMessage { body: "hoot".into(), sent_at: Some(ahead), ..Default::default() }).await.unwrap();
+    let inside = you.send_in_thread(&sid, &t, "it leaks", None).await.unwrap();
+    assert!(inside > ahead);
+    let at = you.start_text(&g, "a new subject", None).await.unwrap();
+    assert!(at > inside, "{at} after {inside}");
+    until("both are there", || sent(&you, &g, at) && you.thread_messages(&sid, &t).len() == 2).await;
+}

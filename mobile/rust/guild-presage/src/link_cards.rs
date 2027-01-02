@@ -14,17 +14,19 @@
 use crate::{cdn, contacts, mapping, Mgr};
 use guild_core::backend::{LinkPreview, OutgoingMessage};
 use presage::libsignal_service::sender::AttachmentSpec;
-use presage::model::previews::{self, Error};
+use presage::model::previews::{self, Error, PreviewContent};
 use presage::proto::{AttachmentPointer, Preview};
 use std::future::Future;
 use std::time::{Duration, Instant};
+
+mod post;
 
 /// The card for `msg`, if it has a link Signal's apps take one for and the
 /// account has link previews on (the phone's setting).
 pub(crate) async fn card(m: &Mgr, msg: &OutgoingMessage) -> Option<Preview> {
     // A client of its own each time: a kept one's idle connections die with
     // a network change or a sleep, and the next page then waits on them.
-    let client = || previews::client_builder().build();
+    let client = |b: reqwest::ClientBuilder| b.build();
     let upload = |spec, bytes| async move { crate::upload::put(m, spec, bytes).await.ok() };
     make(m.settings().link_previews, msg, client, cdn::PREVIEW, upload).await
 }
@@ -32,7 +34,7 @@ pub(crate) async fn card(m: &Mgr, msg: &OutgoingMessage) -> Option<Preview> {
 async fn make<F: Future<Output = Option<AttachmentPointer>>>(
     on: bool,
     msg: &OutgoingMessage,
-    client: impl FnOnce() -> reqwest::Result<reqwest::Client>,
+    client: impl FnOnce(reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client>,
     limit: Duration,
     upload: impl FnOnce(AttachmentSpec, Vec<u8>) -> F,
 ) -> Option<Preview> {
@@ -64,19 +66,35 @@ async fn make<F: Future<Output = Option<AttachmentPointer>>>(
     let started = Instant::now();
     let by = tokio::time::Instant::now() + limit;
     let ms = || started.elapsed().as_millis() as u64;
-    let client = match client() {
+    let post = post::asked(&link);
+    let builder = match post {
+        // No redirects: see post.rs.
+        Some(_) => previews::client_builder().redirect(reqwest::redirect::Policy::none()),
+        None => previews::client_builder(),
+    };
+    let client = match client(builder) {
         Ok(c) => c,
         Err(_) => {
             tracing::info!("no link card: couldn't set up HTTPS");
             return None;
         }
     };
-    let mut page = match previews::fetch_page(link.as_str(), &client, by).await {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::info!(ms = ms(), "no link card: {}", why(&e));
-            return None;
-        }
+    let said = match &post {
+        // Its page is still to be asked for, should this come to nothing.
+        Some(p) => post::content(&link, p, &client, by - limit / 2).await,
+        None => None,
+    };
+    let mut page = match said {
+        Some(p) => p,
+        None => match previews::fetch_page(link.as_str(), &client, by).await {
+            // Not known to be one for everyone: without its picture.
+            Ok(p) if post.is_some() => PreviewContent { image: None, image_url: None, ..p },
+            Ok(p) => p,
+            Err(e) => {
+                tracing::info!(ms = ms(), "no link card: {}", why(&e));
+                return None;
+            }
+        },
     };
     let picture = async {
         if let Some(url) = page.image_url.take() {
@@ -84,8 +102,10 @@ async fn make<F: Future<Output = Option<AttachmentPointer>>>(
             (page.image, page.image_content_type) = (Some(bytes), Some(kind));
         }
         let Some((spec, bytes)) = previews::build_preview_image(&page) else { return Ok(None) };
+        // Not translated: for the log.
         upload(spec, bytes).await.map(Some).ok_or_else(|| "its upload failed".to_string())
     };
+    // Not translated: for the log.
     let got = tokio::time::timeout_at(by, picture).await.unwrap_or_else(|_| Err("it took too long".into()));
     let image = match got {
         Ok(image) => image,
@@ -117,6 +137,7 @@ fn kept(p: &LinkPreview) -> Preview {
 }
 
 /// An error for the log. In our words: reqwest's quote the link.
+// Not translated: for the log.
 fn why(e: &Error) -> String {
     match e {
         Error::ReqwestError(e) => match e.status() {

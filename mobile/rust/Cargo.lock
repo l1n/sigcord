@@ -1495,6 +1495,7 @@ name = "guild-map"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "guild-core-base",
  "prost",
  "serde",
  "serde_json",
@@ -1517,6 +1518,7 @@ dependencies = [
  "guild-core",
  "guild-core-signal",
  "guild-map",
+ "guild-signalcli",
  "h2",
  "hex",
  "hkdf",
@@ -1543,6 +1545,26 @@ dependencies = [
  "tungstenite",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "guild-signalcli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "guild-core-signal",
+ "hex",
+ "prost",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
+ "verified-garbage",
 ]
 
 [[package]]

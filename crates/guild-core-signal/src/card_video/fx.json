@@ -1,0 +1,17 @@
+{"code":200,"message":"OK","tweet":{
+  "url":"https://x.com/owl_county_parks/status/1000000000000000021","id":"1000000000000000021",
+  "text":"The barn owls are back 🦉\nFirst of this winter, filmed from the hide.",
+  "author":{"id":"21","name":"Owl County Parks","screen_name":"owl_county_parks","avatar_url":"https://pbs.twimg.com/profile_images/1/owl.jpg"},
+  "possibly_sensitive":false,
+  "media":{"videos":[{
+    "type":"video","url":"https://video.twimg.com/amplify_video/21/vid/avc1/1920x1080/best.mp4?tag=14",
+    "thumbnail_url":"https://pbs.twimg.com/amplify_video_thumb/21/img/still.jpg","duration":42.5,"width":1920,"height":1080,"format":"video/mp4",
+    "formats":[
+      {"url":"https://video.twimg.com/amplify_video/21/pl/list.m3u8?tag=14","container":"m3u8"},
+      {"url":"https://video.twimg.com/amplify_video/21/vid/avc1/480x270/small.mp4?tag=14","bitrate":288000,"container":"mp4","codec":"h264"},
+      {"url":"https://video.twimg.com/amplify_video/21/vid/avc1/1920x1080/best.mp4?tag=14","bitrate":10368000,"container":"mp4","codec":"h264"},
+      {"url":"https://video.twimg.com/amplify_video/21/vid/hevc/1280x720/new.mp4?tag=14","bitrate":1500000,"container":"mp4","codec":"hevc"},
+      {"url":"https://video.twimg.com/amplify_video/21/vid/avc1/640x360/middle.mp4?tag=14","bitrate":832000,"container":"mp4","codec":"h264"},
+      {"url":"https://elsewhere.example/1280x720/other.mp4","bitrate":9000000,"container":"mp4","codec":"h264"},
+      {"url":"https://video.twimg.com/amplify_video/21/vid/avc1/1280x720/good.mp4?tag=14","bitrate":2176000,"container":"mp4","codec":"h264"}
+    ]}]}}}

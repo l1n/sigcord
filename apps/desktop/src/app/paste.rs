@@ -19,6 +19,7 @@
 use super::*;
 use guild_core::paste as core_paste;
 use std::path::Path;
+use guild_core::chat_pages::composer;
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -103,7 +104,7 @@ impl GuildApp {
                 match save_picture(picture, &dir, &pasted_stamp()) {
                     Ok(path) => vec![path],
                     Err(e) => {
-                        self.notify_error(format!("Couldn't paste that picture: {e}"), cx);
+                        self.notify_error(composer::not_pasted(Some(&e)), cx);
                         return true;
                     }
                 }
@@ -365,7 +366,7 @@ pub(crate) fn save_picture(picture: &Image, dir: &Path, stamp: &str) -> Result<P
     // On Linux it's in a folder that everyone on the computer can read and
     // write in: this one is ours alone, and no link that someone put there.
     if dir.is_symlink() {
-        return Err("the folder it would wait in is a link".into());
+        return Err(composer::folder_is_a_link().into());
     }
     crate::places::own_folder(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("pasted-{stamp}.{ext}"));

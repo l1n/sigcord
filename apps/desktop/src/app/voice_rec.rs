@@ -17,6 +17,7 @@ use super::*;
 use guild_core::voice_note::{self as vn, Draft, Step, Stopped};
 use guild_core::voice_play::{self as vp, Route};
 use paste::Stage;
+use guild_core::chat_pages::voice::WORDS as W;
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 mod device;
@@ -228,7 +229,7 @@ impl GuildApp {
         let (ms, db) = self.voice_rec.mic.sample();
         if self.voice_rec.drafts.get_mut(&place).is_some_and(|h| h.draft.tick(ms, db)) {
             if self.voice_stop(&place, cx) {
-                self.notify_error(vn::AT_LIMIT, cx);
+                self.notify_error(vn::AT_LIMIT.text(), cx);
             }
             return false;
         }
@@ -250,7 +251,7 @@ impl GuildApp {
         let why = match stopped {
             Ok(ms) => match held.draft.stopped(ms) {
                 Stopped::Kept => return true,
-                Stopped::TooShort => vn::TOO_SHORT.to_string(),
+                Stopped::TooShort => vn::TOO_SHORT.text().to_string(),
             },
             Err(e) => vn::record_failed(&e),
         };
@@ -319,11 +320,7 @@ impl GuildApp {
         };
         let place = place.clone();
         cx.spawn(async move |this, cx| {
-            let why = match task.await {
-                Ok(Ok(_)) => return,
-                Ok(Err(e)) => moderation::error_text(&e),
-                Err(e) => e.to_string(),
-            };
+            let Err(why) = crate::outcome::of(task.await) else { return };
             let _ = this.update(cx, |app, cx| {
                 app.voice_rec.drafts.entry(place.clone()).or_insert(Held { draft, play: None });
                 match &place.thread {
@@ -452,7 +449,7 @@ impl GuildApp {
             .rounded(px(4.))
             .cursor_pointer()
             .child(tw::icon("mic", px(22.)).text_color(t::muted()).group_hover(id, |s| s.text_color(t::text_strong())))
-            .says_tip("Record a Voice Message")
+            .says_tip(W.record.text())
             .on_click(cx.listener(move |this, _, _, cx| this.voice_mic_pressed(at, cx)))
             .into_any_element()
     }
@@ -494,7 +491,7 @@ impl GuildApp {
                 .child(tw::icon(icon, px(16.)).text_color(t::on_accent()))
         };
         let (p1, p2, p3) = (place.clone(), place.clone(), place.clone());
-        let send = round("voice-send", "send-horizontal", "Send").on_click(cx.listener(move |this, _, _, cx| this.voice_send(&p3, cx)));
+        let send = round("voice-send", "send-horizontal", W.send.text()).on_click(cx.listener(move |this, _, _, cx| this.voice_send(&p3, cx)));
         let row = div().flex().items_center().gap_2().px_2().py_1().min_h(px(40.));
         let row = match held.draft.step {
             Step::Recording => {
@@ -510,11 +507,11 @@ impl GuildApp {
                     .gap(px(2.))
                     .children(bars.into_iter().map(|b| div().flex_none().w(px(3.)).h(px(3. + 21. * b)).rounded_full().bg(t::text_strong()).opacity(0.35 + 0.65 * b)));
                 row.debug_selector(move || format!("voice-recording-{i}"))
-                    .child(button("voice-cancel", "trash", "Cancel").on_click(cx.listener(move |this, _, _, cx| this.voice_discard(&p1, cx))))
+                    .child(button("voice-cancel", "trash", W.cancel.text()).on_click(cx.listener(move |this, _, _, cx| this.voice_discard(&p1, cx))))
                     .child(div().size(px(10.)).flex_none().rounded_full().bg(t::danger()))
                     .child(div().flex_none().min_w(px(40.)).text_sm().text_color(t::text_strong()).child(SharedString::from(held.draft.clock(None))))
                     .child(meter)
-                    .child(button("voice-stop", "square", "Stop Recording").on_click(cx.listener(move |this, _, _, cx| {
+                    .child(button("voice-stop", "square", W.stop_recording.text()).on_click(cx.listener(move |this, _, _, cx| {
                         this.voice_stop(&p2, cx);
                     })))
                     .child(send)
@@ -527,9 +524,9 @@ impl GuildApp {
                 };
                 let playing = played.is_some();
                 row.debug_selector(move || format!("voice-review-{i}"))
-                    .child(button("voice-delete", "trash", "Delete").on_click(cx.listener(move |this, _, _, cx| this.voice_discard(&p1, cx))))
-                    .child(round("voice-play", if playing { "square" } else { "play" }, if playing { "Stop" } else { "Play" }).on_click(cx.listener(move |this, _, _, cx| this.voice_play(&p2, cx))))
-                    .child(div().flex_none().flex().items_center().gap_1().text_xs().text_color(t::muted()).child(tw::icon("mic", px(12.)).text_color(t::muted())).child("Voice message"))
+                    .child(button("voice-delete", "trash", W.delete.text()).on_click(cx.listener(move |this, _, _, cx| this.voice_discard(&p1, cx))))
+                    .child(round("voice-play", if playing { "square" } else { "play" }, if playing { W.stop } else { W.play }.text()).on_click(cx.listener(move |this, _, _, cx| this.voice_play(&p2, cx))))
+                    .child(div().flex_none().flex().items_center().gap_1().text_xs().text_color(t::muted()).child(tw::icon("mic", px(12.)).text_color(t::muted())).child(W.voice_message.text()))
                     .child(div().flex_1().min_w(px(0.)).h(px(4.)).rounded_full().bg(t::muted().opacity(0.35)).child(div().h_full().w(relative(frac)).rounded_full().bg(t::text_strong())))
                     .child(div().flex_none().text_xs().text_color(t::muted()).child(SharedString::from(held.draft.clock(played))))
                     .child(send)

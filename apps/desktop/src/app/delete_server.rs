@@ -58,7 +58,7 @@ pub(crate) fn type_to_confirm(window: &mut Window, cx: &mut App, ask: guild_core
         d.title(SharedString::from(ask.title.clone()))
             .w(px(440.))
             .child(div().text_color(t::text()).words(ask.body.clone()))
-            .child(div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(ask.label.to_uppercase()))
+            .child(div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(&ask.label).into_owned()))
             .child(Input::new(&i).aria_label(ask.label.clone()))
             .children(bad.get().then(|| div().pt_1().text_xs().text_color(t::danger_text()).words(ask.wrong.clone())))
             .footer(
@@ -67,7 +67,7 @@ pub(crate) fn type_to_confirm(window: &mut Window, cx: &mut App, ask: guild_core
                     .justify_end()
                     .gap_2()
                     .pt_3()
-                    .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+                    .child(Button::new("cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
                     .child(
                         Button::new("ok")
                             .with_variant(if ask.danger { ButtonVariant::Danger } else { ButtonVariant::Primary })

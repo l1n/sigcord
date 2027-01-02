@@ -161,7 +161,7 @@ fn he_slash_they_refused_keeps_what_was_typed(cx: &mut TestAppContext) {
     s.open_thread_on("picnic?");
     s.type_in_thread("s/he/they, whichever");
     s.key("enter");
-    s.until("core's words again", |a| a.notice.as_ref().is_some_and(|n| n.0 == guild_core::typed_shortcut::NOTHING_TO_EDIT));
+    s.until("core's words again", |a| a.notice.as_ref().is_some_and(|n| n.0 == guild_core::typed_shortcut::NOTHING_TO_EDIT.text()));
     assert_eq!(s.thread_text(), "s/he/they, whichever");
     assert_eq!(s.cx.read(|cx| s.app().read(cx).thread.as_ref().unwrap().messages.len()), 1);
 }

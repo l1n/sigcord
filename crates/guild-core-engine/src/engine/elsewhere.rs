@@ -127,7 +127,7 @@ impl Engine {
         let mut out = self.read_chats();
         for (g, (from, to)) in std::mem::take(&mut self.elsewhere.before) {
             let read = self.activity.get(&g).map_or(0, |a| a.read_up_to);
-            let refs: Vec<MessageRef> = self.others_after(&g, read.max(from.saturating_sub(1))).into_iter().filter(|r| r.sent_at <= to).collect();
+            let refs: Vec<MessageRef> = self.unread_after(&g, read.max(from.saturating_sub(1))).into_iter().filter(|r| r.sent_at <= to).collect();
             for r in &refs[refs.len().saturating_sub(OWED)..] {
                 let Some(m) = self.lookup(r).filter(|m| !m.deleted) else { continue };
                 let mention = self.mention_in(&g, &m.author, m.sent_at, &m.body, &m.ranges, m.quote.as_ref());

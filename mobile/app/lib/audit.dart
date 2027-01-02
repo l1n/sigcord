@@ -4,7 +4,9 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'bold_line.dart';
 import 'emoji.dart';
+import 'fit_title.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -12,8 +14,8 @@ import 'theme.dart';
 Future<void> showAuditLog(BuildContext context, GuildStore store) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => AuditLogScreen(store: store)));
 
-/// An entry's icon (core gives its words: AuditView's verb, target_label,
-/// reason_label, detail_label and group).
+/// An entry's icon (core gives its words: AuditView's line, detail_label and
+/// group).
 IconData auditIcon(String kind) => switch (kind) {
       'server_update' => Icons.settings_rounded,
       'owner_transfer' => Icons.workspace_premium_rounded,
@@ -86,7 +88,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     // Core's words, the computer's log's too.
     final words = Pure.auditLogWords;
     return Scaffold(
-      appBar: AppBar(title: Text(words['title'] as String)),
+      appBar: AppBar(title: FitTitle(words['title'] as String)),
       body: FutureBuilder<List<Json>>(
         future: log,
         builder: (context, snap) {
@@ -104,9 +106,11 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
               await f;
             },
             child: ListView(children: [
-              SizedBox(
-                height: 48,
-                child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), children: [
+              // As high as its chips, which grow with the text.
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Row(children: [
                   for (final (key, label) in [('', words['all'] as String), for (final g in groups) (g['key'] as String, g['label'] as String)])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
@@ -135,33 +139,13 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   Widget _row(GuildStore store, Json e) {
     final kind = e['kind'] as String? ?? '';
     final icon = auditIcon(kind);
-    final by = e['by_name'] as String? ?? '';
-    // Core's words; a detail ending in a time leaves the time to us.
-    final verb = e['verb'] as String? ?? '';
-    final target = e['target_label'] as String? ?? '';
-    // A moderator's reason ends the line, right after the target.
-    final why = e['reason_label'] as String? ?? '';
-    final at = e['detail_time'] as int?;
-    final detail = [e['detail_label'] as String? ?? '', if (at != null) Pure.whenLabel(at)].where((s) => s.isNotEmpty).join(' ');
+    // Core's line, its names bold wherever the language has them.
+    final line = ((e['line'] as List?) ?? const []).cast<Json>();
+    final until = e['until'] as int?;
+    final detail = until == null ? e['detail_label'] as String? ?? '' : Pure.auditUntil(until);
     return ListTile(
       leading: CircleAvatar(radius: 18, backgroundColor: Palette.input, child: Icon(icon, size: 19, color: Palette.text)),
-      title: Text.rich(
-        TextSpan(children: [
-          WidgetSpan(
-            alignment: PlaceholderAlignment.baseline,
-            baseline: TextBaseline.alphabetic,
-            child: EmojiText(by, store: store, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-          ),
-          TextSpan(text: ' $verb ', style: TextStyle(color: Palette.text)),
-          if (target.isNotEmpty)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.baseline,
-              baseline: TextBaseline.alphabetic,
-              child: EmojiText(target, store: store, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-            ),
-          if (why.isNotEmpty) TextSpan(text: why, style: TextStyle(color: Palette.text)),
-        ]),
-      ),
+      title: BoldLine(line, store: store, style: TextStyle(color: Palette.text)),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (detail.isNotEmpty) EmojiText(detail, store: store, ours: true, style: TextStyle(color: Palette.muted)),
         Text(Pure.whenLabel(e['at'] as int), style: TextStyle(fontSize: 12, color: Palette.muted)),

@@ -20,6 +20,12 @@
 
 use super::*;
 use crate::stories::*;
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
+
+const MY_STORY_NAME: Word = word!("My Story", in "what Signal calls a story for all your connections, or those you chose");
+const NO_NAME: Word = word!("Group", in "a Signal group that has no name");
+const YOU: Word = word!("You", in "whose story it is");
 
 /// A story we hold.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -319,11 +325,11 @@ impl Engine {
     pub fn story_destinations(&self) -> Vec<Destination> {
         let my = self.chats.org.story_lists.iter().find(|l| l.id == MY_STORY);
         let detail = match my {
-            Some(l) if l.block_list && !l.members.is_empty() => format!("All Signal connections, {} excluded", l.members.len()),
-            Some(l) if !l.block_list => format!("Only share with {}", l.members.len()),
-            _ => "All Signal connections".into(),
+            Some(l) if l.block_list && !l.members.is_empty() => tr_n!(n = l.members.len(), "All Signal connections, {n} excluded", in "who sees your story"),
+            Some(l) if !l.block_list => tr_n!(n = l.members.len(), "Only share with {n}", in "who sees your story: how many people"),
+            _ => tr!("All Signal connections", in "who sees your story").into(),
         };
-        let mut out = vec![Destination { id: MY_STORY.into(), name: "My Story".into(), detail, is_group: false }];
+        let mut out = vec![Destination { id: MY_STORY.into(), name: MY_STORY_NAME.text().into(), detail, is_group: false }];
         let mut groups: Vec<(&GroupId, &GroupInfo)> =
             self.groups.iter().filter(|(g, i)| dm_peer(g).is_none() && self.locate(g).is_none() && i.members.contains(&self.me)).collect();
         groups.sort_by_key(|(_, i)| i.title.to_lowercase());
@@ -331,8 +337,8 @@ impl Engine {
             let n = i.members.len();
             out.push(Destination {
                 id: g.to_base64(),
-                name: if i.title.is_empty() { "Group".into() } else { i.title.clone() },
-                detail: format!("Group story · {n} member{}", if n == 1 { "" } else { "s" }),
+                name: if i.title.is_empty() { NO_NAME.text().into() } else { i.title.clone() },
+                detail: crate::lang::facts([tr!("Group story", in "where a story can be posted: for the members of a group").to_string(), tr_n!(n, "1 member", "{n} members")]),
                 is_group: true,
             });
         }
@@ -342,7 +348,7 @@ impl Engine {
     fn story_group_name(&self, g: &GroupId) -> String {
         match self.locate(g) {
             Some((s, Some(c))) => format!("{} #{}", s.manifest.name, c.name),
-            _ => self.groups.get(g).map(|i| i.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Group".into()),
+            _ => self.groups.get(g).map(|i| i.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| NO_NAME.text().into()),
         }
     }
 
@@ -367,10 +373,11 @@ impl Engine {
 
     fn story_view(&self, s: &Story, now: u64) -> StoryView {
         let is_me = s.author == self.me;
-        let author_name = if is_me { "You".to_string() } else { self.display_name(&s.author, None) };
+        let author_name = if is_me { YOU.to_string() } else { self.display_name(&s.author, None) };
         let group_name = s.group.map(|g| self.story_group_name(&g));
         let title = match &group_name {
-            Some(g) => format!("{author_name} to {g}"),
+            Some(group) if is_me => tr!("You to {group}", in "whose story it is, and the group it was posted to"),
+            Some(group) => tr!("{name} to {group}", in "whose story it is, and the group it was posted to", name = author_name),
             None => author_name.clone(),
         };
         let first = author_name.split_whitespace().next().unwrap_or(&author_name).to_string();
@@ -387,10 +394,9 @@ impl Engine {
             by.sort_by_key(|v| std::cmp::Reverse(v.1));
             let count = by.len() as u32;
             let label = match (on, count) {
-                (false, _) => "Views off".to_string(),
-                (true, 0) => "No views yet".into(),
-                (true, 1) => "1 view".into(),
-                (true, n) => format!("{n} views"),
+                (false, _) => tr!("Views off", in "under your story: you don't see who viewed it").to_string(),
+                (true, 0) => tr!("No views yet", in "under your story").into(),
+                (true, n) => tr_n!(n, "1 view", "{n} views", in "under your story: how many people saw it"),
             };
             ViewsView {
                 count,
@@ -405,9 +411,9 @@ impl Engine {
                 let lists: BTreeSet<&str> = s.recipients.iter().flat_map(|r| r.lists.iter().map(String::as_str)).collect();
                 let names: Vec<String> = lists
                     .iter()
-                    .map(|id| if *id == MY_STORY { "My Story".to_string() } else { self.chats.org.story_lists.iter().find(|l| l.id == *id).map(|l| l.name.clone()).unwrap_or_else(|| "Custom story".into()) })
+                    .map(|id| if *id == MY_STORY { MY_STORY_NAME.to_string() } else { self.chats.org.story_lists.iter().find(|l| l.id == *id).map(|l| l.name.clone()).unwrap_or_else(|| tr!("Custom story", in "a story for people you chose, whose name isn't known").into()) })
                     .collect();
-                if names.is_empty() { "My Story".into() } else { names.join(", ") }
+                if names.is_empty() { MY_STORY_NAME.text().into() } else { crate::lang::commas(&names) }
             }
         });
         StoryView {
@@ -425,7 +431,7 @@ impl Engine {
             video,
             allows_replies: allows,
             can_reply: !is_me && allows && still_in,
-            reply_hint: if s.group.is_some() { "Reply to Group".into() } else { format!("Reply to {first}") },
+            reply_hint: if s.group.is_some() { tr!("Reply to Group", in "in the empty box under a story that was posted to a group").into() } else { tr!("Reply to {name}", in "in the empty box under somebody's story", name = first) },
             viewed: is_me || s.viewed,
             duration_ms: duration_ms(&s.content.body),
             expires_at: s.expires_at(),
@@ -482,8 +488,8 @@ impl Engine {
     pub(crate) fn story_link(&self, special: &crate::special::Special) -> Option<crate::special::StoryLink> {
         let r = special.story_ref()?;
         let s = self.find_story(&r).filter(|s| s.expires_at() > now_ms())?;
-        let who = if s.author == self.me { "You".to_string() } else { self.display_name(&s.author, None) };
-        Some(crate::special::StoryLink { author: r.author, sent_at: r.sent_at, label: format!("{who} · Story"), what: what(&s.content.body) })
+        let who = if s.author == self.me { YOU.to_string() } else { self.display_name(&s.author, None) };
+        Some(crate::special::StoryLink { author: r.author, sent_at: r.sent_at, label: crate::lang::facts([who, tr!("Story", in "over an answer to a story, after whose it was").into()]), what: what(&s.content.body) })
     }
 }
 

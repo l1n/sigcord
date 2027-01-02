@@ -176,16 +176,12 @@ impl GuildApp {
             .child(tw::icon("users", px(14.)).text_color(t::on_fill()));
         let (join, no) = (group.clone(), group.clone());
         Some(
-            div()
-                .absolute()
-                .top(px(72.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
+            call_ui::ring_place()
                 .child(
                     div()
                         .id("group-ring")
+                        .debug_selector(|| "group-ring".into())
+                        .flex_none()
                         .w(px(320.))
                         .p_6()
                         .rounded(px(12.))
@@ -199,16 +195,20 @@ impl GuildApp {
                         .items_center()
                         .gap_3()
                         .child(div().relative().size(px(80.)).child(pulse).child(face).child(badge))
-                        .child(div().pt_1().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&place, px(24.)))
+                        .child(div().debug_selector(|| "group-ring-name".into()).max_w_full().pt_1().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&place, px(24.)))
                         .child(
                             div()
+                                .debug_selector(|| "group-ring-from".into())
+                                .max_w_full()
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
                                 .text_sm()
                                 .text_color(t::muted())
-                                .child(tw::icon("phone-incoming", px(14.)).text_color(t::muted()))
-                                .words(words.body),
+                                .child(div().flex_none().child(tw::icon("phone-incoming", px(14.)).text_color(t::muted())))
+                                // (Three lines: enough for nearly any name. More would
+                                // push the buttons out of the smallest window.)
+                                .child(div().min_w(px(0.)).line_clamp(3).text_ellipsis().words(words.body)),
                         )
                         .child(
                             div()

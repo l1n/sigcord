@@ -295,7 +295,7 @@ impl MapScreen {
         }
         for (i, art) in all.into_iter().enumerate() {
             let what = match &art {
-                None => div().px_1().flex().items_center().gap_1().child(tw::icon("vibrate", px(18.)).text_color(t::on_accent())).child(WORDS.buzz).into_any_element(),
+                None => div().px_1().flex().items_center().gap_1().child(tw::icon("vibrate", px(18.)).text_color(t::on_accent())).child(WORDS.buzz.text()).into_any_element(),
                 Some(a) => self.sticker_art(&a.emoji, &a.files, &a.sticker, 24., cx),
             };
             let (who, buzz) = (f.aci.clone(), art.is_none());
@@ -376,7 +376,7 @@ impl MapScreen {
             out.push(self.render_from(ask, burst, cx));
         }
         if let Some(more) = more {
-            let more = if all { WORDS.close.to_string() } else { more };
+            let more = if all { WORDS.close.text().to_string() } else { more };
             out.push(
                 div()
                     .id("map-incoming-more")
@@ -472,7 +472,7 @@ impl MapScreen {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("x", px(14.)).text_color(t::muted()))
-                    .says_tip(WORDS.close)
+                    .says_tip(WORDS.close.text())
                     .on_click(cx.listener(move |m, _, _, cx| {
                         m.bursts.away.extend(keys.iter().cloned());
                         cx.notify();

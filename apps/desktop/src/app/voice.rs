@@ -15,6 +15,7 @@ use guild_core::desktop_os::DesktopOs;
 use crate::sound::Playback;
 use guild_core::voice_note::System;
 use guild_core::voice_play::{self as vp, Route};
+use guild_core::chat_pages::voice::WORDS as W;
 
 #[cfg(test)]
 mod ui_tests;
@@ -199,7 +200,7 @@ impl GuildApp {
         let p = self.playing.as_ref().filter(|p| p.key == key);
         let (ms, played) = (p.and_then(|p| p.ms).or(file), p.map(Playing::elapsed_ms));
         let clock = match self.voice_files.get(key) {
-            Some(VoiceFile::Failed) => vp::UNAVAILABLE.to_string(),
+            Some(VoiceFile::Failed) => vp::UNAVAILABLE.text().to_string(),
             _ => vp::clock(ms, played),
         };
         Face { clock, progress: vp::progress(ms, played), playing: p.is_some(), paused: p.is_some_and(|p| p.paused.is_some()) }
@@ -376,7 +377,7 @@ impl GuildApp {
             .when_some(file, |d, (path, ms, readable)| {
                 d.cursor_pointer()
                     .hover(|s| s.opacity(0.9))
-                    .says_tip(if face.playing && !face.paused { "Pause" } else { "Play" })
+                    .says_tip(if face.playing && !face.paused { W.pause } else { W.play }.text())
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_voice(key.clone(), path.clone(), ms, readable, of.clone(), cx)))
             });
         div()
@@ -399,7 +400,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().flex().items_center().gap_1().text_xs().text_color(t::muted()).child(tw::icon("mic", px(12.)).text_color(t::muted())).child("Voice message"))
+                    .child(div().flex().items_center().gap_1().text_xs().text_color(t::muted()).child(tw::icon("mic", px(12.)).text_color(t::muted())).child(W.voice_message.text()))
                     .child(div().h(px(4.)).rounded_full().bg(t::hover_strong()).child(div().h_full().w(relative(face.progress)).rounded_full().bg(t::text_strong()))),
             )
             .child(div().flex_none().text_xs().text_color(t::muted()).child(SharedString::from(face.clock)))
@@ -415,7 +416,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("download", px(16.)).text_color(t::muted()))
-                    .says_tip("Save voice message")
+                    .says_tip(W.save.text())
                     .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(save_src.clone(), cx))),
             )
             .into_any_element()

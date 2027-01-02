@@ -115,7 +115,7 @@ impl Client {
             }
         }
         if chats.is_empty() || chats.len() > forward::MAX_CHATS {
-            return Err(ClientError::Invalid(forward::picked_line(0)));
+            return Err(ClientError::said(|| forward::picked_line(0)));
         }
         Ok(chats)
     }
@@ -129,7 +129,7 @@ impl Client {
             let g = group_id(&c.group)?;
             let made = self.forward_one(&g, parts, note).map_err(|e| match chats.len() {
                 1 => e,
-                _ => ClientError::Invalid(format!("{}: {}", crate::place::chat_name(&c.kind, &c.name), e.user_text(crate::now_ms()))),
+                _ => ClientError::said(|| crate::lang::because(&crate::place::chat_name(&c.kind, &c.name), &e.user_text(crate::now_ms()))),
             });
             let (msg, note) = made?;
             out.push((g, msg, note));
@@ -158,12 +158,12 @@ impl Client {
         for (i, a) in parts.attachments.iter().enumerate() {
             self.emit(vec![Change::Forwarding { done: i, total: parts.attachments.len(), text: forward::getting(&parts.attachments, i) }]);
             let bytes = self.attachment(&a.id).await.map_err(|e| match e {
-                ClientError::Backend(BackendError::NotFound(_) | BackendError::Forbidden(_) | BackendError::Unsupported(_)) => ClientError::Invalid(forward::gone(a)),
+                ClientError::Gone | ClientError::Backend(BackendError::NotFound(_) | BackendError::Forbidden(_) | BackendError::Unsupported(_)) => ClientError::said(|| forward::gone(a)),
                 e => e,
             })?;
             // Someone's app may have left its place in it; ours doesn't
             // pass that on (see crate::clean_media).
-            let bytes = tokio::task::spawn_blocking(move || clean_media::clean(bytes)).await.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| ClientError::Invalid(e.to_string()))?;
+            let bytes = tokio::task::spawn_blocking(move || clean_media::clean(bytes)).await.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| ClientError::said(|| e.to_string()))?;
             // A folder of its own for each file: two may have one name.
             let paths: Vec<PathBuf> = (0..chats).map(|c| dir.with_file_name(format!("{}-{c}-{i}", dir.file_name().unwrap().to_string_lossy())).join(forward::file_name(a))).collect();
             out.iter_mut().zip(&paths).for_each(|(o, p)| o.0.push(p.clone()));

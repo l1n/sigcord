@@ -1,6 +1,7 @@
 """The whole release of main: test, build, try, publish (./dev release-all).
 
-  test-all
+  test-all           (only what a Mac alone can test, when GitHub has passed
+                     the whole suite for this very tree: ./dev ci passed)
   then side by side: mac-build
                      demo itest, apk, smoke, update itest   (emulator 1)
                      bot test                               (after the apk)
@@ -163,6 +164,12 @@ class Release:
             raise Failed("\n".join([f"exit {rc} (log: {path})", *("    " + l for l in telling[-tail:])]))
         return out
 
+    def tests(self):
+        there = subprocess.run([self.dev, "ci", "passed"], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if there.returncode == 0:
+            self.say("  " + there.stdout.strip() + "; here only what a Mac alone can test")
+        self.run("test-all", self.dev, "test-all", *(["--mac"] if there.returncode == 0 else []))
+
     def smoke(self):
         """The release APK opens on emulator 1 and is still there after 15 s."""
         adb = shlex.split(os.environ.get("SG_RELEASE_ADB") or os.environ["SG_ADB"]) + ["-s", "emulator-5554"]
@@ -308,7 +315,7 @@ class Release:
         os.makedirs(self.logs, exist_ok=True)
         self.say(f"release of {self.commit[:12]}")
         self.room()
-        self.step("test-all", lambda: self.run("test-all", self.dev, "test-all"))
+        self.step("test-all", self.tests)
         built = threading.Event()
         self.side_by_side(
             lambda: self.step("mac-build", lambda: self.run("mac-build", self.dev, "mac-build"), files=[APP]),

@@ -14,6 +14,8 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use guild_core::my_profile::SquareCrop;
 use guild_core::sticker_maker::{self as maker, Change as Edit, DraftList, DraftSummary, DraftView, Frame, PackServer, StickerEdit, StickerView};
 use std::io::Read as _;
+use guild_core::chat_pages::stickers::{self as pages, WORDS as W};
+use guild_core::lang;
 
 /// The box a square is chosen in.
 const CROP_BOX: f32 = 200.;
@@ -102,14 +104,14 @@ fn sliders_of(w: u32, h: u32, crop: Option<SquareCrop>) -> (f32, f32, f32) {
 
 /// A picked file, read up to the size core takes.
 fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("Couldn't read that file: {e}."))?;
+    let meta = std::fs::metadata(path).map_err(|e| pages::not_read(&e.to_string()))?;
     if !meta.is_file() {
-        return Err("That isn't a picture file.".into());
+        return Err(W.not_a_picture.to_string());
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(maker::art::INPUT_MAX as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("Couldn't read that file: {e}."))?;
+        .map_err(|e| pages::not_read(&e.to_string()))?;
     Ok(bytes)
 }
 
@@ -126,7 +128,7 @@ impl GuildApp {
             .detach();
             e
         };
-        let (title, author) = (input("Name your pack"), input("Your name"));
+        let (title, author) = (input(W.title_hint.text()), input(W.author_name.text()));
         let mut slider = |min: f32, max: f32, value: f32, step: f32| {
             let s = cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(value));
             cx.subscribe(&s, |this: &mut GuildApp, _, ev: &SliderEvent, cx| this.maker_slid(ev, cx)).detach();
@@ -293,7 +295,7 @@ impl GuildApp {
 
     fn maker_add_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.maker.as_ref().and_then(|m| m.open.as_ref()).map(|v| v.id.clone()) else { return };
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Add pictures".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(W.add_pictures.text().into()) }, cx);
         let drafts = self.client.sticker_drafts();
         let rt = self.rt.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -312,7 +314,7 @@ impl GuildApp {
                         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         match read_file(&p).and_then(|b| drafts.add_picture(&id, &b).map_err(|e| e.to_string())) {
                             Ok(d) => last = Some(d),
-                            Err(e) => failed.push(format!("{name}: {e}")),
+                            Err(e) => failed.push(guild_core::lang::because(&name, &e)),
                         }
                     }
                     (last.map(|d| d.view()), failed)
@@ -381,7 +383,7 @@ impl GuildApp {
         }
         match emoji {
             ReactionEmoji::Unicode(e) => self.maker_apply(Edit::ToggleEmoji { sticker, emoji: e }, cx),
-            ReactionEmoji::Custom(_) => self.maker_say("Signal's stickers take standard emoji.".into(), true, cx),
+            ReactionEmoji::Custom(_) => self.maker_say(W.not_standard.to_string(), true, cx),
         }
     }
 
@@ -415,7 +417,7 @@ impl GuildApp {
                         m.emoji_for = None;
                     }
                     Ok((Err(e), _)) => m.said = Some((moderation::error_text(&e), true)),
-                    Err(e) => m.said = Some((e.to_string(), true)),
+                    Err(e) => m.said = Some((crate::outcome::broke_off(&e), true)),
                 }
                 // The new pack, as everyone will see it; closing it comes
                 // back here, to add it to servers.
@@ -443,7 +445,7 @@ impl GuildApp {
                 match res {
                     Ok((Ok(()), servers)) => m.servers = servers,
                     Ok((Err(e), _)) => m.said = Some((moderation::error_text(&e), true)),
-                    Err(e) => m.said = Some((e.to_string(), true)),
+                    Err(e) => m.said = Some((crate::outcome::broke_off(&e), true)),
                 }
                 cx.notify();
             });
@@ -580,10 +582,10 @@ impl GuildApp {
                                 .border_b_1()
                                 .border_color(t::border())
                                 .when(self.maker.as_ref().is_some_and(|m| m.open.is_some()), |d| {
-                                    d.child(Button::new("maker-back").small().ghost().label("‹ Packs").on_click(cx.listener(|a, _, _, cx| a.maker_back(cx))))
+                                    d.child(Button::new("maker-back").small().ghost().label(W.packs.text()).on_click(cx.listener(|a, _, _, cx| a.maker_back(cx))))
                                 })
                                 .child(div().flex_1().min_w(px(0.)).truncate().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(heading))
-                                .child(Button::new("maker-close").small().ghost().child(tw::icon("x", px(14.)).text_color(t::muted())).accessibility_label("Close").tooltip("Close").on_click(cx.listener(|a, _, _, cx| {
+                                .child(Button::new("maker-close").small().ghost().child(tw::icon("x", px(14.)).text_color(t::muted())).accessibility_label(guild_core::button_words::CLOSE.text()).tooltip(guild_core::button_words::CLOSE.text()).on_click(cx.listener(|a, _, _, cx| {
                                     a.maker = None;
                                     cx.notify();
                                 }))),
@@ -698,7 +700,7 @@ impl GuildApp {
                 .flex()
                 .justify_between()
                 .text_xs()
-                .child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text.to_uppercase()))
+                .child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words(lang::capitals(text).to_string()))
                 .when(n > 0, |d| d.child(div().text_color(if n > max { t::danger_text() } else { t::faint() }).words(format!("{n}/{max}"))))
         };
         let selected = self.maker.as_ref().and_then(|m| m.selected.clone());
@@ -719,7 +721,7 @@ impl GuildApp {
                     .border_2()
                     .border_color(if on { t::accent() } else { gpui::transparent_black().into() })
                     .cursor_pointer()
-                    .says_tab(guild_core::spoken::line([format!("Sticker {}", s.number), s.emoji.join(" "), if s.cover { "cover".into() } else { String::new() }, s.problem.clone().unwrap_or_default()]), on)
+                    .says_tab(s.spoken.clone(), on)
                     .on_click(cx.listener(move |a, _, w, cx| a.maker_select(Some(sid.clone()), w, cx)))
                     .children(face.map(|f| img(f).absolute().top(px(2.)).left(px(2.)).size(px(TILE - 8.)).object_fit(ObjectFit::Contain)))
                     .child(div().absolute().bottom(px(2.)).left(px(4.)).text_xs().text_color(t::faint()).child(SharedString::from(s.number.to_string())))
@@ -766,13 +768,13 @@ impl GuildApp {
             .child(Input::new(&title).aria_label(l.title.clone()).disabled(v.locked))
             .child(label(&l.author, guild_core::my_profile::length(&v.author), v.author_max))
             .child(Input::new(&author).aria_label(l.author.clone()).disabled(v.locked))
-            .child(div().pt_3().pb_1().flex().justify_between().text_xs().child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words("STICKERS")).child(div().text_color(t::faint()).words(v.count.clone())))
+            .child(div().pt_3().pb_1().flex().justify_between().text_xs().child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.stickers.text())).child(div().text_color(t::faint()).words(v.count.clone())))
             .child(grid)
             .when(v.stickers.is_empty(), |d| d.child(div().pt_2().text_sm().text_color(t::faint()).words(l.empty.clone())));
         if let Some(p) = v.published.clone() {
             let (link, pack) = (p.link.clone(), p.pack.clone());
             left = left
-                .child(div().pt_4().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("LINK"))
+                .child(div().pt_4().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.link_heading.text()))
                 .child(div().p_2().rounded(px(4.)).bg(t::input_bg()).text_xs().text_color(t::text()).words(p.link.clone()))
                 .child(div().pt_2().debug_selector(|| "maker-copy".into()).child(Button::new("maker-copy").small().label(SharedString::from(l.copy_link.clone())).on_click(cx.listener(move |a, _, _, cx| {
                     crate::copied::copy(link.clone(), crate::copied::What::Link, cx);
@@ -784,7 +786,7 @@ impl GuildApp {
                 ));
             let servers = self.maker.as_ref().map(|m| m.servers.clone()).unwrap_or_default();
             if !servers.is_empty() {
-                left = left.child(div().pt_4().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(l.servers.to_uppercase()));
+                left = left.child(div().pt_4().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(lang::capitals(&l.servers).to_string()));
                 for (i, s) in servers.into_iter().enumerate() {
                     let sid = s.id.clone();
                     left = left.child(div().pt_1().child(Button::new(("maker-server", i)).small().when(!s.has_it, |b| b.primary()).label(SharedString::from(s.label.clone())).disabled(s.has_it).on_click(
@@ -813,7 +815,7 @@ impl GuildApp {
 
     fn render_maker_sticker(&mut self, v: &DraftView, s: StickerView, cx: &mut Context<Self>) -> AnyElement {
         let l = v.labels.clone();
-        let heading = |t_: &str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(t_.to_uppercase());
+        let heading = |t_: &str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(lang::capitals(t_).to_string());
         let preview = self.maker_pic(&s.id, Pic::Preview, s.edit, cx);
         let on = |bg: u32, fg: u32, name: &str, p: Option<Arc<Image>>| {
             div()
@@ -851,7 +853,7 @@ impl GuildApp {
                     .bg(t::input_bg())
                     .cursor_pointer()
                     .hover(|d| d.bg(t::hover_strong()))
-                    .says_tip("Remove")
+                    .says_tip(W.remove_emoji.text())
                     .on_click(cx.listener(move |a, _, _, cx| a.maker_apply(Edit::ToggleEmoji { sticker: sid.clone(), emoji: e2.clone() }, cx)))
                     .child(tw::emoji(e, px(18.)))
                     .child(tw::icon("x", px(12.)).text_color(t::faint())),
@@ -938,7 +940,7 @@ impl GuildApp {
         let short = s.width.min(s.height).max(1) as f64;
         let room = |long: u32| 1.0 - crop.size * short / long.max(1) as f64 > 0.001;
         let slider = |name: &str, st: &Entity<SliderState>, on: bool| {
-            div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(name.to_uppercase()))).child(Slider::new(st).accessibility_label(name.to_string()).disabled(!on))
+            div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(lang::capitals(name).to_string()))).child(Slider::new(st).accessibility_label(name.to_string()).disabled(!on))
         };
         div()
             .pt_2()

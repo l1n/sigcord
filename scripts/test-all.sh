@@ -24,6 +24,9 @@
 #       only what this branch's changes since REF (default main) can reach:
 #       the groups, and in them the crates, scripts/changed.py finds. For the
 #       edit loop; the full suite still runs before a merge.
+#   ./dev test-all --mac
+#       only what GitHub's Linux runners can't test, for a release whose tree
+#       passed there (docs/design/ci.md, What's left for a Mac).
 #
 # Builds are incremental, and the desktop's take dev-loop.toml's settings as
 # ./dev shots and ui do (docs/design/build-disk.md, The edit loop).
@@ -31,7 +34,8 @@
 # On GitHub (docs/design/ci.md) the desktop group is built by one runner and
 # run by several: SG_TEST_ARCHIVE=FILE.tar.zst builds its tests into that
 # file and runs none, and with SG_TEST_PART=1/3 too runs that third of them
-# from it, building nothing.
+# from it, building nothing. Flutter's with SG_TEST_PART=1/2 runs half its
+# test files (scripts/flutter_parts.py); the analyzer is in the first.
 #
 # Not here: ./dev web test (core as wasm, in node), guild-calls (needs RingRTC's build: PRESAGE=1 apps/desktop/build.sh
 # test-calls) and the deep property-test run (PROPTEST_CASES=5000 ./dev test).
@@ -43,8 +47,8 @@ logs="$root/build/logs"
 mkdir -p "$logs"
 
 groups=() filters=()
-if [ "${1:-}" = --changed ]; then
-  shift
+if [ "${1:-}" = --changed ] || [ "${1:-}" = --mac ]; then
+  [ "$1" = --mac ] || shift
   picked="$(python3 -I "$root/scripts/changed.py" "$@")" || exit 1
   while IFS=$'\t' read -r g f; do
     [ -n "$g" ] || continue
@@ -79,6 +83,12 @@ fi
 # workspace, all or those the group's filter names.
 rust() {
   local filter dir="$2"; filter="$(filter_of "$1")"; shift 2
+  # As build.sh names it: crates with C in them are built again when this
+  # changes, and with them core and half the app, at every turn from
+  # test-all to ./dev shot and back.
+  if [ "$dir" = apps/desktop ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    local -x DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+  fi
   cd "$root/$dir" || return 1
   if [ -n "${SG_TEST_ARCHIVE:-}" ] && [ "$runner" = nextest ]; then
     if [ -n "${SG_TEST_PART:-}" ]; then
@@ -126,8 +136,15 @@ group() {
     mobile)  rust mobile mobile/rust "${mobile_args[@]}" ;;
     flutter)
       cd "$root/mobile/app" || return 1
+      local files=()
+      if [ -n "${SG_TEST_PART:-}" ]; then
+        # A runner has nothing else to do: a test process per core.
+        files=(-j "$(getconf _NPROCESSORS_ONLN)")
+        local f listed; listed="$(python3 -I "$root/scripts/flutter_parts.py" "$SG_TEST_PART")" && [ -n "$listed" ] || return 1
+        while IFS= read -r f; do files+=("$f"); done <<< "$listed"
+      fi
       # The analyzer runs while cargo builds.
-      flutter analyze > "$logs/.analyze.log" 2>&1 & local analyze=$!
+      case "${SG_TEST_PART:-1/}" in 1/*) flutter analyze ;; *) echo "(in part 1)" ;; esac > "$logs/.analyze.log" 2>&1 & local analyze=$!
       # The library as the mobile group builds it for guild-ffi's `props`
       # tests: one build for both groups, when they run together too (cargo
       # makes the second wait for the first).
@@ -140,7 +157,7 @@ group() {
       [ $h -eq 0 ] && [ -f "$lib" ] || { echo "error: no host build of guild-ffi ($lib)"; return 1; }
       echo "$lib"
       echo "== flutter test"
-      SG_FFI_HOST_LIB="$lib" flutter test --reporter expanded; local t=$?
+      SG_FFI_HOST_LIB="$lib" flutter test --reporter expanded ${files[@]+"${files[@]}"}; local t=$?
       [ $a -eq 0 ] && [ $t -eq 0 ] ;;
     *) echo "unknown group $1 (core, desktop, mobile, flutter)"; return 2 ;;
   esac
@@ -167,6 +184,7 @@ summary() {
       [ -n "${BASH_REMATCH[5]}" ] && tests+=", ${BASH_REMATCH[5]} failed"
     fi
     [ -n "$tests" ] || { grep -q '^== flutter test' "$log" && tests="did not finish" || tests="not run, guild-ffi for the host didn't build"; }
+    grep -q '^(in part 1)$' "$log" && analyze="in part 1"
     line="analyze: ${analyze:-did not finish}; test: $tests"
   elif [ "$runner" = nextest ]; then
     [ "$(filter_of "$g")" != "none()" ] || { echo "the scripts' own tests only"; return; }
@@ -247,5 +265,6 @@ for g in "${groups[@]}"; do
 done
 for g in ${failed[@]+"${failed[@]}"}; do failures "$g"; done
 echo "test-all: $((SECONDS - t0))s"
-[ ${#filters[@]} -eq 0 ] || echo "Only what the change can reach: ./dev test-all runs the rest, before a merge."
+if [ "${1:-}" = --mac ]; then echo "Only what GitHub's Linux can't test: the rest is ./dev ci push --all's."
+elif [ ${#filters[@]} -gt 0 ]; then echo "Only what the change can reach: ./dev test-all runs the rest, before a merge."; fi
 [ ${#failed[@]} -eq 0 ]

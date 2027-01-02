@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(up[0].0.file_name, None, "nor a camera's name for it");
         // One that can't be followed isn't sent.
         let e = last_look(spec_for("a.mp4", b"", false), b"\0\0\0\x10ftypisom\0\0\0\0\0\0\x90\0moov".to_vec()).unwrap_err();
-        assert_eq!(e.to_string(), guild_core::clean_media::DAMAGED);
+        assert_eq!(e.to_string(), guild_core::clean_media::DAMAGED.text());
     }
 
     /// presage's own upload is called from [`put`] alone, so no file goes

@@ -351,7 +351,7 @@ Future<bool> commandUnfinished(GuildStore store, String group, String text, {boo
     final h = await store.guild.call('command_hint', {'group': group, 'text': text, if (inThread) 'in_thread': true}) as Json?;
     final problem = h?['problem'] as String? ?? '';
     if (problem.isEmpty) return false;
-    store.showNotice('/${h!['name']}: $problem');
+    store.showNotice(Pure.chatLine('command_problem', {'command': h!['name'], 'problem': problem}));
     return true;
   } catch (_) {
     return false;

@@ -172,6 +172,16 @@ class _DataStorageScreenState extends State<DataStorageScreen> {
                   onTap: () => _kinds(i),
                 ),
               _Note(p['downloads_note'] as String),
+              // Not what the note is about: as far from it as a heading is.
+              const SizedBox(height: 20),
+              for (final s in (p['switches'] as List? ?? const []).cast<Json>())
+                SwitchListTile(
+                  key: ValueKey('switch-${s['id']}'),
+                  title: Text(s['label'] as String),
+                  subtitle: Text(s['note'] as String),
+                  value: s['on'] == true,
+                  onChanged: (on) => _set('set_data_switch', {'which': s['id'], 'on': on}),
+                ),
               _Heading((p['photos'] as Json)['title'] as String),
               ListTile(
                 key: const ValueKey('photos'),
@@ -429,7 +439,7 @@ class _StorageFilesScreenState extends State<StorageFilesScreen> {
               Text(_under(r), style: TextStyle(fontSize: 12, color: Palette.muted)),
             ]),
           ),
-          row(ctx, 'open', Icons.open_in_full_rounded, 'Open', () => viewable(a) ? viewAttachment(context, widget.store, a, msg: _message(r)) : widget.store.openAttachment(a)),
+          row(ctx, 'open', Icons.open_in_full_rounded, _words['open'] as String, () => viewable(a) ? viewAttachment(context, widget.store, a, msg: _message(r)) : widget.store.openAttachment(a)),
           row(ctx, 'goto', Icons.chat_bubble_outline_rounded, Pure.chatMediaWords['go_to'] as String, () => _goTo(r)),
           row(ctx, 'delete', Icons.delete_outline_rounded, _words['delete'] as String, () => _delete({'ids': [a['id']]}), color: Palette.danger),
         ]));

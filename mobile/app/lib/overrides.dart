@@ -7,10 +7,14 @@ import 'package:flutter/material.dart';
 
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
+import 'fit_title.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'text_spacing.dart';
 import 'theme.dart';
+
+/// A word of these screens, asked of core (guild_core::server_words::overrides).
+String _w(String key) => Pure.serverWords('overrides')[key] as String;
 
 Future<void> showChannelPermissions(BuildContext context, GuildStore store, Json channel) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPermissionsScreen(store: store, channel: channel)));
@@ -72,7 +76,7 @@ class _ChannelPermissionsScreenState extends State<ChannelPermissionsScreen> {
           child: ListView(shrinkWrap: true, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text('Add an override for…', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              child: Text(_w('add_title'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
             ),
             if (!have.contains('everyone:'))
               ListTile(
@@ -83,7 +87,7 @@ class _ChannelPermissionsScreenState extends State<ChannelPermissionsScreen> {
             if (roles.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Text('ROLES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+                child: Text(_w('roles_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               ),
             for (final r in roles)
               ListTile(
@@ -94,7 +98,7 @@ class _ChannelPermissionsScreenState extends State<ChannelPermissionsScreen> {
             if (members.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Text('MEMBERS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+                child: Text(_w('members_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               ),
             for (final m in members)
               ListTile(
@@ -120,30 +124,26 @@ class _ChannelPermissionsScreenState extends State<ChannelPermissionsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Permissions'),
+          FitTitle(_w('title')),
           EmojiText('#${widget.channel['name']}', store: store, style: textAt(context, 13).copyWith(color: Palette.muted)),
         ]),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: list == null ? null : _add,
         icon: const Icon(Icons.add),
-        label: const Text('Add role or member'),
+        label: Text(_w('add')),
       ),
       body: list == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 96), children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                child: Text(
-                  'Overrides change what the server’s roles allow, in this channel only. A member’s own override wins over '
-                  'their roles’, and a role’s over @everyone’s. People who manage the server aren’t limited.',
-                  style: TextStyle(color: Palette.muted),
-                ),
+                child: Text(_w('intro'), style: TextStyle(color: Palette.muted)),
               ),
               if (list.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text('No overrides: everyone has what their roles give them.',
+                  child: Text(_w('none'),
                       textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                 ),
               for (final o in list) _OverrideCard(store: store, o: o, onChanged: (allow, deny) => _set(o, allow, deny)),
@@ -183,7 +183,7 @@ class _OverrideCard extends StatelessWidget {
                   store: store, style: TextStyle(fontWeight: FontWeight.w800, color: Palette.header)),
             ),
             IconButton(
-              tooltip: 'Remove override',
+              tooltip: _w('remove'),
               icon: const Icon(Icons.delete_outline_rounded, size: 20),
               onPressed: () => onChanged({}, {}),
             ),
@@ -203,10 +203,10 @@ class _OverrideCard extends StatelessWidget {
                 SegmentedButton<String>(
                   showSelectedIcon: false,
                   style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                  segments: const [
-                    ButtonSegment(value: 'deny', icon: Icon(Icons.close_rounded, size: 18), tooltip: 'Deny'),
-                    ButtonSegment(value: 'inherit', icon: Icon(Icons.horizontal_rule_rounded, size: 18), tooltip: 'Inherit'),
-                    ButtonSegment(value: 'allow', icon: Icon(Icons.check_rounded, size: 18), tooltip: 'Allow'),
+                  segments: [
+                    ButtonSegment(value: 'deny', icon: const Icon(Icons.close_rounded, size: 18), tooltip: _w('deny')),
+                    ButtonSegment(value: 'inherit', icon: const Icon(Icons.horizontal_rule_rounded, size: 18), tooltip: _w('inherit')),
+                    ButtonSegment(value: 'allow', icon: const Icon(Icons.check_rounded, size: 18), tooltip: _w('allow')),
                   ],
                   selected: {
                     allow.contains(perm)

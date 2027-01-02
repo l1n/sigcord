@@ -6,6 +6,7 @@
 
 use super::{CategoryView, ChannelView};
 use crate::fmt::long_duration;
+use crate::{lang, tr};
 
 /// Mark As Read is in its menu: something in it is unread, or it's marked
 /// unread, so reading it does something (as Signal's menu has it).
@@ -39,13 +40,13 @@ pub fn timer_note(c: &ChannelView) -> Option<String> {
         return None;
     }
     let how = if c.blocked {
-        format!("Unblock {} to change it.", c.name)
+        tr!("Unblock {name} to change it.", in "after: Disappearing messages are on", name = c.name)
     } else if c.request {
-        "Accept the message request to change it.".to_string()
+        tr!("Accept the message request to change it.", in "after: Disappearing messages are on").to_string()
     } else {
-        "Change it in the Signal app.".to_string()
+        tr!("Change it in the Signal app.", in "after: Disappearing messages are on").to_string()
     };
-    Some(format!("Disappearing messages are on: each message disappears {} after it's seen. {how}", long_duration(secs as u64)))
+    Some(lang::sentences([tr!("Disappearing messages are on: each message disappears {time} after it's seen.", time = long_duration(secs as u64)), how]))
 }
 
 #[cfg(test)]

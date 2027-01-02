@@ -5,6 +5,7 @@
 use super::paste::Stage;
 use super::*;
 use guild_core::attach_menu::{self, Alone, Menu};
+use guild_core::chat_pages::composer;
 
 impl GuildApp {
     /// Core's menu for that composer as it is now.
@@ -90,7 +91,7 @@ impl GuildApp {
 
     /// Open the file picker; chosen files wait above that composer.
     pub(super) fn pick_files(&mut self, at: Stage, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Upload".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(composer::WORDS.upload.text().into()) }, cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let _ = this.update(cx, |app, cx| app.stage_files(at, paths, cx));
@@ -104,7 +105,7 @@ impl GuildApp {
         if self.view_once && guild_core::staging::view_once_ok(&staged_files(&self.pending_files), guild_core::paste::Composer::Chat) {
             return attach_menu::no_reply(Alone::ViewOnce, who);
         }
-        format!("Replying to {}: {}", guild_core::bidi::apart(who), text.chars().take(80).collect::<String>())
+        composer::replying_to(who, &text.chars().take(80).collect::<String>())
     }
 
     /// The same of a poll, in its dialog.

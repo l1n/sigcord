@@ -453,6 +453,9 @@ async fn anothers_mark_is_noticed() {
     a.client.save_now();
     let d2 = d.as_it_is();
     let b = app(Some(d2.0.clone()), SLOW).await;
+    // Saved before anything comes: the state file has nothing new to say
+    // afterwards, and the other's mark in it.
+    b.client.save_now();
     b.give.send(kept(7, vec![says(at() + 1, "two")])).unwrap();
     until("it comes", || b.bodies().len() == 2).await;
     b.client.save_now();

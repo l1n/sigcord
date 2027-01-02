@@ -122,7 +122,7 @@ fn ask_clock24() -> bool {
 
 /// "2:05 PM" (a grouped message's hover time).
 pub fn time_of_day(ms: u64) -> String {
-    when::time_of_day(local(ms), clock24())
+    when::time_said(local(ms), clock24())
 }
 
 /// "December", "December 2025": over a month's photos.
@@ -133,6 +133,11 @@ pub fn month_label(ms: u64) -> String {
 /// "Today at 2:05 PM", "Yesterday at …", "Mon, Dec 15 at …".
 pub fn when_label(ms: u64) -> String {
     when::when_label(local(ms), local(now_ms()), clock24())
+}
+
+/// "Until …": under a time out in the audit log.
+pub fn audit_until(until: u64) -> String {
+    guild_core::admin_view::audit_until(local(until), local(now_ms()), clock24())
 }
 
 /// "Timed out until …" for a timeout ending at `until`, or None once it's

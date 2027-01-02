@@ -60,7 +60,7 @@ void main() {
       // A reply's bar over the box: the notice goes up with it.
       store.setReply({'group': ch['group'], 'author': 'ada', 'author_name': 'Ada', 'sent_at': 1, 'body': 'which owl?'});
       await tester.pumpAndSettle();
-      expect(find.text('Replying to '), findsOneWidget);
+      expect(find.textContaining('Replying to '), findsOneWidget);
       final higher = tester.getRect(find.byType(NoticeClear)).top;
       expect(higher, lessThan(under - 20), reason: 'the reply bar sits over the composer');
       under = higher;

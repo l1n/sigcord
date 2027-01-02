@@ -80,7 +80,37 @@ class Pure {
   static final _memo = <String, Map<String, dynamic>>{};
 
   /// The words are in another language now (language.dart).
-  static void forget() => _memo.clear();
+  static void forget() {
+    _memo.clear();
+    _does.clear();
+    _rows.clear();
+  }
+
+  // Whole phrases one after the other, as the language puts them
+  // (docs/design/languages.md, In a row). Empty ones and null fall away.
+
+  /// "3 members · Signal group": facts on a line.
+  static String facts(Iterable<String?> parts) => _row('facts', parts);
+
+  /// "Ada, online, typing": what a screen reader says of one thing.
+  static String said(Iterable<String?> parts) => _row('said', parts);
+
+  /// "Ada, Bo, Cy": names where there's no room for a sentence.
+  static String commas(Iterable<String?> parts) => _row('commas', parts);
+
+  /// "It's off. Turn it on.": whole sentences.
+  static String sentences(Iterable<String?> parts) => _row('sentences', parts);
+
+  /// "Roles — 3": a heading and how many are under it.
+  static String headed(String heading, int n) => _rows['headed\u0000$n\u0000$heading'] ??= call('headed', {'heading': heading, 'n': n}) as String;
+
+  static String _row(String way, Iterable<String?> parts) {
+    final p = [for (final s in parts) if (s != null && s.isNotEmpty) s];
+    return _rows[[way, ...p].join('\u0000')] ??= call('in_a_row', {'way': way, 'parts': p}) as String;
+  }
+
+  // Kept: a row asks for its line each time it's drawn.
+  static final _rows = _Memo<String>();
 
   // One line per helper (guild-ffi/src/pure.rs lists them).
 
@@ -106,6 +136,61 @@ class Pure {
 
   /// "Theme: Nested", under Settings' Appearance; [theme] is its key.
   static String themeLine(String theme) => call('theme_line', {'theme': theme}) as String;
+
+  // The app's own pages (guild-ffi's app_pages.rs): what each says, by
+  // core's names for it, and its lines with a name or a time in them.
+
+  /// The start, and waiting for anything (guild_core::start_words).
+  static String start(String key) => _once('start_words')[key] as String;
+
+  /// Backups (guild_core::backup_words).
+  static String backup(String key) => _once('backup_words')[key] as String;
+  static String backupInStorage(String file) => call('backup_in_storage', {'file': file}) as String;
+  static Map<String, dynamic> backupDelete(String file) => _ask('backup_delete', {'file': file});
+
+  /// The move (guild_core::move_words): what the old app says, and the new
+  /// one; and {stop, without_it: a Confirm, keep, use_again_first}.
+  static String moveOld(String key) => (moveWords['old'] as Map)[key] as String;
+  static String moveNew(String key) => (moveWords['new'] as Map)[key] as String;
+  static Map<String, dynamic> get moveWords => _once('move_words');
+
+  /// Over the move's steps, with the new app's [version] if it's offered.
+  static String moveIntro(String? version) => call('move_intro', {'version': version}) as String;
+
+  /// The copy needs [size] free: what the old app says, and the new one,
+  /// which says it didn't arrive if that's not why (null).
+  static String moveNoRoom(String size) => call('move_no_room', {'size': size}) as String;
+  static String moveNotTaken(String? size) => call('move_not_taken', {'size': size}) as String;
+
+  /// Why the old app won't bring anything over ("account", "nothing"; null:
+  /// no answer), and why it can't be opened.
+  static String moveWontBring(String? why) => call('move_wont_bring', {'why': why}) as String;
+  static String moveNotOpened(String why) => call('move_not_opened', {'why': why}) as String;
+
+  /// The bar over the chat about [version] of sigcord (guild_core::
+  /// update_words): {line, action: its button, or null}.
+  static Map<String, dynamic> updateBar(String phase, String version, {String? site, String? why}) =>
+      _memo[['update_bar', phase, version, site, why].join('\u0000')] ??= _ask('update_bar', {'phase': phase, 'version': version, 'site': site, 'why': why});
+  static String get updateLater => _once('update_words')['later'] as String;
+  static String get updateAllow => _once('update_words')['allow'] as String;
+
+  /// What went wrong with one: [what] is install, download, open, allow or
+  /// none; [name] the version, or the page to open.
+  static String updateFailed(String what, {String name = '', String? why}) => call('update_failed', {'what': what, 'name': name, 'why': why}) as String;
+
+  /// My Profile and our status (guild_core::profile_words).
+  static String profile(String key) => _once('profile_words')[key] as String;
+  static String profileNotLoaded(String why) => call('profile_not_loaded', {'why': why}) as String;
+
+  /// "Clears Today at 11:59 PM", under our custom status.
+  static String statusClears(String when) => call('status_clears', {'when': when}) as String;
+
+  /// A moment's notice, and who somebody is without a name (guild_core::
+  /// notice_words). [following]: a channel the open one's posts go to now.
+  static String notice(String key) => _once('notice_words')[key] as String;
+  static String mutedYou(String name) => call('notice_muted_you', {'name': name}) as String;
+  static String following(String channel) => call('notice_following', {'channel': channel}) as String;
+  static String notDownloaded(String file) => call('notice_not_downloaded', {'file': file}) as String;
 
   /// "820 B", "2.1 KB", "15 KB", "3.4 MB".
   static String sizeText(int bytes) => call('size_text', {'bytes': bytes}) as String;
@@ -248,7 +333,13 @@ class Pure {
   static String mapWord(String key) => _once('map_words')[key] as String;
 
   /// "Ada, Grace and 3 more".
-  static String mapTogether(List<String> names) => call('map_together', {'names': names}) as String;
+  static String mapTogether(List<String> names) => _rows[['together', ...names].join('\u0000')] ??= call('map_together', {'names': names}) as String;
+
+  /// What a screen reader says of a pin: who's there, then what each
+  /// friend is doing.
+  static String mapSpot(List<String> names, List<(String name, String line)> friends) =>
+      _rows[['spot', ...names, for (final f in friends) ...['', f.$1, f.$2]].join('\u0000')] ??=
+          call('map_spot', {'names': names, 'friends': [for (final f in friends) [f.$1, f.$2]]}) as String;
 
   /// {more: "2 more", say: "3 waiting"} for [n] rows with one shown; null
   /// from a library too old to say.
@@ -313,11 +404,13 @@ class Pure {
   }
 
   /// The debug log screen's words: {note, copy_bytes, not_linked, send,
-  /// share, clear (each a Confirm), copied, sent}. Asked once.
+  /// share, clear (each a Confirm), copied, sent, shake_off, page: {title,
+  /// about, off, empty, copy, shaken, turn_off}}. Asked once.
   static Map<String, dynamic> get debugLogWords => _once('debug_log_words');
 
   /// Send to Developer that didn't go, and [why].
   static String debugLogNotSent(String why) => call('debug_log_not_sent', {'why': why}) as String;
+  static String debugLogFailed(String why) => call('debug_log_failed', {'why': why}) as String;
 
   // A thread's words (guild_core::thread_words), the desktop's too.
 
@@ -700,14 +793,16 @@ class Pure {
   /// rings them.
   static bool ringsMembers(int members) => call('rings_members', {'members': members}) as bool;
 
-  /// Verify's words (guild_core::challenge): {text, not_asking}.
-  static Map<String, dynamic> verifyWords() => (call('verify_words') as Map).cast<String, dynamic>();
+  /// Verify's words (guild_core::challenge): {text, not_asking, title,
+  /// continue, not_now, demo}. Asked once.
+  static String verify(String key) => _once('verify_words')[key] as String;
 
   /// What a check Signal took says, [sent] messages having gone again.
   static String verifyAnswered(int sent) => call('verify_answered', {'sent': sent}) as String;
 
   /// A check that didn't go through, and [why].
   static String verifyFailed(String why) => call('verify_failed', {'why': why}) as String;
+  static String verifyNotShown(String why) => call('verify_not_shown', {'why': why}) as String;
 
   /// A custom status as one line ("🦉 on owl watch"), or null.
   static String? statusLine(String? text, String? emoji) => call('status_line', {'text': text, 'emoji': emoji}) as String?;
@@ -930,6 +1025,18 @@ class Pure {
   static String chatMediaLine(int? size, String author, int sentAt) =>
       call('chat_media_line', {'size': size, 'author': author, ..._times(sentAt, null)}) as String;
 
+  /// "1280×720 · 1.3 MB · 2 of 5": under a picture that's open large
+  /// ([bytes] 0: not known; [at] from 0).
+  static String pictureLine((int, int)? size, int bytes, int at, int of) =>
+      call('picture_line', {'size': size == null ? null : [size.$1, size.$2], 'bytes': bytes, 'at': at, 'of': of}) as String;
+
+  /// "Used once · Expires Tomorrow at 9:00 AM": an invite's line and when
+  /// it ends, if it does.
+  static String inviteLine(String line, int? expiresAt) {
+    final t = _times(expiresAt ?? 0, null);
+    return call('invite_line', {'line': line, 'expires': expiresAt == null ? null : t['at'], 'now': t['now'], 'clock24': t['clock24']}) as String;
+  }
+
   /// Under the Forward picker's list: how many chats are picked.
   static String forwardPicked(int n) => call('forward_picked', {'n': n}) as String;
 
@@ -1020,7 +1127,7 @@ class Pure {
   /// Its colours, icons and step pictures.
   static Map<String, dynamic> get entryLook => (call('entry_look') as Map).cast<String, dynamic>();
 
-  /// How long a code still works: {time, before, after, part, over, aloud}.
+  /// How long a code still works: {line, part, over, aloud}.
   static Map<String, dynamic> entryLeft(int until, int now) => (call('entry_left', {'until': until, 'now': now}) as Map).cast<String, dynamic>();
 
   /// {opens, getting_code, code, code_coming}: opens takes Signal to its
@@ -1033,9 +1140,49 @@ class Pure {
   /// {mark_read, mark_unread}, Discord's casing. Asked once.
   static Map<String, dynamic> get appWords => _once('app_words');
 
-  /// {short, full}: sigcord isn't Signal's, for the first screen and for
-  /// About (guild_core::independence). Asked once.
+  /// A word of a chat's own screens (guild_core::chat_pages), by its page
+  /// and its name there: `chat('gifs', 'load_more')`. A page is asked for
+  /// once.
+  static String chat(String page, String word) =>
+      (_memo['chat_page $page'] ??= (call('chat_page', {'page': page}) as Map).cast<String, dynamic>())[word] as String;
+
+  /// One of their lines with a name or a number in it, by core's name for
+  /// it ("nth"). Kept: a row asks for its line each time it's drawn.
+  static String chatLine(String line, [Map<String, Object?> parts = const {}]) =>
+      _rows[['chat_line', line, ...parts.values].join('\u0000')] ??= call('chat_line', {...parts, 'line': line}) as String;
+
+  /// "Replying to Ada", as spans: [{text, bold}].
+  static List<Map<String, dynamic>> replying(String name) => _spans({'line': 'replying', 'name': name});
+
+  /// The option of a bot's command being filled in: "city text — Where", its
+  /// name bold.
+  static List<Map<String, dynamic>> commandOption(String name, String kind, String about) =>
+      _spans({'line': 'option', 'name': name, 'kind': kind, 'about': about});
+
+  static List<Map<String, dynamic>> _spans(Map<String, Object?> line) => (call('chat_line', line) as List).cast<Map<String, dynamic>>();
+
+  /// The words of a server's own screens (guild_core::server_words): a
+  /// page's, by its key ("invites" → {copy_link, let_in, …}). Asked once.
+  static Map<String, dynamic> serverWords(String page) =>
+      _memo['server_words $page'] ??= (call('server_words', {'page': page}) as Map).cast<String, dynamic>();
+
+  /// One of their lines with a name or a number in it, by core's name for
+  /// it ("let_in"). Kept: a row asks for its line each time it's drawn.
+  static String serverLine(String line, [Map<String, Object?> parts = const {}]) =>
+      _rows[['server_line', line, ...parts.values].join('\u0000')] ??= call('server_line', {...parts, 'line': line}) as String;
+
+  /// A form's or a question's button, where it says no more than this:
+  /// cancel, close, save, save_changes, back or done (guild_core::button_words).
+  static String button(String key) => _once('button_words')[key] as String;
+
+  /// {short, full, licence, source, link_copied}: sigcord isn't Signal's,
+  /// for the first screen, and what About says (guild_core::independence).
+  /// Asked once.
   static Map<String, dynamic> get independence => _once('independence');
+
+  /// {open, copy, copied}: what's offered of a link whose words aren't its
+  /// address (guild_core::discord::link_words). Asked once.
+  static Map<String, dynamic> get linkWords => _once('link_words');
 
   // What a screen reader says (guild_core::spoken).
 
@@ -1079,13 +1226,13 @@ class Pure {
   /// "party parrot emoji".
   static String spokenEmoji(String name) => call('spoken_emoji', {'name': name}) as String;
 
-  /// Names for what shows only a picture (guild_core::spoken::Words), [name]
-  /// in the place kept for one. Asked once.
-  static String spoken(String key, [String? name]) {
-    final s = _once('spoken_words')[key] as String;
-    return name == null ? s : s.replaceFirst('{}', name);
-  }
+  /// Names for what shows only a picture (guild_core::spoken::Words).
+  static String spoken(String key) => _once('spoken_words')[key] as String;
 
+  /// "React with 👍", "Profile of Ada": what a button or a reader's action
+  /// does ([what]: guild_core::spoken::Does) to one thing.
+  static String spokenDoes(String what, String to) => _does['$what $to'] ??= call('spoken_does', {'what': what, 'to': to}) as String;
+  static final _does = _Memo<String>();
 
   // A 1:1 chat's, New Message's and a plain group's words
   // (guild_core::dm_words, new_message, plain_group).
@@ -1146,6 +1293,10 @@ class Pure {
   /// has one: both as the language writes them.
   static String begun(String text) => call('begun', {'text': text}) as String;
   static String ended(String text) => call('ended', {'text': text}) as String;
+
+  /// A heading of core's in capitals, where the language has any that read
+  /// well so (never Dart's own toUpperCase).
+  static String capitals(String text) => _rows['capitals\u0000$text'] ??= call('capitals', {'text': text}) as String;
   static Map<String, dynamic> get gifWords => (chatWords['gifs'] as Map).cast<String, dynamic>();
 
   /// "MEMBERS AND ROLES", or "MATCHING @AD" for what's typed after "@".
@@ -1302,6 +1453,12 @@ class Pure {
     return call('timed_out_line', {'until': t['at'], 'now': t['now'], 'clock24': t['clock24']}) as String?;
   }
 
+  /// "Until Today at 2:05 PM": under a time out in the audit log.
+  static String auditUntil(int untilMs) {
+    final t = _times(untilMs, null);
+    return call('audit_until', {'until': t['at'], 'now': t['now'], 'clock24': t['clock24']}) as String;
+  }
+
   /// Whether a member's menu lists the bots' user commands.
   static bool memberApps({required bool inServer, required bool canSend}) =>
       call('member_apps', {'in_server': inServer, 'can_send': canSend}) as bool;
@@ -1348,6 +1505,11 @@ class Pure {
   /// [ink] as it can be read on a wallpaper whose hardest spot is [ground].
   static int readableInk(int ink, Map<String, dynamic> ground) => call('readable_ink', {'ink': ink, 'ground': ground}) as int;
 
+  /// A service's own colour as its mark stands out in it, on a wallpaper
+  /// ([ground], as above) or the theme's own pane (chat_style.dart's [theme]).
+  static int markInk(int ink, {Map<String, dynamic>? ground, Map<String, dynamic>? theme}) =>
+      call('mark_ink', {'ink': ink, if (ground != null) 'ground': ground else 'theme': theme}) as int;
+
   // Messages to go later (guild_core::scheduled).
 
   /// {schedule, pick, title, see_all, schedule_send, editing, reschedule,
@@ -1383,6 +1545,7 @@ class Pure {
 class _Memo<T> {
   final _m = <String, T>{};
   T? operator [](String k) => _m[k];
+  void clear() => _m.clear();
   void operator []=(String k, T v) {
     if (_m.length >= 4096) _m.clear();
     _m[k] = v;

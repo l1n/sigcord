@@ -101,6 +101,32 @@ pub enum ControlEvent {
     /// `name` (Discord's per-message avatars). The image is this message's
     /// attachment, with its SHA-256.
     Persona { server_id: ServerId, name: String, sha256: String },
+    /// "Signal no longer has these files: does anyone?" (`files_again.rs`;
+    /// docs/design/files-again.md). Each by a name that only who has its
+    /// message can tell; `key` is a fresh X25519 key for the answer, `at`
+    /// when it's asked (ms). Not for those in `except`.
+    FilesWanted {
+        id: String,
+        key: String,
+        at: u64,
+        files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<Aci>,
+    },
+    /// An answer: `files` (by their place in the request) are uploaded
+    /// again, and `data` says where, sealed with `key` for the asker alone.
+    /// Those in `coming` are on their way up.
+    FilesAgain {
+        id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        coming: Vec<u32>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        data: String,
+    },
 }
 
 /// Encode an event into one or more message bodies.
@@ -126,10 +152,26 @@ pub fn encode(ev: &ControlEvent) -> Vec<String> {
         .collect()
 }
 
+/// For one that has to fit in a single message, as its file goes with it:
+/// an error, and not its first piece, if it doesn't.
+pub fn encode_one(ev: &ControlEvent) -> Result<String, String> {
+    match <[String; 1]>::try_from(encode(ev)) {
+        Ok([body]) => Ok(body),
+        // Not translated: for our log.
+        Err(bodies) => Err(format!("a control message meant to fit in one takes {}", bodies.len())),
+    }
+}
+
+/// Which message this is, or is a piece of.
+pub fn message_id(body: &str) -> Option<&str> {
+    body.strip_prefix(PREFIX)?.split(' ').next()
+}
+
 pub fn is_control_body(body: &str) -> bool {
     body.starts_with(PREFIX)
 }
 
+// Not translated: for our log.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum DecodeError {
     #[error("not a control message")]
@@ -163,8 +205,6 @@ impl Reassembler {
         if n == 1 {
             return decode_payload(&data).map(Some);
         }
-        // Drop stale partial messages so a lost chunk can't leak memory.
-        self.partial.retain(|_, (_, _, t)| now.saturating_sub(*t) < 10 * 60 * 1000);
         let key = (sender.clone(), id);
         let entry = self.partial.entry(key.clone()).or_insert_with(|| (n, vec![None; n], now));
         if entry.0 != n {
@@ -177,6 +217,21 @@ impl Reassembler {
             return decode_payload(&joined).map(Some);
         }
         Ok(None)
+    }
+
+    /// Messages that had pieces missing for ten minutes are given up, so a
+    /// lost one can't take up memory: whose, which, and how many pieces of
+    /// how many had come.
+    pub fn lost(&mut self, now: u64) -> Vec<(Aci, String, usize, usize)> {
+        let mut lost = vec![];
+        self.partial.retain(|(who, id), (n, parts, t)| {
+            let keep = now.saturating_sub(*t) < 10 * 60 * 1000;
+            if !keep {
+                lost.push((who.clone(), id.clone(), parts.iter().flatten().count(), *n));
+            }
+            keep
+        });
+        lost
     }
 }
 
@@ -195,6 +250,7 @@ pub const SNAPSHOT_MAX_JSON: u64 = 512 * 1024 * 1024;
 
 /// Inflate and parse a control event, refusing to expand past `max` bytes
 /// (a deflate bomb can't take the client down).
+// Not translated: for our log.
 pub fn inflate_event(raw: &[u8], max: u64) -> Result<ControlEvent, DecodeError> {
     let mut json = Vec::new();
     DeflateDecoder::new(raw)
@@ -232,6 +288,25 @@ mod tests {
             m.members.insert(Aci::new(uuid::Uuid::new_v4().to_string()), crate::manifest::Member { joined_at: i, ..Default::default() });
         }
         m
+    }
+
+    /// The two that go with a file are far from the limit at their longest;
+    /// what isn't is an error, never its first piece.
+    #[test]
+    fn what_has_to_fit_in_one_does_or_fails() {
+        let long = |n: usize| (0..n).map(|_| uuid::Uuid::new_v4().simple().to_string()).collect::<String>();
+        let id = || ServerId(long(1));
+        let name: String = long(10).chars().take(crate::webhook::MAX_NAME).map(|c| char::from_u32(0x1F600 + c as u32).unwrap()).collect();
+        for ev in [
+            ControlEvent::Persona { server_id: id(), name, sha256: long(2) },
+            ControlEvent::SnapshotRef { server_id: id(), version: u64::MAX, id: long(2), size: u64::MAX, sha256: long(2) },
+        ] {
+            let body = encode_one(&ev).unwrap();
+            assert!(body.len() < CHUNK_CHARS / 2, "{}", body.len());
+            assert_eq!(message_id(&body).unwrap().len(), 10);
+        }
+        assert!(encode_one(&ControlEvent::Manifest { manifest: big_manifest() }).is_err());
+        assert!(message_id("hello").is_none());
     }
 
     #[test]

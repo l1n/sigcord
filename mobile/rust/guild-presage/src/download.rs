@@ -11,10 +11,12 @@
 //! database's answers. Here each read goes into a fixed piece and is copied
 //! on.
 
-use crate::Mgr;
-use anyhow::{anyhow, ensure, Context as _};
+use crate::{other, Mgr};
 use futures::{AsyncRead, AsyncReadExt as _};
+use guild_core::backend::{BResult, BackendError};
+use guild_core::files_again::Seal;
 use presage::libsignal_service::attachment_cipher::decrypt_in_place;
+use presage::libsignal_service::prelude::ServiceError;
 use presage::libsignal_service::push_service::PushService;
 use presage::proto::AttachmentPointer;
 use sha2::{Digest as _, Sha256};
@@ -50,26 +52,65 @@ pub(crate) async fn read_all<R: AsyncRead + Unpin>(mut r: R, expect: usize) -> s
 
 /// An attachment, downloaded, checked and decrypted, as presage's
 /// `Manager::get_attachment` does, but read with [`read_all`], and hashed
-/// and decrypted off the presage thread.
-pub(crate) async fn attachment(m: &Mgr, ptr: &AttachmentPointer) -> anyhow::Result<Vec<u8>> {
-    let digest = ptr.digest.clone().context("the attachment has no digest")?;
-    let key: [u8; 64] = ptr.key().try_into().map_err(|_| anyhow!("a damaged attachment key"))?;
+/// and decrypted off the presage thread. And how it was sealed, for the day
+/// it's asked for again (same_file.rs).
+pub(crate) async fn attachment(m: &Mgr, ptr: &AttachmentPointer) -> BResult<(Vec<u8>, Option<Seal>)> {
     let mut push = file_servers(m);
-    let dl = push.get_attachment(ptr).await?;
+    let dl = push.get_attachment(ptr).await.map_err(|e| refused(ptr, e))?;
     let expect = dl.content_length.or(ptr.size.map(u64::from)).unwrap_or(0) as usize;
-    let data = read_all(dl.stream, expect).await?;
-    let size = ptr.size;
-    tokio::task::spawn_blocking(move || open(data, key, &digest, size)).await?
+    let data = read_all(dl.stream, expect).await.map_err(other)?;
+    let ptr = ptr.clone();
+    tokio::task::spawn_blocking(move || open_sealed(data, &ptr)).await.map_err(other)?
+}
+
+/// How a file we have was sealed, from its first bytes on the file servers
+/// (docs/design/files-again.md).
+pub(crate) async fn find_seal(m: &Mgr, ptr: AttachmentPointer, bytes: Vec<u8>) -> BResult<Option<Seal>> {
+    let start = file_servers(m).get_attachment_start(&ptr, 16).await.map_err(|e| refused(&ptr, e))?;
+    let iv = first_bytes(start).await.map_err(other)?;
+    tokio::task::spawn_blocking(move || crate::same_file::seal_from(&ptr, iv, bytes)).await.map_err(other)
+}
+
+/// The first 16 bytes of `r`, which is dropped then, and its connection
+/// with it: a server that ignores ranges would send the whole file.
+async fn first_bytes(mut r: impl AsyncRead + Unpin) -> std::io::Result<[u8; 16]> {
+    let mut iv = [0; 16];
+    r.read_exact(&mut iv).await?;
+    Ok(iv)
+}
+
+/// Why a file server didn't give a file: it isn't there any more (404, and
+/// 403 on the oldest one, as Signal's own apps read them), or anything else.
+fn refused(ptr: &AttachmentPointer, e: ServiceError) -> BackendError {
+    let status = match &e {
+        ServiceError::Http(e) => e.status().map(|s| s.as_u16()),
+        _ => None,
+    };
+    let gone = status == Some(404) || (status == Some(403) && ptr.cdn_number() == 0);
+    // Not translated: for the log; the app has words for a file that's gone.
+    if gone { BackendError::NotFound("the file".into()) } else { other(e) }
 }
 
 /// Check the download against its digest, decrypt it and drop the padding.
-fn open(mut data: Vec<u8>, key: [u8; 64], digest: &[u8], size: Option<u32>) -> anyhow::Result<Vec<u8>> {
-    ensure!(Sha256::digest(&data).as_slice() == digest, "attachment sha256 checksum did not match");
-    decrypt_in_place(key, &mut data)?;
-    if let Some(len) = size.map(|s| s as usize) {
-        data.truncate(len);
+/// The seal is None if its padding isn't all zeros: then it can't be made
+/// again from the file alone.
+// Not translated: a broken file's details, as they come.
+pub(crate) fn open_sealed(mut data: Vec<u8>, ptr: &AttachmentPointer) -> BResult<(Vec<u8>, Option<Seal>)> {
+    let key: [u8; 64] = ptr.key().try_into().map_err(|_| other("a damaged attachment key"))?;
+    if ptr.digest().is_empty() {
+        return Err(other("the attachment has no digest"));
     }
-    Ok(data)
+    if Sha256::digest(&data).as_slice() != ptr.digest() {
+        return Err(BackendError::WrongFile);
+    }
+    let iv: Option<[u8; 16]> = data.get(..16).and_then(|b| b.try_into().ok());
+    decrypt_in_place(key, &mut data).map_err(other)?;
+    let padded = data.len();
+    let len = ptr.size.map_or(padded, |s| (s as usize).min(padded));
+    let zeros = data[len..].iter().all(|b| *b == 0);
+    data.truncate(len);
+    let seal = iv.zip(u32::try_from(padded).ok()).filter(|_| zeros).map(|(iv, padded)| Seal { iv, padded });
+    Ok((data, seal))
 }
 
 /// Signal's file servers take no account credentials (libsignal-service
@@ -96,6 +137,29 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
     use std::time::{Duration, Instant};
+
+    /// What the bridge uploads for copied history (guild-signalcli's
+    /// uploads/, its own code, for its workspace can't reach this one's):
+    /// its handle says here what it says there, and the file opens.
+    #[test]
+    fn opens_what_the_bridge_uploads() {
+        use crate::mapping::{attachment_of, pointer_from_id};
+        use guild_signalcli::uploads::{seal, Pointer, What};
+        use presage::libsignal_service::prelude::AttachmentIdentifier;
+        for (len, voice, gif) in [(0, false, false), (1000, true, false), (70_000, false, true)] {
+            let file: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+            let sealed = seal::seal(file.clone()).unwrap();
+            let what = What { content_type: "video/mp4".into(), file_name: Some("owl.mp4".into()), dimensions: Some((640, 480)), voice, gif };
+            let a = Pointer::new(&what, len, &sealed, 3, "made-up", 1_767_225_600_000).attachment();
+            let p = pointer_from_id(&a.id).unwrap();
+            assert_eq!(attachment_of(&p), a, "the very handle we'd make");
+            assert_eq!((p.cdn_number(), p.upload_timestamp()), (3, 1_767_225_600_000));
+            assert_eq!(p.attachment_identifier, Some(AttachmentIdentifier::CdnKey("made-up".into())));
+            let (opened, seal) = open_sealed(sealed.bytes, &p).unwrap();
+            assert!(opened == file, "{len}");
+            assert_eq!(seal, guild_core::files_again::Seal::from_bytes(&sealed.seal), "the seal it keeps is the one we'd keep");
+        }
+    }
 
     /// A network's worth of `size` bytes in `piece`-sized reads, each after
     /// a wait; counts the room the reader offers each time.
@@ -242,15 +306,53 @@ mod tests {
         use presage::libsignal_service::attachment_cipher::encrypt_in_place;
         let key = [3u8; 64];
         let plain = b"a file's contents".to_vec();
-        let mut sealed = plain.clone();
-        sealed.extend_from_slice(&[0; 15]); // Signal's padding
-        encrypt_in_place([9; 16], key, &mut sealed);
-        let digest = Sha256::digest(&sealed).to_vec();
-        assert_eq!(open(sealed.clone(), key, &digest, Some(plain.len() as u32)).unwrap(), plain);
-        assert!(open(sealed.clone(), key, &[0; 32], Some(plain.len() as u32)).is_err(), "a wrong digest");
+        let seal = |padding: [u8; 15]| {
+            let mut sealed = [plain.as_slice(), &padding].concat();
+            encrypt_in_place([9; 16], key, &mut sealed);
+            sealed
+        };
+        let of = |data: &[u8]| AttachmentPointer { key: Some(key.to_vec()), digest: Some(Sha256::digest(data).to_vec()), size: Some(plain.len() as u32), ..Default::default() };
+        let sealed = seal([0; 15]);
+        assert_eq!(open_sealed(sealed.clone(), &of(&sealed)).unwrap(), (plain.clone(), Some(Seal { iv: [9; 16], padded: 32 })));
+        assert!(matches!(open_sealed(sealed.clone(), &of(b"another")), Err(BackendError::WrongFile)));
+        assert!(open_sealed(sealed.clone(), &AttachmentPointer { digest: None, ..of(&sealed) }).is_err(), "nothing to check it by");
         let mut bent = sealed;
         bent[20] ^= 1;
-        let digest = Sha256::digest(&bent).to_vec();
-        assert!(open(bent, key, &digest, None).is_err(), "a wrong MAC");
+        assert!(open_sealed(bent.clone(), &of(&bent)).is_err(), "a wrong MAC");
+        // Padded with something else, it opens, but couldn't be made again.
+        let odd = seal([1; 15]);
+        assert_eq!(open_sealed(odd.clone(), &of(&odd)).unwrap(), (plain.clone(), None));
+    }
+
+    /// A server that ignores ranges would send the whole file.
+    #[tokio::test]
+    async fn only_the_first_bytes_are_read() {
+        let mut r = Trickle { left: 4 << 20, piece: 16 << 10, waited: false, offered: 0 };
+        assert_eq!(first_bytes(&mut r).await.unwrap(), [7; 16]);
+        assert_eq!(r.left, (4 << 20) - 16);
+        let mut short = Trickle { left: 15, piece: 4, waited: false, offered: 0 };
+        assert!(first_bytes(&mut short).await.is_err());
+    }
+
+    /// One answer, with this status.
+    async fn answer_of(status: u16) -> ServiceError {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let _ = write!(s, "HTTP/1.1 {status} No\r\nContent-Length: 0\r\n\r\n");
+        });
+        reqwest::get(format!("http://127.0.0.1:{port}/attachments/x")).await.unwrap().error_for_status().unwrap_err().into()
+    }
+
+    #[tokio::test]
+    async fn a_file_thats_gone_is_told_from_one_that_didnt_come() {
+        let on = |cdn| AttachmentPointer { cdn_number: Some(cdn), ..Default::default() };
+        let gone = |ptr, e| matches!(refused(&ptr, e), BackendError::NotFound(_));
+        assert!(gone(on(3), answer_of(404).await) && gone(on(0), answer_of(404).await));
+        assert!(gone(on(0), answer_of(403).await) && gone(AttachmentPointer::default(), answer_of(403).await));
+        assert!(!gone(on(3), answer_of(403).await), "refused, for now");
+        assert!(!gone(on(3), answer_of(500).await) && !gone(on(0), answer_of(429).await));
     }
 }

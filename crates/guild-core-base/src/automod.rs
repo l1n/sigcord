@@ -2,6 +2,8 @@
 //! as whole words, ignoring case, with `*` as a wildcard at either end
 //! ("bad*" catches "badly").
 
+use crate::lang::Word;
+use crate::word;
 use serde::{Deserialize, Serialize};
 
 /// Why AutoMod blocks a message we'd send, or flags one that arrived.
@@ -30,6 +32,7 @@ pub enum Spam {
     LinkFromNewMember,
 }
 
+// Not translated: it goes into the alert in the moderators' channel, and into our log.
 impl std::fmt::Display for Reason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -40,6 +43,7 @@ impl std::fmt::Display for Reason {
     }
 }
 
+// Not translated: as Reason's.
 impl std::fmt::Display for Spam {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -53,10 +57,11 @@ impl std::fmt::Display for Spam {
 
 /// Word lists a server can turn on, like Discord's commonly flagged words:
 /// (id, label, words). There's no slur list: add those words yourself.
-pub const PRESETS: &[(&str, &str, &[&str])] = &[
+// Not translated: the words to block are English, whoever reads the list.
+pub const PRESETS: &[(&str, Word, &[&str])] = &[
     (
         "profanity",
-        "Profanity",
+        word!("Profanity", in "a list of words a server's AutoMod can block"),
         &[
             "fuck*", "*fucker", "*fucking", "fuk", "fck", "shit*", "bullshit", "bitch*", "asshole*", "arsehole*", "bastard*", "cunt*",
             "dickhead*", "motherfuck*", "wank*", "bollocks", "twat*", "douche*", "jackass", "dumbass", "goddamn*", "piss off", "stfu",
@@ -64,7 +69,7 @@ pub const PRESETS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "sexual",
-        "Sexual content",
+        word!("Sexual content", in "a list of words a server's AutoMod can block"),
         &[
             "porn*", "nude", "nudes", "nsfw", "xxx", "onlyfans", "hentai", "blowjob*", "handjob*", "cumshot*", "dildo*", "pussy",
             "boobs", "tits", "milf*", "sexting", "camgirl*", "send pics",

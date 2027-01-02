@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
-import 'native.dart' show NativeError;
 import 'pure.dart';
 import 'store.dart';
 
@@ -40,23 +39,23 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
     return;
   }
   if (ch == null) {
-    store.showNotice(Pure.verifyWords()['not_asking'] as String);
+    store.showNotice(Pure.verify('not_asking'));
     return;
   }
   if (!context.mounted) return;
   final demo = ch['html'] != null;
   // Verify's explanation, from core (guild_core::challenge).
-  final why = Pure.verifyWords()['text'] as String;
+  final why = Pure.verify('text');
   final go = !ask || await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       scrollable: true,
       key: const ValueKey('verify-dialog'),
-      title: const Text('Verify you’re human'),
-      content: Text(demo ? '$why\n\nThis is the demo: its check is made up, and nothing leaves this device.' : why),
+      title: Text(Pure.verify('title')),
+      content: Text(demo ? '$why\n\n${Pure.verify('demo')}' : why),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
-        FilledButton(key: const ValueKey('verify-continue'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Continue')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.verify('not_now'))),
+        FilledButton(key: const ValueKey('verify-continue'), onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.verify('continue'))),
       ],
     ),
       ) ==
@@ -66,7 +65,7 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
   try {
     link = await Captcha.open(url: ch['url'] as String?, html: ch['html'] as String?);
   } catch (e) {
-    store.showNotice('Couldn’t show the check: ${_said(e)}');
+    store.showNotice(Pure.verifyNotShown(_said(e)));
     return;
   }
   if (link == null) return;
@@ -79,7 +78,7 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
   }
 }
 
-String _said(Object e) => Pure.ended((e is NativeError ? e.message : '$e').trim());
+String _said(Object e) => Pure.ended('$e'.trim());
 
 /// SG_OPEN=challenge, challenge-verify or challenge-page (home.dart), for
 /// screenshots and the emulator's smoke test: the demo asks for the check
@@ -90,6 +89,7 @@ Future<void> challengeForScreenshot(BuildContext context, GuildStore store, Json
     {required String open, required Future<void> Function(bool Function()) until, required VoidCallback ready}) async {
   await store.guild.call('demo_demand_challenge');
   await store.selectChannel(general);
+  // Not translated: a message of the demo's.
   await store.send('is the roof open tonight?');
   await until(() => store.messages.any((m) => m['sending'] is Map && (m['sending'] as Map)['verify'] == true));
   ready();

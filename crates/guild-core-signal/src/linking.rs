@@ -7,14 +7,18 @@ pub mod restore;
 
 pub use crate::at_rest::aside::{kept, set_aside};
 pub use codes::{Code, Fresh, Waiting};
+use crate::lang::Word;
+use crate::word;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// On the link screen, over the code.
-pub const SCAN: &str = "On your phone open Signal → Settings → Linked devices → Link new device, then scan this code.";
+// For translators: Signal → Settings → Linked devices → Link new device are
+// Signal's own words: as its app has them in your language.
+pub const SCAN: Word = word!("On your phone open Signal → Settings → Linked devices → Link new device, then scan this code.");
 /// The phone said yes: instead of the code, until the app opens.
-pub const SETTING_UP: &str = "Linked. Setting up sigcord…";
+pub const SETTING_UP: Word = word!("Linked. Setting up sigcord…");
 
 /// Whether Signal has registered this device. From then on it's on the
 /// phone's list of linked devices, and going back doesn't undo that: the
@@ -95,12 +99,15 @@ impl Trouble {
             return *t;
         }
         let full = |c: &(dyn std::error::Error + 'static)| {
-            c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::StorageFull) || c.to_string().contains("disk is full")
+            matches!(c.downcast_ref(), Some(crate::backend::BackendError::Full))
+                || c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::StorageFull)
+                || crate::at_rest::is_full(&c.to_string(), None)
         };
         if e.chain().any(full) { Trouble::Full } else { Trouble::Other }
     }
 }
 
+// Not translated: for the log. People get `crate::entry`'s words for it.
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -128,6 +135,7 @@ mod tests {
         assert_eq!(Trouble::of(&Err::<(), _>(full()).context("the question about a backup").unwrap_err()), Trouble::Full);
         // SQLite's own words for it, however deep in presage's.
         assert_eq!(Trouble::of(&anyhow::anyhow!("linking failed: error returned from database: (code: 13) database or disk is full")), Trouble::Full);
+        assert_eq!(Trouble::of(&Err::<(), _>(crate::backend::BackendError::Full).context("linking failed").unwrap_err()), Trouble::Full);
         assert_eq!(Trouble::of(&anyhow::anyhow!("failed to provision device: Websocket error: reqwest error")), Trouble::Other);
     }
 }

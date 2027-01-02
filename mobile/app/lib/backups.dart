@@ -17,6 +17,7 @@ import 'move_restore.dart';
 import 'native.dart';
 import 'pure.dart';
 import 'scheduled.dart' show Scheduling;
+import 'secret_field.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -34,17 +35,14 @@ Future<void> showCreateBackup(BuildContext context, GuildStore store) async {
     context: context,
     builder: (ctx) => AlertDialog(
       scrollable: true,
-      title: const Text('Create backup'),
-      content: const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(
-          'A backup holds your servers, settings and message history, encrypted with a new recovery key. Signal’s own '
-          'keys aren’t in it: to restore, link this app to the same Signal account again and pick the backup.',
-        ),
-        KeptBackups(),
+      title: Text(Pure.backup('create')),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(Pure.backup('about')),
+        const KeptBackups(),
       ]),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.backup('make'))),
       ],
     ),
   );
@@ -54,18 +52,19 @@ Future<void> showCreateBackup(BuildContext context, GuildStore store) async {
   final dir = Directory(backupsDir());
   // As the desktop names it (sigcord-YYYY-MM-DD), with the time: no save
   // dialog here to stop a second backup the same day overwriting the first.
+  // Not translated: a file's name.
   final path = '${dir.path}/sigcord-${now.year}-${two(now.month)}-${two(now.day)}-${two(now.hour)}${two(now.minute)}.sgbackup';
   String? key;
   // A spinner while it's written (a big history takes a moment).
   final spinner = showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) => const AlertDialog(
+    builder: (_) => AlertDialog(
       scrollable: true,
       content: Row(children: [
-        SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
-        SizedBox(width: 16),
-        Expanded(child: Text('Encrypting your backup…')),
+        const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+        const SizedBox(width: 16),
+        Expanded(child: Text(Pure.backup('making'))),
       ]),
     ),
   );
@@ -93,7 +92,7 @@ class RecoveryKeyDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Your recovery key'),
+        title: Text(Pure.backup('your_key')),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Container(
@@ -104,8 +103,7 @@ class RecoveryKeyDialog extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'This key is the only way to open the backup. It isn’t kept anywhere and won’t be shown again: '
-                    'save it in a password manager or write it down.',
+                    Pure.backup('key_warning'),
                     style: TextStyle(color: Palette.text, fontSize: 13.5),
                   ),
                 ),
@@ -116,7 +114,7 @@ class RecoveryKeyDialog extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
-              // Not selectable: Copy key copies it as a secret (copied.dart),
+              // Not selectable: Copy Key copies it as a secret (copied.dart),
               // as the computer's does; the selection menu's Copy wouldn't.
               child: Text(recoveryKey,
                   style: TextStyle(fontFamily: 'monospace', fontSize: 15, letterSpacing: 0.5, color: Palette.header)),
@@ -125,19 +123,19 @@ class RecoveryKeyDialog extends StatelessWidget {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: () => copyText(recoveryKey, 'Recovery key copied.', store.showNotice, what: Copying.recoveryKey),
+                onPressed: () => copyText(recoveryKey, Pure.backup('key_copied'), store.showNotice, what: Copying.recoveryKey),
                 icon: const Icon(Icons.copy_rounded, size: 18),
-                label: const Text('Copy key'),
+                label: Text(Pure.backup('copy_key')),
               ),
             ),
             const SizedBox(height: 4),
-            Text('Your backup is ${path.split('/').last}, in this app’s storage, which goes if the app or the phone does. Put a copy somewhere else.',
+            Text(Pure.backupInStorage(path.split('/').last),
                 style: TextStyle(fontSize: 12.5, color: Palette.muted)),
             BackupWays(path: path),
           ]),
         ),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(context), child: const Text('I’ve saved the key')),
+          FilledButton(onPressed: () => Navigator.pop(context), child: Text(Pure.backup('key_saved'))),
         ],
       );
 }
@@ -183,9 +181,9 @@ class _BackupWaysState extends State<BackupWays> {
         Wrap(children: [
           if (defaultTargetPlatform == TargetPlatform.android)
             TextButton.icon(
-              onPressed: _busy ? null : () => _do(() => NativeFiles.saveCopy(widget.path), done: 'Saved a copy.', failed: 'Couldn’t save a copy there. Is there room for it?'),
+              onPressed: _busy ? null : () => _do(() => NativeFiles.saveCopy(widget.path), done: Pure.backup('saved'), failed: Pure.backup('not_saved')),
               icon: const Icon(Icons.save_alt_rounded, size: 18),
-              label: Text(_busy ? 'Saving…' : 'Save a copy'),
+              label: Text(Pure.backup(_busy ? 'saving' : 'save_copy')),
             ),
           TextButton.icon(
             onPressed: _busy
@@ -193,9 +191,9 @@ class _BackupWaysState extends State<BackupWays> {
                 : () => _do(() async {
                       await NativeFiles.share(widget.path, 'application/octet-stream');
                       return null;
-                    }, failed: 'Couldn’t share it.'),
+                    }, failed: Pure.backup('not_shared')),
             icon: const Icon(Icons.ios_share_rounded, size: 18),
-            label: const Text('Share'),
+            label: Text(Pure.backup('share')),
           ),
           ...widget.more,
         ]),
@@ -231,7 +229,8 @@ class _KeptBackupsState extends State<KeptBackups> {
   }
 
   Future<void> _delete(File f) async {
-    if (!await confirm(context, 'Delete this backup?', '${f.path.split('/').last} goes from this phone. Copies you’ve put somewhere else stay.', 'Delete')) return;
+    final q = Pure.backupDelete(f.path.split('/').last);
+    if (!await confirm(context, q['title'] as String, q['body'] as String, q['action'] as String)) return;
     try {
       f.deleteSync();
     } on FileSystemException catch (e) {
@@ -245,15 +244,15 @@ class _KeptBackupsState extends State<KeptBackups> {
       ? const SizedBox.shrink()
       : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const SizedBox(height: 16),
-          Text('Still in this app’s storage. Each opens only with its own recovery key.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          Text(Pure.backup('kept'), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
           for (final f in _kept) ...[
             const SizedBox(height: 10),
-            Text('${f.path.split('/').last} · ${Pure.sizeText(f.statSync().size)}', style: TextStyle(fontSize: 13.5, color: Palette.text)),
+            Text(Pure.facts([f.path.split('/').last, Pure.sizeText(f.statSync().size)]), style: TextStyle(fontSize: 13.5, color: Palette.text)),
             BackupWays(key: ValueKey(f.path), path: f.path, more: [
               TextButton.icon(
                 onPressed: () => _delete(f),
                 icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                label: const Text('Delete'),
+                label: Text(Pure.backup('delete')),
                 style: TextButton.styleFrom(foregroundColor: Palette.danger),
               ),
             ]),
@@ -366,16 +365,16 @@ class _RestoreScreenState extends State<RestoreScreen> {
   /// With the old app here, starting without it can't be undone.
   Future<void> _fresh() async {
     if (offers || putting) {
+      final q = (Pure.moveWords['without_it'] as Map).cast<String, dynamic>();
       final go = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           scrollable: true,
-          title: const Text('Start without it?'),
-          content: const Text('Your servers’ settings and your message history stay in the old sigcord. To bring them over later, this one '
-              'would have to be cleared and linked again.'),
+          title: Text(q['title'] as String),
+          content: Text(q['body'] as String),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Start fresh')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(q['action'] as String)),
           ],
         ),
       );
@@ -445,7 +444,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
   Widget build(BuildContext context) => PopScope(
         canPop: false,
         child: Scaffold(
-          appBar: AppBar(title: Text(putting || (offers && !picks) ? 'Moving from the old sigcord' : 'Restore a backup?'), automaticallyImplyLeading: false),
+          appBar: AppBar(title: Text(putting || (offers && !picks) ? Pure.moveNew('title') : Pure.backup('restore_title')), automaticallyImplyLeading: false),
           body: ListView(padding: const EdgeInsets.all(20), children: [
             if (putting)
               PuttingInPlace(error: error, onAgain: _putIn, onBring: offers ? _bring : null)
@@ -461,7 +460,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
                     picks = true;
                     error = null;
                   }),
-                  child: const Text('Restore a backup file instead'),
+                  child: Text(Pure.moveNew('restore_file')),
                 )
               else if (offers || (picks && handed != null))
                 TextButton(
@@ -469,9 +468,9 @@ class _RestoreScreenState extends State<RestoreScreen> {
                         picks = false;
                         error = null;
                       }),
-                  child: const Text('Bring it over from the old sigcord'),
+                  child: Text(Pure.moveNew('bring_instead')),
                 ),
-              TextButton(onPressed: busy ? null : _fresh, child: const Text('Start fresh instead')),
+              TextButton(onPressed: busy ? null : _fresh, child: Text(Pure.backup('fresh'))),
             ],
           ]),
         ),
@@ -483,19 +482,15 @@ class _RestoreScreenState extends State<RestoreScreen> {
     final ready = f != null && key.text.trim().isNotEmpty && !busy;
     final early = handed?.early == true;
     return [
-      Text('Linked!', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Palette.header)),
+      Text(Pure.backup('linked'), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Palette.header)),
       const SizedBox(height: 8),
       Text(
-        early
-            ? 'Your backup from the old sigcord is here, with its key. It was made before this one was linked: what came since isn’t '
-                'in it. Hand it over from there once more to have that too, or restore it as it is.'
-            : 'If you made a backup in sigcord before, restore it now to get your servers, settings and message '
-                'history back. It has to be from this same Signal account. You can only do this now, before the app starts.',
+        early ? Pure.moveNew('early') : Pure.backup('about_restoring'),
         style: TextStyle(color: Palette.muted, height: 1.35),
       ),
       if (old?['same'] == false) ...[
         const SizedBox(height: 12),
-        Text(wantWords('account'), style: TextStyle(color: Palette.text, height: 1.35)),
+        Text(Pure.moveNew('another_account'), style: TextStyle(color: Palette.text, height: 1.35)),
       ],
       const SizedBox(height: 20),
       Material(
@@ -503,8 +498,8 @@ class _RestoreScreenState extends State<RestoreScreen> {
         borderRadius: BorderRadius.circular(10),
         child: ListTile(
           leading: const Icon(Icons.insert_drive_file_outlined),
-          title: Text(f != null && f == handed?.file ? 'Your backup from the old sigcord' : f?.name ?? 'Pick the backup file'),
-          subtitle: Text(f == null ? 'A .sgbackup file' : Pure.sizeText(f.size)),
+          title: Text(f != null && f == handed?.file ? Pure.moveNew('the_copy') : f?.name ?? Pure.backup('pick')),
+          subtitle: Text(f == null ? Pure.backup('a_file') : Pure.sizeText(f.size)),
           // A large one takes a while to copy in.
           trailing: picking
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -513,16 +508,21 @@ class _RestoreScreenState extends State<RestoreScreen> {
         ),
       ),
       const SizedBox(height: 14),
-      TextField(
-        controller: key,
-        enabled: !busy,
-        autocorrect: false,
-        enableSuggestions: false,
-        minLines: 1,
-        maxLines: 3,
-        style: const TextStyle(fontFamily: 'monospace'),
-        decoration: const InputDecoration(labelText: 'Recovery key', hintText: 'The key shown when the backup was made'),
-        onChanged: (_) => setState(() {}),
+      SecretField(
+        what: Copying.recoveryKey,
+        child: TextField(
+          controller: key,
+          enabled: !busy,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          minLines: 1,
+          maxLines: 3,
+          contextMenuBuilder: (context, state) => secretMenu(context, state, Copying.recoveryKey),
+          style: const TextStyle(fontFamily: 'monospace'),
+          decoration: InputDecoration(labelText: Pure.backup('key'), hintText: Pure.backup('which_key'), hintMaxLines: 3),
+          onChanged: (_) => setState(() {}),
+        ),
       ),
       if (error != null) ...[
         const SizedBox(height: 12),
@@ -534,7 +534,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
         icon: busy
             ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.settings_backup_restore_rounded),
-        label: const Text('Restore and continue'),
+        label: Text(Pure.backup('restore')),
       ),
     ];
   }

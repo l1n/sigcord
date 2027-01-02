@@ -155,7 +155,7 @@ pub fn open(bytes: &[u8]) -> Result<Source, MakerError> {
         out.push(SourceFrame { image: fit_within(f.into_buffer(), ANIM_WORK_MAX), delay_ms });
     }
     if out.is_empty() {
-        return Err(MakerError::Unreadable("it has no frames".into()));
+        return Err(MakerError::Unreadable(crate::tr!("it has no frames", in "why an animated picture couldn't be read").into()));
     }
     // A GIF of one frame is a still.
     if out.len() == 1 {

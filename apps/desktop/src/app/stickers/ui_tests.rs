@@ -252,3 +252,37 @@ fn the_picker_is_one_scroll(cx: &mut TestAppContext) {
     click(cx, format!("stk-cell-{}-1", packs[1].pack_id));
     until(cx, "it's sent", |cx| cx.update(|_, cx| app.read(cx).messages.last().and_then(|m| m.sticker.clone()).is_some_and(|s| s.pack == packs[1] && s.sticker_id == 1)));
 }
+
+/// Chosen from, the stickers move and the chat's hold still, where they were.
+#[gpui_kit::test]
+fn the_chats_stickers_hold_still_under_the_picker(cx: &mut TestAppContext) {
+    // Whoever's Mac this runs on.
+    std::env::set_var("SIGNAL_GUILDS_REDUCE_MOTION", "0");
+    let (w, cx) = open(cx);
+    let app = w.app.clone();
+    let stop = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.update(|_, cx| app.read(cx).chat_stop())
+    };
+    assert_eq!(stop(cx), None);
+    let pick = |cx: &mut VisualTestContext, p: Option<ComposerPicker>| cx.update(|_, cx| app.update(cx, |a, _| a.composer_picker = p));
+    pick(cx, Some(ComposerPicker::Emoji(paste::Stage::Channel)));
+    assert_eq!(stop(cx), None);
+    pick(cx, Some(ComposerPicker::Stickers(paste::Stage::Channel)));
+    let at = stop(cx).expect("held");
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(stop(cx), Some(at), "where they were");
+    // Two frames of 10 ms: held, it shows one and asks for no other.
+    let frame = || Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(2, 2))]));
+    let art = Arc::new(StickerArt { frames: vec![frame(), frame()], delays: vec![10, 10], total: 20, bytes: 32 });
+    let shown = |cx: &mut VisualTestContext, stop| {
+        crate::app::stickers::ANIMATE_UNFOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let before = cx.update(|_, cx| app.read(cx).stickers.clock.shown.get());
+        let (drawn, art) = (app.clone(), art.clone());
+        cx.draw(point(px(0.), px(0.)), size(px(160.), px(160.)), move |_, cx| drawn.read(cx).art_el(art, px(160.), stop));
+        cx.update(|_, cx| app.read(cx).stickers.clock.shown.get()) - before
+    };
+    assert_eq!((shown(cx, None), shown(cx, Some(at))), (1, 0));
+    pick(cx, None);
+    assert_eq!(stop(cx), None);
+}

@@ -4,7 +4,7 @@
 //! search hit, a pin).
 //!
 //! Both read the chat as the apps show it: thread replies stay in their
-//! threads, and a bot's answer for us alone counts where it shows.
+//! threads, a card's video in its card, and a bot's answer for us alone counts where it shows.
 
 use super::*;
 
@@ -59,7 +59,7 @@ impl Engine {
         let Some(list) = self.messages.get(g) else { return none };
         let roots = self.server_of_group(g).map(|m| self.thread_roots(m, g)).unwrap_or_default();
         let mut memo = HashMap::new();
-        let shown = list[list.partition_point(|m| m.sent_at <= sent_at)..].iter().filter(|m| roots.is_empty() || self.thread_of(g, &roots, m, &mut memo).is_none());
+        let shown = list[list.partition_point(|m| m.sent_at <= sent_at)..].iter().filter(|m| (roots.is_empty() || self.thread_of(g, &roots, m, &mut memo).is_none()) && !self.in_card(g, m));
         let (mut out, mut last) = (none, sent_at);
         for m in shown {
             // Those of one moment stay together: `before` can't part them.
@@ -102,12 +102,14 @@ impl Engine {
     /// How many of a chat's newest messages to show to reach `r` (it's the
     /// oldest of them). `None` when the chat doesn't show it: never here,
     /// expired or deleted for everyone and gone, in a thread, or more than
-    /// [`SCAN`] back. A message deleted but kept as "This message was
+    /// [`SCAN`] back. A card's video is where its card is
+    /// ([`Engine::row_of`]). A message deleted but kept as "This message was
     /// deleted." still has a depth; the apps tell by its view.
     pub fn message_depth(&mut self, r: &MessageRef) -> Option<usize> {
         if self.age_gated(&r.group) || self.removed.contains(r) || self.lookup(r).is_none() {
             return None;
         }
+        let r = &self.row_of(r);
         self.load_back_to(&r.group, r.sent_at);
         let at = (r.sent_at, &r.author);
         let shown = self.shown_after(&r.group, r.sent_at.saturating_sub(1));
@@ -139,7 +141,7 @@ impl Engine {
     }
 
     /// The chat's messages in memory newer than `after`, as it shows them
-    /// (no thread replies), newest first, at most [`SCAN`].
+    /// (no thread replies or cards' videos), newest first, at most [`SCAN`].
     fn shown_after(&self, g: &GroupId, after: u64) -> Vec<&StoredMessage> {
         let Some(list) = self.messages.get(g) else { return vec![] };
         let roots = self.server_of_group(g).map(|m| self.thread_roots(m, g)).unwrap_or_default();
@@ -147,7 +149,7 @@ impl Engine {
         list.iter()
             .rev()
             .take_while(|m| m.sent_at > after)
-            .filter(|m| roots.is_empty() || self.thread_of(g, &roots, m, &mut memo).is_none())
+            .filter(|m| (roots.is_empty() || self.thread_of(g, &roots, m, &mut memo).is_none()) && !self.in_card(g, m))
             .take(SCAN)
             .collect()
     }

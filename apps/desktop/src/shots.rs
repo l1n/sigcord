@@ -4,9 +4,16 @@
 //!
 //! `SIGNAL_GUILDS_SHOTS_ONLY=GLOB[,GLOB...]` (`./dev shots --only`) saves
 //! only the states whose names match (`*`, `?`) and quits once it has them
-//! all. The states before still play out (each builds on the one before),
-//! except the parts kept apart (00, 82link, 83 to 99, `APART`): each starts from the
-//! demo as it opens, in a run of its own.
+//! all. Only the parts of the flow those are in play, with what they need
+//! (`parts`). The parts kept apart (00, 82link, 83 to 99, `APART`) each
+//! start from the demo as it opens, in a run of their own.
+//!
+//! On a Mac the waits (`settle`, `frames`) take no time of their own: the
+//! demo's clock stands while anything is being worked out and runs ahead
+//! when nothing is (`clock`). So say how long a person would wait, not how
+//! long a busy computer needs; whatever loads is there when it ends.
+//! `SIGNAL_GUILDS_SHOTS_CLOCK=real` has them take their time, and measures
+//! what the SGPERF lines tell.
 
 use crate::app::GuildApp;
 use gpui_kit::*;
@@ -19,12 +26,35 @@ mod chat_style;
 mod entry;
 /// What a long chat costs a frame (`SIGNAL_GUILDS_CHAT_LOAD`).
 mod chat_load;
+#[cfg(target_os = "macos")]
+pub mod clock;
+/// Waits take their time here.
+#[cfg(not(target_os = "macos"))]
+pub mod clock {
+    pub struct Real;
+    pub fn hold() {}
+    pub fn start(_: tokio::runtime::Handle) {}
+    pub fn held() -> bool {
+        false
+    }
+    pub fn real() -> Real {
+        Real
+    }
+    pub fn whole_minute() {}
+    pub fn between_parts() {}
+    pub fn skipped() -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
+}
 /// What the lists beside a chat cost a frame (`SIGNAL_GUILDS_LIST_LOAD`).
 mod list_load;
+mod panes;
+mod parts;
 /// What a chat full of photos costs (`SIGNAL_GUILDS_PICTURE_LOAD`).
 mod picture_load;
 /// The README's GIFs (`./dev gifs`), on the same demo and renderer.
 mod reel;
+mod markdown;
 mod rtl;
 mod zoom;
 
@@ -159,7 +189,15 @@ fn only() -> Option<&'static Only> {
         if globs.is_empty() {
             return None;
         }
-        let hits = all_names().into_iter().filter(|n| globs.iter().any(|g| glob(g, n))).collect();
+        // A number or a word of a name does for it: `29`, `polls`.
+        let names = all_names();
+        let wide = |g: &String| match g.contains(['*', '?']) || names.contains(&g.as_str()) {
+            true => g.clone(),
+            false if g.starts_with(|c: char| c.is_ascii_digit()) => format!("{g}*"),
+            false => format!("*{g}*"),
+        };
+        let wide: Vec<String> = globs.iter().map(wide).collect();
+        let hits = names.iter().copied().filter(|n| wide.iter().any(|g| glob(g, n))).collect();
         Some(Only { globs, hits })
     })
     .as_ref()
@@ -181,10 +219,11 @@ fn all_names() -> Vec<&'static str> {
             && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-');
         // The real clipboard's paste (93) and secret copy (95) aren't
         // tried on a Mac: its pasteboard is the person's own.
+        // Nor is there a system that gives no location (83h) there.
         // The camera and the screen (97) are stand-ins; X11's is Linux's,
         // and Windows shares Wine's screen instead. A Mac has no windows
         // in our picker, only in macOS's.
-        let here = !(cfg!(target_os = "macos") && (s.starts_with("93") || s.starts_with("95") || s.contains("x11") || s.starts_with("97h")))
+        let here = !(cfg!(target_os = "macos") && (s.starts_with("83h") || s.starts_with("93") || s.starts_with("95") || s.contains("x11") || s.starts_with("97h")))
             && !(cfg!(windows) && ["97c", "97d", "97e"].iter().any(|n| s.starts_with(n)))
             && !(!cfg!(windows) && s.starts_with("97f"))
             // No App lock on Linux.
@@ -202,17 +241,23 @@ fn all_names() -> Vec<&'static str> {
 /// for. They used to follow the main run, in what it had left: Night Owls
 /// renamed and left, so the reports found no server and drew nothing
 /// (87*), and groups in common looked for it by its old name (86*).
-const APART: [&str; 21] = ["00", "14", "15rtl", "82link", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
+const APART: [&str; 23] = ["00", "14", "15md", "15rtl", "16wide", "82link", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
 
 fn apart(name: &str) -> bool {
-    APART.iter().any(|p| name.starts_with(p))
+    // The main flow has a 14 of its own, 14-settings-overview.
+    APART.iter().any(|p| name.starts_with(p)) && !name.starts_with("14-")
 }
 
 /// The states this run has saved, and when it started: it quits once it
 /// has every one asked for, in whatever order the run reaches them, and
 /// names any it didn't draw (`finish`).
 static SAVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// As the files' own times count, which know of no time skipped.
 static STARTED: OnceLock<SystemTime> = OnceLock::new();
+
+fn files_now() -> SystemTime {
+    SystemTime::now() - clock::skipped()
+}
 
 /// `*` matches any run of characters, `?` any one.
 fn glob(pat: &str, name: &str) -> bool {
@@ -264,8 +309,21 @@ fn save(handle: AnyWindowHandle, path: &std::path::Path, cx: &mut AsyncApp) -> a
         arena.clear(cx);
         img
     })??;
-    img.save(path)?;
-    tracing::info!("saved {}", path.display());
+    write_png(&img, path)?;
+    tracing::info!("saved {} ({:.3} s in)", path.display(), clock::skipped().as_secs_f64());
+    Ok(())
+}
+
+/// image's own way, `save`, is built with our crates, unoptimised: half a
+/// second a picture on a busy computer. This is the system's work but for a
+/// few calls.
+fn write_png(img: &image::RgbaImage, path: &std::path::Path) -> anyhow::Result<()> {
+    let mut png = png::Encoder::new(std::fs::File::create(path)?, img.width(), img.height());
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    png.set_deflate_compression(png::DeflateCompression::Level(1));
+    png.set_filter(png::Filter::Up);
+    png.write_header()?.write_image_data(img)?;
     Ok(())
 }
 
@@ -316,6 +374,25 @@ async fn frames(handle: AnyWindowHandle, cx: &mut AsyncApp) {
     }
 }
 
+/// Draw until what a picture is of is there, for what the clock can't see:
+/// another program's work, such as the system's video decoder. Meanwhile the
+/// time is the computer's. Past half a minute the log says what never came.
+async fn until_there(handle: AnyWindowHandle, what: &str, cx: &mut AsyncApp, there: impl Fn(&App) -> bool) {
+    let is = |cx: &mut AsyncApp| cx.update(|cx| there(cx));
+    if is(cx) {
+        return;
+    }
+    let _real = clock::real();
+    let began = Instant::now();
+    while !is(cx) {
+        if began.elapsed() > Duration::from_secs(30) {
+            return tracing::error!("SGSHOT waited 30 s for {what}: it never came");
+        }
+        let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
+        settle(cx, 20).await;
+    }
+}
+
 /// Keys pressed in the window, as a person types them ("h i down
 /// enter"): through our interceptor, the key bindings and the focused field.
 fn press(handle: AnyWindowHandle, keys: &'static str, cx: &mut AsyncApp) {
@@ -328,13 +405,20 @@ fn press(handle: AnyWindowHandle, keys: &'static str, cx: &mut AsyncApp) {
 }
 
 /// A perf line for the log (`grep SGPERF apps/desktop/shots.log`).
+/// What something costs, into the log, in a run whose waits take their
+/// time: `SIGNAL_GUILDS_SHOTS_CLOCK=real ./dev shots --only 12c`.
 fn perf(line: &str) {
-    eprintln!("SGPERF {line}");
+    if !clock::held() {
+        eprintln!("SGPERF {line}");
+    }
 }
 
 /// This process's CPU time so far (seconds) and resident memory (MB), as
 /// `ps` sees them.
 fn proc_stats() -> (f64, f64) {
+    if clock::held() {
+        return (0., 0.);
+    }
     let out = std::process::Command::new("/bin/ps").args(["-o", "time=,rss=", "-p", &std::process::id().to_string()]).output();
     let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let mut it = text.split_whitespace();
@@ -348,6 +432,9 @@ fn proc_stats() -> (f64, f64) {
 /// window in front (this one is in the background, where it draws
 /// nothing): CPU %, and redraws a second.
 async fn woken_cpu(handle: AnyWindowHandle, app: &Entity<GuildApp>, cx: &mut AsyncApp, ms: u64) -> (f64, f64) {
+    if clock::held() {
+        return (0., 0.);
+    }
     let wakes = |cx: &mut AsyncApp| cx.update_window(handle, |_, _, cx| app.read(cx).debug_sticker_stats().0).unwrap_or(0);
     // One draw first: a wake that came before we watched waits on it.
     let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
@@ -371,6 +458,9 @@ async fn woken_cpu(handle: AnyWindowHandle, app: &Entity<GuildApp>, cx: &mut Asy
 /// CPU use while drawing a frame every 1/60 s for `ms`, as the platform's
 /// frame loop does for a view that asks for every frame.
 async fn redraw_cpu(handle: AnyWindowHandle, cx: &mut AsyncApp, ms: u64) -> f64 {
+    if clock::held() {
+        return 0.;
+    }
     let (c0, _) = proc_stats();
     let t = Instant::now();
     while t.elapsed() < Duration::from_millis(ms) {
@@ -412,8 +502,34 @@ async fn until_images_settle(handle: AnyWindowHandle, app: &Entity<GuildApp>, cx
     (at.as_millis(), last)
 }
 
+/// This run's own folder for temporary files.
+static TEMP: OnceLock<PathBuf> = OnceLock::new();
+
+/// A folder of this run's own for temporary files. The app keeps some there
+/// by their server's or person's id, which are the same in every run
+/// (demo::same_each_run): one beside it, a part of this or another
+/// checkout's, took them away. Before there's a second thread.
+pub fn own_temp() {
+    let dir = std::env::temp_dir().join(format!("shots-{}", std::process::id()));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return eprintln!("shots: no folder of their own for temporary files: {e}");
+    }
+    for name in if cfg!(windows) { &["TMP", "TEMP"][..] } else { &["TMPDIR"] } {
+        std::env::set_var(name, &dir);
+    }
+    let _ = TEMP.set(dir);
+}
+
+/// A window beside the app's, without the person's mouse too.
+fn beside<V: 'static>(opened: anyhow::Result<(AnyWindowHandle, Entity<V>)>, cx: &mut AsyncApp) -> anyhow::Result<(AnyWindowHandle, Entity<V>)> {
+    if let Ok((handle, _)) = &opened {
+        let _ = cx.update_window(*handle, |_, window, cx| crate::real_input::no_mouse(window, cx));
+    }
+    opened
+}
+
 pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mut App) {
-    STARTED.get_or_init(SystemTime::now);
+    STARTED.get_or_init(files_now);
     let _ = std::fs::create_dir_all(&dir);
     // Show the super reaction burst even on a Mac with Reduce Motion on
     // (the app honours it otherwise; burst::reduced_motion).
@@ -429,6 +545,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
     }
     cx.spawn(async move |cx| {
         let shot = |name: &str| dir.join(format!("{name}.png"));
+        let _ = cx.update_window(handle, |_, window, cx| crate::real_input::no_mouse(window, cx));
         // Let the client deliver the seeded history, then let images decode.
         settle(cx, 300).await;
         frames(handle, cx).await;
@@ -534,7 +651,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             finish(&dir, cx);
             return;
         }
-        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("14"))) {
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("14") && apart(n))) {
             let at = [
                 (50, ["14a-zoom-50-chat", "14b-zoom-50-settings", "14c-zoom-50-dialog", "14d-zoom-50-menu", "14e-zoom-50-thread", "14f-zoom-50-viewer", "14g-zoom-50-map"]),
                 (150, ["14h-zoom-150-chat", "14i-zoom-150-settings", "14j-zoom-150-dialog", "14k-zoom-150-menu", "14l-zoom-150-thread", "14m-zoom-150-viewer", "14n-zoom-150-map"]),
@@ -554,9 +671,21 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             finish(&dir, cx);
             return;
         }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("15md"))) {
+            let names = ["15md-dark", "15md-dark-spoilers", "15md-dark-end", "15md-light", "15md-wallpaper", "15md-wallpaper-light-cards", "15md-narrow"];
+            markdown::shots(handle, &app, names.map(|n| shot(n)), cx).await;
+            finish(&dir, cx);
+            return;
+        }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("15rtl"))) {
             let names = ["15rtl-chat", "15rtl-chat-spoilers", "15rtl-chat-end", "15rtl-thread", "15rtl-pins", "15rtl-threads", "15rtl-search", "15rtl-home", "15rtl-typed"];
             rtl::shots(handle, &app, names.map(|n| shot(n)), cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("16wide"))) {
+            let names = ["16wide-usual", "16wide-by-key", "16wide-held", "16wide-widest", "16wide-narrowest", "16wide-narrowest-menu", "16wide-narrowest-member", "16wide-narrowest-voice", "16wide-thread-narrowest", "16wide-thread-widest", "16wide-narrowest-home", "16wide-narrowest-call", "16wide-small-window"];
+            panes::shots(handle, &app, names.map(|n| shot(n)), cx).await;
             finish(&dir, cx);
             return;
         }
@@ -578,16 +707,26 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             finish(&dir, cx);
             return;
         }
+        // The main flow, in its parts. What's in one isn't indented, so a
+        // part that moves or a new one doesn't touch every line in it.
+        use parts::at;
+        if at("general", "general", handle, &app, cx).await {
         let _ = capture(handle, shot("01-general"), cx);
         // A bridged Discord author (the demo's Dee): the picture the bridge
         // sent beside their post, and their card.
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_open_webhook_card(guild_core::demo::DEMO_BRIDGED, cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("01a-bridged-author"), cx);
+        let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::ThemeId::Light), cx));
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("01aa-bridged-author-light"), cx);
+        let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_webhook_card(cx)));
+        }
 
         // A browser's Copy Image (the picture and its address), pasted: the
         // picture waits above the composer, the address isn't typed.
+        if at("pasted", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_paste(&pasted_picture(), false, cx)));
         frames(handle, cx).await;
         frames(handle, cx).await;
@@ -599,8 +738,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         let _ = capture(handle, shot("01c-waiting-picture-open"), cx);
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_viewer(cx)));
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_unstage(false, cx)));
+        }
 
         // Reaction picker with the server's custom emoji.
+        if at("reactions", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_open_picker_on_last(cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("02-reaction-picker"), cx);
@@ -649,8 +790,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             window.close_all_dialogs(cx);
         });
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_open_picker_on_last(cx)));
+        }
 
         // A role-gated channel and a member panel with role toggles.
+        if at("member", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| {
             app.update(cx, |a, cx| {
                 a.debug_close_picker(cx);
@@ -660,8 +803,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("03-mod-chat-member-panel"), cx);
+        }
 
         // Emoji-only messages render jumbo.
+        if at("gifs", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_select_channel("memes", cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("04-memes"), cx);
@@ -688,8 +833,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
+        }
         // Settings → Voice & Video: the camera check (made up in the demo,
         // which never opens the camera).
+        if at("settings-checks", "memes", handle, &app, cx).await {
         settle(cx, 200).await;
         let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_camera_check(window, cx)));
         settle(cx, 300).await;
@@ -726,8 +873,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
+        }
         // A reply's quote takes you to its original, flashed. (04-memes
         // has the NEW line and its bar: #memes is all unread at first.)
+        if at("quote-unread", "memes", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| {
             app.update(cx, |a, cx| {
                 a.debug_select_channel("general", cx);
@@ -774,10 +923,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         settle(cx, 300).await;
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_select_channel("memes", cx)));
+        }
 
         // ------------------------------------------- voice channels
         // Ada and Linus sit in Lounge; a peek shows them under it.
         if let Some(calls) = CALLS.get().cloned() {
+            if at("voice", "memes", handle, &app, cx).await {
             let lounge = cx.update_window(handle, |_, _, cx| app.read(cx).debug_group_of("Lounge")).ok().flatten();
             let ada = BOTS.get().and_then(|b| b.first()).map(|c| c.me());
             let linus = VANILLA.get().map(guild_core::backend::Backend::me);
@@ -864,7 +1015,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 });
                 settle(cx, 300).await;
             }
+            }
             // A new channel can be a voice channel.
+            if at("new-voice-channel", "memes", handle, &app, cx).await {
             let form = cx
                 .update_window(handle, |_, window, cx| app.update(cx, |a, cx| crate::forms::open_create_channel(cx.entity(), a, window, cx)))
                 .ok()
@@ -878,10 +1031,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 use gpui_kit::component::WindowExt as _;
                 window.close_all_dialogs(cx);
             });
+            }
 
             // ------------------------------------------- stage channels
             // Town Hall: we and Ada on stage; Grace's hand is up; Linus,
             // listening, talks, and our app (a moderator's) mutes him.
+            if at("stage", "memes", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_create_stage("Town Hall", cx)));
             settle(cx, 1200).await;
             let ada = BOTS.get().and_then(|b| b.first()).map(|c| c.me());
@@ -926,9 +1081,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 settle(cx, 300).await;
             }
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_select_channel("memes", cx)));
+            }
         }
 
         // Admin dialogs.
+        if at("new-channel-role", "memes", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, window, cx| {
             app.update(cx, |a, cx| {
                 crate::forms::open_create_channel(cx.entity(), a, window, cx);
@@ -943,6 +1100,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("06-create-role-dialog"), cx);
+        }
 
         // ----------------------------------------------- messages and files
         let Ok((you, rt)) = cx.update_window(handle, |_, _, cx| {
@@ -982,7 +1140,75 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         // Sam's ACI, for his profile card at the end.
         let mut sam_aci: Option<String> = None;
 
+        // Files that Signal has deleted (app/files_again.rs): members are
+        // asked for them, nobody has them, one in the viewer; and the two
+        // switches, on and off.
+        if at("files-again", "general", handle, &app, cx).await {
+        let light = |on: bool, cx: &mut AsyncApp| {
+            let theme = if on { crate::theme::ThemeId::Light } else { crate::theme::DEFAULT };
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(theme), cx));
+        };
+        let group = cx.update_window(handle, |_, _, cx| app.read(cx).debug_group_of("general")).ok().flatten();
+        if let (Some(net), Some(ada_c), Some(g)) = (NET.get(), BOTS.get().and_then(|b| b.first()), group) {
+            let long = 600_000;
+            let limits = |nobody| guild_core::files_again::Limits { gather: 100, between: 100, nobody, phone: nobody, phone_first: 50, ..Default::default() };
+            you.set_file_limits(limits(long));
+            // Until all four boxes say so, however busy the machine is.
+            let all_say = async |files: &[guild_core::backend::Attachment], button: bool, cx: &mut AsyncApp| {
+                for _ in 0..240 {
+                    settle(cx, 250).await;
+                    if files.iter().all(|a| you.file_again(&a.id).is_some_and(|v| v.button.is_some() == button)) {
+                        return settle(cx, 500).await;
+                    }
+                }
+                tracing::error!("the deleted files never said so");
+            };
+            let asked = guild_core::demo::deleted::post(net, &ada_c.me(), &g);
+            all_say(&asked, false, cx).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("16a-files-asked-for"), cx);
+            light(true, cx);
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("16b-files-asked-for-light"), cx);
+            light(false, cx);
+            // More of them: a request keeps the wait it began with.
+            you.set_file_limits(limits(1_500));
+            let gone = guild_core::demo::deleted::post(net, &ada_c.me(), &g);
+            all_say(&gone, true, cx).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("16c-files-nobody-has"), cx);
+            light(true, cx);
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("16d-files-nobody-has-light"), cx);
+            light(false, cx);
+            if let Some(a) = gone.last() {
+                let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |app, cx| app.debug_view_file(a, window, cx)));
+                frames(handle, cx).await;
+                let _ = capture(handle, shot("16e-file-nobody-has-open"), cx);
+                let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_viewer(cx)));
+            }
+        }
+        let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_data_settings(window, cx)));
+        draw_awhile(handle, cx).await;
+        let _ = capture(handle, shot("16f-data-settings"), cx);
+        you.set_fetch_new(false);
+        you.set_share_files(false);
+        light(true, cx);
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |_, cx| cx.notify()));
+        draw_awhile(handle, cx).await;
+        let _ = capture(handle, shot("16g-data-settings-off-light"), cx);
+        light(false, cx);
+        draw_awhile(handle, cx).await;
+        let _ = capture(handle, shot("16h-data-settings-off"), cx);
+        you.set_fetch_new(true);
+        you.set_share_files(true);
+        let _ = cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_all_dialogs(cx);
+        });
+        }
         // Edit in place.
+        if at("edit", "general", handle, &app, cx).await {
         {
             let (you, g) = (you.clone(), general);
             let _ = rt.spawn(async move { you.send_text(&g, "deploying in 5 minutes", None).await }).await;
@@ -1010,8 +1236,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let you = you.clone();
             let _ = rt.spawn(async move { you.edit_message(&r.group, r.sent_at, "deploying in 10 minutes, coffee first ☕").await }).await;
         }
+        }
 
         // Attachments from someone else (image + file), and one of ours waiting to go.
+        if at("attachments", "general", handle, &app, cx).await {
         if let Some(ada_c) = BOTS.get().and_then(|b| b.first()).cloned() {
             let (sky, log) = (sky.to_string_lossy().into_owned(), log.to_string_lossy().into_owned());
             let _ = rt
@@ -1047,10 +1275,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         let _ = capture(handle, shot("10x-webhook-avatar-viewer"), cx);
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_viewer(cx)));
         frames(handle, cx).await;
+        }
 
         // Ours on its way out (see DESIGN.md, Sending files): faded, with
         // a bar, the bytes and Cancel. Cancelled afterwards, and the failed
         // one deleted, so the later pictures of #general are as they were.
+        if at("sending", "general", handle, &app, cx).await {
         if let Some(net) = NET.get() {
             net.set_upload_delay(Duration::from_secs(10));
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_stage_file(sky.clone(), cx)));
@@ -1158,8 +1388,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             }
             frames(handle, cx).await;
         }
+        }
 
         // Delete for everyone asks first.
+        if at("delete", "general", handle, &app, cx).await {
         {
             let (you, g) = (you.clone(), general);
             let _ = rt.spawn(async move { you.send_text(&g, "oops, wrong channel", None).await }).await;
@@ -1176,8 +1408,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let you = you.clone();
             let _ = rt.spawn(async move { you.delete_message(&r.group, r.sent_at).await }).await;
         }
+        }
 
         // A Signal sticker pack added to the server, and the sticker picker.
+        if at("emoji-picker", "general", handle, &app, cx).await {
         {
             let (you, sid) = (you.clone(), sid.clone());
             let _ = rt
@@ -1257,10 +1491,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_composer_text("", window, cx)));
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_composer_picker(false, cx)));
         frames(handle, cx).await;
+        }
 
         // Stickers at scale: an animated pack and a big still one installed,
         // a chat of them, the picker over it, and the card; timed into the
         // log as SGPERF lines (DESIGN.md, Stickers).
+        if at("sticker-scale", "general", handle, &app, cx).await {
         if let Some(grace) = BOTS.get().and_then(|b| b.get(1)).cloned() {
             let (you2, sid2) = (you.clone(), sid.clone());
             let t = Instant::now();
@@ -1268,7 +1504,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             perf(&format!("sticker packs and chat made in {} ms ({})", t.elapsed().as_millis(), if matches!(made, Ok(Ok(_))) { "ok" } else { "failed" }));
             // This window is in the background; animate as if it weren't.
             crate::app::ANIMATE_UNFOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
-            if let Some(p) = you.installed_sticker_packs().await.into_iter().find(|p| p.title == "Bouncy") {
+            if let Some(p) = you.installed_sticker_packs().await.into_iter().find(|p| p.title == "Bouncy" && !clock::held()) {
                 let you2 = you.clone();
                 if let Ok(Ok(bytes)) = rt.spawn(async move { you2.sticker_image(&p.pack, 0).await }).await {
                     perf(&format!("one animated sticker: {}", GuildApp::debug_decode_compare(&bytes)));
@@ -1298,6 +1534,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let (cpu, fps) = woken_cpu(handle, &app, cx, 3000).await;
             perf(&format!("chat scrolled to its top (a sticker still in view), idle: {cpu:.0}% CPU, {fps:.1} redraws/s"));
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_select_channel("memes", cx)));
+            clock::whole_minute();
             frames(handle, cx).await;
             let _ = capture(handle, shot("12c-sticker-chat"), cx);
             let before = proc_stats();
@@ -1388,8 +1625,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             });
             crate::app::ANIMATE_UNFOCUSED.store(false, std::sync::atomic::Ordering::Relaxed);
         }
+        }
 
         // Server menu and settings.
+        if at("server-menu", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| {
             app.update(cx, |a, cx| {
                 a.debug_close_picker(cx);
@@ -1411,9 +1650,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
+        }
         // A server's right-click on the rail: the phone's long-press sheet
         // (app/rail_menu.rs), then its Mute Server and Notification
         // Settings pages (core's rows: app/notify_menu.rs).
+        if at("rail", "general", handle, &app, cx).await {
         use guild_core::notify_menu::EntryKind;
         for (name, page) in [("13b-server-icon-menu", None), ("13c-server-icon-mute", Some(EntryKind::Mute)), ("13e-server-icon-notification-settings", Some(EntryKind::Levels))] {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_rail_menu(point(px(52.), px(100.)), page, cx)));
@@ -1421,8 +1662,20 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = capture(handle, shot(name), cx);
         }
         // Two servers in a folder, closed and open; its menu, and its name
-        // and colour (app/server_folders.rs). Put back after.
+        // and colour (app/server_folders.rs). Put back after. The demo has
+        // one server by now, so there's a second meanwhile.
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_menus(cx)));
+        let second = {
+            let you = you.clone();
+            match rt.spawn(async move { you.create_server("Daylight", Some("☀️")).await }).await {
+                Ok(Ok(sid)) => Some(sid),
+                r => {
+                    tracing::error!("no second server for the folder: {r:?}");
+                    None
+                }
+            }
+        };
+        settle(cx, 400).await;
         for (name, open) in [("13f-folder-closed", false), ("13g-folder-open", true)] {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_folder(Some(open), cx)));
             frames(handle, cx).await;
@@ -1439,8 +1692,18 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             window.close_all_dialogs(cx);
             app.update(cx, |a, cx| a.debug_folder(None, cx));
         });
+        if let Some(sid) = second {
+            let you = you.clone();
+            let r = rt.spawn(async move { you.delete_server(&sid).await }).await;
+            if !matches!(r, Ok(Ok(_))) {
+                tracing::error!("the folder's second server stayed: {r:?}");
+            }
+            settle(cx, 400).await;
+        }
+        }
         // Notification profiles (app/notify_profiles.rs): a new one's box, one's
         // page, picking who's allowed, and our menu's list with one on.
+        if at("profiles", "general", handle, &app, cx).await {
         let mut page = None;
         for (name, new) in [("13j-profile-new", true), ("13k-profile", false)] {
             page = cx
@@ -1479,9 +1742,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 a.debug_profile_on(false, cx);
             })
         });
+        }
         // Scheduled messages (app/scheduled.rs): the send button's menu, the
         // date and time to pick, the line over the box, and the list, one of
         // them too late to go by itself. Gone after.
+        if at("scheduled", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_schedule_menu("Doors open at eight!", point(px(900.), px(560.)), window, cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("13j-schedule-menu"), cx);
@@ -1517,14 +1782,18 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
+        }
+        if at("chat-style", "general", handle, &app, cx).await {
         let papers = [
             ["13t-wallpaper-sunset", "13t-wallpaper-sunset-cards", "13t-wallpaper-sunset-light", "13t-wallpaper-sunset-light-cards"].map(shot),
             ["13t-wallpaper-aqua", "13t-wallpaper-aqua-cards", "13t-wallpaper-aqua-light", "13t-wallpaper-aqua-light-cards"].map(shot),
             ["13t-wallpaper-photo", "13t-wallpaper-photo-cards", "13t-wallpaper-photo-light", "13t-wallpaper-photo-light-cards"].map(shot),
         ];
         chat_style::shots(handle, &app, &you, &rt, general, papers, ["13q-chat-style", "13q-chat-style-cards", "13r-chat-color"].map(shot), shot("13s-wallpaper-nested"), cx).await;
+        }
         // A channel's right-click, for who manages channels: Edit Channel,
         // Permissions and Delete Channel (app/chan_manage.rs).
+        if at("server-settings", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| {
             app.update(cx, |a, cx| {
                 a.debug_close_menus(cx);
@@ -1556,8 +1825,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot(name), cx);
         }
+        }
         // Delete Server's question (the owner's, from the settings' last
         // item): empty, then pressed with the wrong name. Nothing goes.
+        if at("delete-server", "general", handle, &app, cx).await {
         let typed = cx
             .update_window(handle, |_, window, cx| {
                 use gpui_kit::component::WindowExt as _;
@@ -1576,12 +1847,14 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot("17b-delete-server-wrong-name"), cx);
         }
+        }
 
         // Confirmations for roles and channels, and channel settings.
         let night_role = cx
             .update_window(handle, |_, _, cx| app.read(cx).members_list().roles.iter().find(|r| r.name == "Night Shift").map(|r| r.id.clone()))
             .ok()
             .flatten();
+        if at("channel-role-confirms", "general", handle, &app, cx).await {
         if let Some(role) = night_role.clone() {
             let _ = cx.update_window(handle, |_, window, cx| {
                 use gpui_kit::component::WindowExt as _;
@@ -1616,9 +1889,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("20a-remove-emoji-confirm"), cx);
+        }
 
         // Member panel as owner: nickname, kick, ban, transfer; then the
         // nickname dialog.
+        if at("member-panel", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, window, cx| {
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
@@ -1658,8 +1933,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("21c-transfer-ownership-confirm"), cx);
+        }
         // Kicked while Signal can't be reached: on top of the member list
         // until they're out, in the light theme too.
+        if at("kicked-offline", "general", handle, &app, cx).await {
         if let Some(net) = NET.get() {
             let _ = cx.update_window(handle, |_, window, cx| {
                 use gpui_kit::component::WindowExt as _;
@@ -1689,6 +1966,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 600).await;
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_clear_toasts(cx)));
         }
+        }
+        if at("nickname", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, window, cx| {
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
@@ -1696,6 +1975,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| crate::forms::open_nickname(cx.entity(), a, ada.clone(), window, cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("22-nickname-dialog"), cx);
+        }
 
         // --------------------- formatting, mentions, polls, pins, timers
         let bots = BOTS.get().cloned().unwrap_or_default();
@@ -1725,6 +2005,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 })
             });
             // Discord markdown from others, a mention of us, a spoiler.
+            if at("formatting", "memes", handle, &app, cx).await {
             {
                 let (ada_c, grace_c, me, ada) = (ada_c.clone(), grace_c.clone(), me.clone(), ada.clone());
                 let r = rt
@@ -1748,8 +2029,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_reveal_spoilers(cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("26b-spoiler-revealed"), cx);
+            }
 
             // Mention autocomplete, the token it leaves, and the sent message.
+            if at("mentions", "memes", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_composer_text("thanks @gr", window, cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("27-mention-autocomplete"), cx);
@@ -1770,8 +2053,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot("28-edit-keeps-formatting"), cx);
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_cancel_edit(cx)));
+            }
 
             // Polls: Ada's single-choice one, our multiple-choice one.
+            if at("polls", "memes", handle, &app, cx).await {
             let polls = {
                 let (ada_c, grace_c, you, ada, me) = (ada_c.clone(), grace_c.clone(), you.clone(), ada.clone(), me.clone());
                 rt.spawn(async move {
@@ -1825,9 +2110,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 200).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("30-poll-ended"), cx);
+            }
 
             // Pins: Ada pins her heads-up, we pin Grace's message and Dee's
             // (bridged from Discord: hers under her name and picture).
+            if at("pins", "memes", handle, &app, cx).await {
             let refs = cx.update_window(handle, |_, _, cx| {
                 let a = app.read(cx);
                 (a.debug_ref_of("Ada", "Heads up"), a.debug_ref_of("Grace", "ship"), a.debug_group_b64("general"))
@@ -1842,6 +2129,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let r = rt
                     .spawn(async move {
                         ada_c.pin(&heads_up, true).await?;
+                        // Here before ours: they're listed as they came.
+                        tokio::time::sleep(Duration::from_millis(50)).await;
                         you.pin(&grace_msg, true).await?;
                         // Last: the oldest pin (32b's jump) stays Ada's.
                         match dee {
@@ -1886,8 +2175,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             });
             settle(cx, 200).await;
             frames(handle, cx).await;
+            }
 
             // Delete someone else's message for everyone, as a group admin.
+            if at("admin-delete", "memes", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_confirm_delete_of("Grace", "ship", window, cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("33-delete-others-confirm"), cx);
@@ -1903,8 +2194,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 200).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("33b-deleted-for-everyone"), cx);
+            }
 
             // Disappearing messages (set from a phone) and view-once media.
+            if at("disappearing", "memes", handle, &app, cx).await {
             if let Some(net) = NET.get() {
                 net.set_disappearing_timer(&night, Some(7 * 86_400));
             }
@@ -1935,9 +2228,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 300).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("34b-view-once-viewed"), cx);
+            }
 
             // Videos and GIFs, played by our own player (playback.rs): Grace's
             // video and GIF (silent clips), then a view-once video.
+            if at("videos", "night-shift", handle, &app, cx).await {
             {
                 let (grace_c, dir) = (grace_c.clone(), files.clone());
                 let r = rt
@@ -1969,12 +2264,17 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_reduce_motion(None, cx)));
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_view_last_video(window, cx)));
             settle(cx, 1200).await;
+            until_there(handle, "the video's first frame (34e)", cx, |cx| app.read(cx).debug_viewer_video().is_some_and(|v| v.0)).await;
             frames(handle, cx).await;
             let shown = cx.update_window(handle, |_, _, cx| app.read(cx).debug_viewer_video()).ok().flatten();
             tracing::info!("viewer video (has a frame, seconds in): {shown:?}");
             let _ = capture(handle, shot("34e-video-viewer"), cx);
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_viewer(cx)));
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_open_view_once(true, window, cx)));
+            // Held at its first frame: it plays by the computer's clock, and
+            // at its end, after 4 s, the view closes.
+            until_there(handle, "the view-once video's first frame (34f)", cx, |cx| app.read(cx).debug_viewer_video().is_some_and(|v| v.0)).await;
+            cx.update(|cx| app.update(cx, |a, cx| a.debug_pause_video(cx)));
             settle(cx, 1200).await;
             frames(handle, cx).await;
             let shown = cx.update_window(handle, |_, _, cx| app.read(cx).debug_viewer_video()).ok().flatten();
@@ -1983,8 +2283,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_viewer(cx)));
             settle(cx, 300).await;
             frames(handle, cx).await;
+            }
 
             // Mention badges: on the channel row, and on the server icon.
+            if at("badges", "night-shift", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_select_channel("general", cx)));
             {
                 let (ada_c, me) = (ada_c.clone(), me.clone());
@@ -2009,8 +2311,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 })
             });
             frames(handle, cx).await;
+            }
 
             // ------------------------------------------------------- search
+            if at("search", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, window, cx| {
                 app.update(cx, |a, cx| {
                     a.debug_clear_toasts(cx);
@@ -2041,8 +2345,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     a.debug_select_channel("general", cx);
                 })
             });
+            }
 
             // The inbox: Dee's reply to us from Discord, as hers.
+            if at("inbox", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_inbox(true, cx)));
             for _ in 0..40 {
                 settle(cx, 50).await;
@@ -2054,9 +2360,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = capture(handle, shot("36e-inbox-bridged"), cx);
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_inbox(false, cx)));
             frames(handle, cx).await;
+            }
 
             // The quick switcher: nothing typed lists where we've been (core
             // keeps it), then what's unread; then core's words for no match.
+            if at("switcher", "general", handle, &app, cx).await {
             for (name, q) in [("36f-quick-switcher", ""), ("36g-quick-switcher-none", "#zzzz")] {
                 let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_switcher(q, window, cx)));
                 frames(handle, cx).await;
@@ -2064,8 +2372,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             }
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_close_switcher(window, cx)));
             frames(handle, cx).await;
+            }
 
             // ------------------------------------------------- mute, levels
+            if at("channel-menus", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_chan_menu("memes", point(px(200.), px(230.)), cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("37-channel-menu"), cx);
@@ -2156,8 +2466,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot("37c-server-notification-settings"), cx);
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_menus(cx)));
+            }
 
             // -------------------------------------------------- notifications
+            if at("toasts", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_clear_toasts(cx)));
             {
                 let grace_c = grace_c.clone();
@@ -2186,8 +2498,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 700).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("38b-notification-burst"), cx);
+            }
 
             // ------------------------------------------------------------ DMs
+            if at("dms", "general", handle, &app, cx).await {
             {
                 let (ada_c, me) = (ada_c.clone(), me.clone());
                 let r = rt
@@ -2238,9 +2552,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 200).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("39e-new-message-dialog"), cx);
+            }
 
             // --------------------------------- message requests and blocking
             // Sam isn't a contact and has never been written to: a request.
+            if at("requests", "", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, window, cx| {
                 use gpui_kit::component::WindowExt as _;
                 window.close_all_dialogs(cx);
@@ -2368,8 +2684,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 })
             });
             frames(handle, cx).await;
+            }
 
             // ------------------------------------------------- link previews
+            if at("previews", "general", handle, &app, cx).await {
             let sky_att = cx.update_window(handle, |_, _, cx| app.read(cx).debug_attachment_of("view from the roof")).ok().flatten();
             {
                 let (ada_c, you, ada) = (ada_c.clone(), you.clone(), ada.clone());
@@ -2409,9 +2727,55 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("41-link-previews"), cx);
+            // Posts with a video and with a GIF, in their cards
+            // (app/card_video.rs).
+            if let Some(linus) = VANILLA.get().cloned() {
+                let dir = files.clone();
+                let r = rt
+                    .spawn(async move {
+                        for gif in [false, true] {
+                            guild_core::demo::clips::share_post(&linus, &general, gif, &dir).await.map_err(|e| guild_core::ClientError::Io(e.to_string()))?;
+                        }
+                        Ok::<_, guild_core::ClientError>(())
+                    })
+                    .await;
+                step("card videos", r);
+                let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_reduce_motion(Some(false), cx)));
+                settle(cx, 1500).await;
+                frames(handle, cx).await;
+                settle(cx, 500).await;
+                frames(handle, cx).await;
+                let _ = capture(handle, shot("41b-card-videos"), cx);
+                let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::ThemeId::Light), cx));
+                frames(handle, cx).await;
+                let _ = capture(handle, shot("41b-card-videos-light"), cx);
+                let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
+                // Ours: the words have gone, and the video is on its way;
+                // then one that couldn't go.
+                if let Some(net) = NET.get() {
+                    let (c, link) = (you.clone(), guild_core::demo::clips::post_link(false));
+                    let was = net.set_upload_delay(std::time::Duration::from_secs(8));
+                    let _ = rt.spawn(async move { c.start_text(&general, &format!("here it is {link}"), None).await }).await;
+                    settle(cx, 3500).await;
+                    frames(handle, cx).await;
+                    let _ = capture(handle, shot("41c-card-video-sending"), cx);
+                    net.set_upload_delay(was);
+                    settle(cx, 6000).await;
+                    net.fail_uploads(1);
+                    let (c, link) = (you.clone(), guild_core::demo::clips::post_link(true));
+                    let _ = rt.spawn(async move { c.start_text(&general, &link, None).await }).await;
+                    settle(cx, 2000).await;
+                    frames(handle, cx).await;
+                    let _ = capture(handle, shot("41d-card-video-failed"), cx);
+                    net.fail_uploads(0);
+                }
+                let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_reduce_motion(None, cx)));
+            }
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_clear_toasts(cx)));
+            }
 
             // ------------------------------------------- voice and GIF
+            if at("voice-messages", "general", handle, &app, cx).await {
             let voice = files.join(guild_core::voice_note::FILE_NAME);
             voice_note(&voice, 4.2);
             {
@@ -2489,10 +2853,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("42a-played-and-viewed"), cx);
+            }
 
             // Recording one here (app/voice_rec.rs), with the demo's made-up
             // recorder, never the microphone: the bar with its timer and
             // meter, the review, then the message as it went.
+            if at("recording", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| {
                 app.update(cx, |a, cx| {
                     a.debug_clear_toasts(cx);
@@ -2516,8 +2882,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("42d-voice-sent"), cx);
+            }
 
             // ----------------------------------------------------- timeouts
+            if at("timeout", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_member_menu("Grace", cx)));
             frames(handle, cx).await;
             // Core's optional reason beside the lengths, typed in.
@@ -2546,9 +2914,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 step("remove timeout", r);
             }
             settle(cx, 300).await;
+            }
 
             // ----------------------------------------------------- slowmode
             let general_cid = cx.update_window(handle, |_, _, cx| app.read(cx).debug_channel_id("general")).ok().flatten().unwrap_or_default();
+            if at("slowmode", "general", handle, &app, cx).await {
             {
                 let (you, sid, cid) = (you.clone(), sid.clone(), guild_core::ChannelId(general_cid.clone()));
                 let r = rt.spawn(async move { you.edit_channel(&sid, &cid, guild_core::client::ChannelEdit { slowmode: Some(30), ..Default::default() }).await }).await;
@@ -2564,8 +2934,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 use gpui_kit::component::WindowExt as _;
                 window.close_all_dialogs(cx);
             });
+            }
 
             // ------------------------------------------------------- events
+            if at("events", "general", handle, &app, cx).await {
             {
                 let (you, ada_c, sid, cid) = (you.clone(), ada_c.clone(), sid.clone(), guild_core::ChannelId(general_cid.clone()));
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
@@ -2635,15 +3007,26 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 use gpui_kit::component::WindowExt as _;
                 window.close_all_dialogs(cx);
             });
+            }
 
             // ------------------------------------------------------ threads
+            if at("threads", "general", handle, &app, cx).await {
             {
                 let you = you.clone();
                 let r = rt.spawn(async move { you.send_text(&general, "picnic on the hill saturday, if the clouds hold off?", None).await.map(|_| ()) }).await;
                 step("thread root", r);
             }
             settle(cx, 300).await;
-            let root = cx.update_window(handle, |_, _, cx| app.read(cx).debug_ref_containing("picnic on the hill")).ok().flatten();
+            // It's in core; the chat shows it a moment later, or several on
+            // a busy computer.
+            let mut root = None;
+            for _ in 0..50 {
+                root = cx.update_window(handle, |_, _, cx| app.read(cx).debug_ref_containing("picnic on the hill")).ok().flatten();
+                if root.is_some() {
+                    break;
+                }
+                settle(cx, 100).await;
+            }
             let mut thread_id = None;
             if let Some(root) = root {
                 let (you, ada_c, grace_c, sid) = (you.clone(), ada_c.clone(), grace_c.clone(), sid.clone());
@@ -2721,8 +3104,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let _ = capture(handle, shot("46e-thread-archived"), cx);
                 let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_thread(cx)));
             }
+            }
 
             // ------------------------------------------------------- forums
+            if at("forum", "general", handle, &app, cx).await {
             let forum = {
                 let (you, ada_c, grace_c, sid) = (you.clone(), ada_c.clone(), grace_c.clone(), sid.clone());
                 rt.spawn(async move {
@@ -2815,8 +3200,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 }
                 other => tracing::error!("shot step forum failed: {other:?}"),
             }
+            }
 
             // ------------------------------------------ AutoMod and rules
+            if at("automod", "general", handle, &app, cx).await {
             {
                 let (you, grace, sid) = (you.clone(), grace.clone(), sid.clone());
                 let r = rt
@@ -2868,8 +3255,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 use gpui_kit::component::WindowExt as _;
                 window.close_all_dialogs(cx);
             });
+            }
 
             // ------------------------------------------------- invite links
+            if at("invites", "general", handle, &app, cx).await {
             {
                 let (you, sid) = (you.clone(), sid.clone());
                 let r = rt.spawn(async move { you.set_invites(&sid, guild_core::InviteMode::Approval).await }).await;
@@ -2932,7 +3321,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 }
                 settle(cx, 300).await;
             }
+            }
             // Ada's other server, joined by link from our side.
+            if at("joining", "general", handle, &app, cx).await {
             let star_url = {
                 let ada_c = ada_c.clone();
                 let grace = grace.clone();
@@ -3062,8 +3453,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 }
                 other => tracing::error!("shot step join link failed: {other:?}"),
             }
+            }
 
             // ------------------------------------- channel permission overrides
+            if at("channel-permissions", "general", handle, &app, cx).await {
             let ann_cid = cx.update_window(handle, |_, _, cx| app.read(cx).debug_channel_id("announcements")).ok().flatten();
             if let Some(ann) = ann_cid.clone() {
                 let (you, sid, grace, role) = (you.clone(), sid.clone(), grace.clone(), night_role.clone());
@@ -3088,8 +3481,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     window.close_all_dialogs(cx);
                 });
             }
+            }
 
             // ------------------------------------------- @role and @everyone
+            if at("role-mention", "general", handle, &app, cx).await {
             if let Some(role) = night_role.clone() {
                 let (you, ada_c, sid) = (you.clone(), ada_c.clone(), sid.clone());
                 let r = rt
@@ -3127,8 +3522,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     window.close_all_dialogs(cx);
                 });
             }
+            }
 
             // ---------------------------------------------- server template
+            if at("template", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| crate::settings::open(cx.entity(), a, Some(crate::settings::Tab::Template), window, cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("55-server-template"), cx);
@@ -3137,8 +3534,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
             template_json = you.export_template(&sid).ok();
+            }
 
             // ------------------------------------------------ animated emoji
+            if at("animated-emoji", "general", handle, &app, cx).await {
             {
                 let star = apng_star(96, 8);
                 let (star_p, gif_p) = (files.join("sparkle.apng"), files.join("party.gif"));
@@ -3172,8 +3571,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     window.close_all_dialogs(cx);
                 });
             }
+            }
 
             // ------------------------------------------- presence and profiles
+            if at("presence", "general", handle, &app, cx).await {
             {
                 use guild_core::presence::PresenceState;
                 let (you, ada_c, grace_c) = (you.clone(), ada_c.clone(), grace_c.clone());
@@ -3222,7 +3623,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let _ = capture(handle, shot("57d-profile-card-server"), cx);
                 let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_card(cx)));
             }
+            }
             // -------------------------------------------------- media channel
+            if at("media", "general", handle, &app, cx).await {
             {
                 let (you2, ada2, sid2, sky2, dawn2) = (you.clone(), ada_c.clone(), sid.clone(), sky.clone(), dawn.clone());
                 let r = rt
@@ -3287,8 +3690,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     }
                 }
             }
+            }
 
             // ------------------------------------------ age-restricted channel
+            if at("age", "general", handle, &app, cx).await {
             {
                 let (you2, sid2) = (you.clone(), sid.clone());
                 let r = rt
@@ -3325,7 +3730,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     })
                 });
             }
+            }
             // Media channel settings: Media is the type, next to Forum.
+            if at("media-settings", "general", handle, &app, cx).await {
             if let Some(cid) = cx.update_window(handle, |_, _, cx| app.read(cx).debug_channel_id("astro-shots")).ok().flatten() {
                 let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| crate::forms::open_channel_settings(cx.entity(), a, cid.clone(), window, cx)));
                 frames(handle, cx).await;
@@ -3335,8 +3742,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     window.close_all_dialogs(cx);
                 });
             }
+            }
 
             // ------------------------------------------------ invite limits
+            if at("invite-limits", "general", handle, &app, cx).await {
             {
                 let (you2, sid2) = (you.clone(), sid.clone());
                 let r = rt
@@ -3365,8 +3774,13 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let (you2, sid2) = (you.clone(), sid.clone());
                 let r = rt
                     .spawn(async move {
-                        you2.set_invite_limits(&sid2, Some(guild_core::ids::now_ms() + 600), None).await?;
-                        tokio::time::sleep(Duration::from_millis(2500)).await;
+                        let ends = guild_core::ids::now_ms() + 600;
+                        you2.set_invite_limits(&sid2, Some(ends), None).await?;
+                        // (By that clock: it can be ahead of what a wait
+                        // counts by as long as the work just now took.)
+                        while guild_core::ids::now_ms() < ends + 1900 {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
                         Ok::<_, guild_core::ClientError>(())
                     })
                     .await;
@@ -3382,8 +3796,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let (you2, sid2) = (you.clone(), sid.clone());
                 let _ = rt.spawn(async move { you2.set_invite_limits(&sid2, None, None).await }).await;
             }
+            }
 
             // ------------------------------------------------- onboarding
+            if at("onboarding", "general", handle, &app, cx).await {
             {
                 let (you2, sid2) = (you.clone(), sid.clone());
                 let r = rt
@@ -3461,9 +3877,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     window.close_all_dialogs(cx);
                 });
             }
+            }
 
         // ------------------------------------- following announcements
         // A second server of ours to follow into (we leave this one later).
+        if at("following", "general", handle, &app, cx).await {
         let outpost = {
             let you2 = you.clone();
             rt.spawn(async move {
@@ -3560,8 +3978,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot("63e-own-crosspost"), cx);
         }
+        }
 
         // ------------------------------------------------- webhooks
+        if at("webhooks", "general", handle, &app, cx).await {
         {
             let close = |cx: &mut gpui::AsyncApp| {
                 let _ = cx.update_window(handle, |_, window, cx| {
@@ -3643,8 +4063,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = capture(handle, shot("64d-integrations-webhooks"), cx);
             close(cx);
         }
+        }
 
         // ---------------------------------------------- super reactions
+        if at("super", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| {
             app.update(cx, |a, cx| {
                 a.select_server(sid.0.clone(), cx);
@@ -3717,8 +4139,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 frames(handle, cx).await;
             }
         }
+        }
 
         // ------------------------------------------- AutoMod actions
+        if at("automod-actions", "general", handle, &app, cx).await {
         {
             let (you2, sid2) = (you.clone(), sid.clone());
             let r = rt
@@ -3752,8 +4176,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        }
 
         // ------------------------------------------------ slash commands
+        if at("slash", "general", handle, &app, cx).await {
         if let Some(bots) = BOTS.get().cloned() {
             let (you2, sid2) = (you.clone(), sid.clone());
             let r = rt
@@ -3824,9 +4250,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        }
 
         // ------------------------------------------ bot buttons and forms
         // Ada's app answers /vote with buttons and /report with a form.
+        if at("bots", "general", handle, &app, cx).await {
         {
             let _ = cx.update_window(handle, |_, _, cx| {
                 app.update(cx, |a, cx| {
@@ -3935,9 +4363,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        }
 
 
             // --------------------------------------------------- view once
+            if at("view-once", "general", handle, &app, cx).await {
             {
                 let sky2 = sky.clone();
                 let _ = cx.update_window(handle, |_, window, cx| {
@@ -3958,8 +4388,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let _ = capture(handle, shot("69a-view-once-sent"), cx);
                 let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_type("", window, cx)));
             }
+            }
 
             // ------------------------------------- dragging a channel
+            if at("drag", "general", handle, &app, cx).await {
             {
                 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
                 let at = |x: f32, y: f32| point(px(x), px(y));
@@ -3981,8 +4413,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 frames(handle, cx).await;
                 let _ = capture(handle, shot("70a-channel-moved"), cx);
             }
+            }
 
             // ------------------------------------- discovery and vanity names
+            if at("discovery", "general", handle, &app, cx).await {
             {
                 let close = |cx: &mut gpui::AsyncApp| {
                     let _ = cx.update_window(handle, |_, window, cx| {
@@ -4226,6 +4660,18 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     }
                 }
                 close(cx);
+            }
+            }
+
+            // ------------------------- discovery's settings, a name that joins
+            if at("discovery-settings", "general", handle, &app, cx).await {
+            {
+                let close = |cx: &mut gpui::AsyncApp| {
+                    let _ = cx.update_window(handle, |_, window, cx| {
+                        use gpui_kit::component::WindowExt as _;
+                        window.close_all_dialogs(cx);
+                    });
+                };
                 // Server Settings → Discovery, with the post menu open.
                 let form = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| crate::settings::open_settings(cx.entity(), a, Some(crate::settings::Tab::Discovery), window, cx))).ok().flatten();
                 frames(handle, cx).await;
@@ -4262,8 +4708,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let _ = capture(handle, shot("78b-join-by-name-found"), cx);
                 close(cx);
             }
+            }
 
             // ---------------------------------------------------- audit log
+            if at("audit", "general", handle, &app, cx).await {
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| crate::settings::open(cx.entity(), a, Some(crate::settings::Tab::Audit), window, cx)));
             frames(handle, cx).await;
             frames(handle, cx).await;
@@ -4285,12 +4733,14 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
             frames(handle, cx).await;
+            }
         } else {
             tracing::error!("demo world missing channels or bots; skipping the formatting shots");
         }
 
         // Carry some of it out for real: nickname someone, unban, delete a
         // role and a channel, rename the server.
+        if at("after-edits", "general", handle, &app, cx).await {
         {
             let (you, sid, ada, linus) = (you.clone(), sid.clone(), ada.clone(), linus.clone());
             let role = night_role.clone().map(guild_core::RoleId);
@@ -4319,8 +4769,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         settle(cx, 300).await;
         frames(handle, cx).await;
         let _ = capture(handle, shot("23-after-edits"), cx);
+        }
 
         // Hand the server to Ada, then leave it.
+        if at("transfer", "general", handle, &app, cx).await {
         {
             let (you, sid, ada) = (you.clone(), sid.clone(), ada.clone());
             let r = rt.spawn(async move { you.transfer_ownership(&sid, &ada).await }).await;
@@ -4331,9 +4783,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_server_menu(cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("24-server-menu-after-transfer"), cx);
+        }
 
         // Now a plain member: the rules come first, then slowmode holds
         // us, AutoMod checks us, and Ada can time us out.
+        if at("plain-member", "general", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, _, cx| {
             app.update(cx, |a, cx| {
                 a.debug_close_menus(cx);
@@ -4398,6 +4852,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         settle(cx, 500).await;
         frames(handle, cx).await;
         let _ = capture(handle, shot("43c-you-are-timed-out"), cx);
+        }
+        if at("leaving", "general", handle, &app, cx).await {
         {
             let (you, sid) = (you.clone(), sid.clone());
             let r = rt.spawn(async move { you.leave_server(&sid).await }).await;
@@ -4409,9 +4865,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         settle(cx, 300).await;
         frames(handle, cx).await;
         let _ = capture(handle, shot("25-after-leaving"), cx);
+        }
         let _ = std::fs::remove_dir_all(&files);
 
         // Home: plain Signal groups.
+        if at("home", "", handle, &app, cx).await {
         let _ = cx.update_window(handle, |_, window, cx| {
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
@@ -4419,8 +4877,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("07-home-signal-groups"), cx);
+        }
 
         // A new server from the template saved earlier.
+        if at("from-template", "", handle, &app, cx).await {
         if let Some(json) = template_json {
             let form = cx.update_window(handle, |_, window, cx| crate::templates::open_from_template(app.clone(), Some(json), window, cx)).ok();
             if let Some(form) = form {
@@ -4436,8 +4896,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let _ = capture(handle, shot("55d-server-from-template"), cx);
             }
         }
+        }
 
         // Sam's profile card: his photo and About.
+        if at("avatar-viewer", "", handle, &app, cx).await {
         if let Some(aci) = sam_aci {
             let _ = cx.update_window(handle, |_, _, cx| {
                 app.update(cx, |a, cx| {
@@ -4459,8 +4921,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 a.debug_close_card(cx)
             }));
         }
+        }
 
         // ------------------------------------- finding someone by username
+        if at("usernames", "", handle, &app, cx).await {
         if let (Some(net), Some(v)) = (NET.get(), VANILLA.get()) {
             net.set_username(v, "linus.42");
             let link = "https://signal.me/#eu/tbP0sJq2c3TzXhW9vGmYkR7uNdLfA1eQpZo4iC8yBxVwHnMjKgUs6Ia5Er-_D0lF";
@@ -4500,7 +4964,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        }
         // ------------------------------------- our own username (demo's), then none
+        if at("own-username", "", handle, &app, cx).await {
         for (name, none) in [("65d-own-username", false), ("65e-own-username-none", true)] {
             if let (true, Some(net)) = (none, NET.get()) {
                 net.set_own_username(&you.me(), Default::default());
@@ -4515,7 +4981,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        }
         // ------------------------------------------------------ backups
+        if at("backups", "", handle, &app, cx).await {
         {
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_user_settings(window, cx)));
             frames(handle, cx).await;
@@ -4569,7 +5037,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 })
             });
             {
-                if let Ok((h2, view)) = opened.await {
+                if let Ok((h2, view)) = beside(opened.await, cx) {
                     frames(h2, cx).await;
                     let _ = capture(h2, shot("66b-restore-offer"), cx);
                     let wrong = guild_core::backup::new_key().map(|k| k.0).unwrap_or_default();
@@ -4598,11 +5066,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let (act, _keep) = tokio::sync::mpsc::unbounded_channel();
                 let busy = Show::Busy(words::moving(62, 100, os));
                 let opened = cx.update(|cx| gpui_kit::open_window(crate::window_options("sigcord", size(px(560.), px(420.)), cx), cx, move |_, cx| cx.new(|_| OpeningView::new(busy, act))));
-                if let Ok((h2, view)) = opened.await {
+                if let Ok((h2, view)) = beside(opened.await, cx) {
                     frames(h2, cx).await;
                     let _ = capture(h2, shot("66d-encrypting"), cx);
                     for (name, trouble, fresh, stuck) in [("66e-key-missing", Trouble::Missing, false, false), ("66f-no-keyring", Trouble::NoKeyStore, true, false), ("66i-key-stuck", Trouble::Refused, false, true)] {
-                        let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show(Show::Stopped(words::stopped(&Stopped { trouble, fresh, stuck }, os)), cx)));
+                        let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show(Show::Stopped(words::stopped(&Stopped { trouble, fresh, stuck }, if name == "66f-no-keyring" { words::Os::Linux } else { os })), cx)));
                         frames(h2, cx).await;
                         let _ = capture(h2, shot(name), cx);
                     }
@@ -4611,10 +5079,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             }
             let _ = std::fs::remove_dir_all(&tmp);
         }
+        }
 
         // ------------------------------------- earlier shared history
         // Stargazers' history came from Ada when we joined; scrolling to the
         // top asks her for the page before it. She has nothing older.
+        if at("older-history", "", handle, &app, cx).await {
         if let Some(star) = star_sid.clone() {
             let _ = cx.update_window(handle, |_, _, cx| {
                 app.update(cx, |a, cx| {
@@ -4630,10 +5100,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot("71a-older-history-done"), cx);
         }
+        }
 
         // ------------------------------------------------- a ringing call
         // Linus video-calls us: the line rings (answer on the phone). A
         // message request can't ring, so accept his first.
+        if at("ringing", "", handle, &app, cx).await {
         if let (Some(net), Some(v), Some(dm)) = (NET.get(), VANILLA.get(), guild_core::dm_group(&you.me())) {
             if let Some(theirs) = guild_core::dm_group(&guild_core::backend::Backend::me(v)) {
                 let you2 = you.clone();
@@ -4654,9 +5126,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot("74-call-ringing"), cx);
         }
+        }
 
         // ------------------------------------------- a group chat's call
         // Someone's in Family's call: its header offers to join.
+        if at("group-call", "", handle, &app, cx).await {
         if let Some(calls) = CALLS.get().cloned() {
             let family = cx
                 .update_window(handle, |_, _, cx| {
@@ -4705,11 +5179,13 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 }
             }
         }
+        }
 
         // ------------------------------------------------ call links
         // Make one (Book club), paste it to see its name, join: its call
         // view is titled with the link's name. Then ours in their states, a
         // rename, Delete's question, and a call people ask to join.
+        if at("call-links", "", handle, &app, cx).await {
         if let Some(calls) = CALLS.get().cloned() {
             let links = cx
                 .update_window(handle, |_, window, cx| {
@@ -4781,9 +5257,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        }
 
         // ------------------------------------------------ 1:1 voice calls
         // The demo acts calls out: Ada rings at 0.6 s and picks up at 3.6 s.
+        if at("one-to-one-calls", "", handle, &app, cx).await {
         if let Some(calls) = CALLS.get().cloned() {
             let _ = cx.update_window(handle, |_, _, cx| {
                 app.update(cx, |a, cx| {
@@ -4833,6 +5311,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 settle(cx, 300).await;
             }
         }
+        }
 
         // What only Signal sends, stories, the friend map, groups in
         // common, reporting, Mac updates, Create sticker pack and plain
@@ -4875,41 +5354,51 @@ async fn run_apart(handle: AnyWindowHandle, dir: &std::path::Path, cx: &mut Asyn
     if std::env::var_os("SIGNAL_GUILDS_SHOTS_APART").is_some() {
         return;
     }
+    let _real = clock::real();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => return tracing::error!("shots kept apart: no program to run: {e}"),
     };
-    let mut minimised = false;
-    for part in APART {
-        let names = match only() {
-            Some(o) => o.hits.iter().filter(|n| n.starts_with(part)).copied().collect::<Vec<_>>().join(","),
-            // A part with no states here (93 and 95 on a Mac) isn't started.
-            None if all_names().iter().any(|n| n.starts_with(part)) => format!("{part}*"),
-            None => String::new(),
-        };
-        if names.is_empty() {
-            continue;
-        }
-        if !minimised && cfg!(not(windows)) {
-            let _ = cx.update_window(handle, |_, window, _| window.minimize_window());
-            minimised = true;
-        }
-        tracing::info!("shots {part}*: on a demo of their own");
-        let (exe, dir) = (exe.clone(), dir.to_path_buf());
-        let ran = cx
-            .background_executor()
-            .spawn(async move {
-                std::process::Command::new(exe)
-                    .args(["--demo", "--screenshot"])
-                    .arg(dir)
-                    .env("SIGNAL_GUILDS_SHOTS_ONLY", names)
-                    .env("SIGNAL_GUILDS_SHOTS_APART", "1")
-                    .status()
+    let wanted = only().map_or_else(all_names, |o| o.hits.clone());
+    // A part with no states here (93 and 95 on a Mac) isn't started.
+    let mut parts: Vec<(&str, String)> = APART
+        .iter()
+        .map(|part| (*part, wanted.iter().copied().filter(|n| n.starts_with(part) && apart(n)).collect::<Vec<_>>().join(",")))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    if cfg!(not(windows)) {
+        let _ = cx.update_window(handle, |_, window, _| window.minimize_window());
+    }
+    // Several at once where their windows are drawn off screen and the
+    // waits don't take real time.
+    let at_once = if cfg!(target_os = "macos") { 4 } else { 1 };
+    parts.reverse();
+    let parts = std::sync::Arc::new(Mutex::new(parts));
+    let next = move || parts.lock().unwrap_or_else(|e| e.into_inner()).pop();
+    let running: Vec<_> = (0..at_once)
+        .map(|_| {
+            let (exe, dir, next) = (exe.clone(), dir.to_path_buf(), next.clone());
+            cx.background_executor().spawn(async move {
+                while let Some((part, names)) = next() {
+                    tracing::info!("shots {part}*: on a demo of their own");
+                    let ran = std::process::Command::new(&exe)
+                        .args(["--demo", "--screenshot"])
+                        .arg(&dir)
+                        .env("SIGNAL_GUILDS_SHOTS_ONLY", names)
+                        .env("SIGNAL_GUILDS_SHOTS_APART", "1")
+                        .status();
+                    if !ran.as_ref().is_ok_and(|s| s.success()) {
+                        tracing::error!("shots {part}*: {ran:?}");
+                    }
+                }
             })
-            .await;
-        if !ran.as_ref().is_ok_and(|s| s.success()) {
-            tracing::error!("shots {part}*: {ran:?}");
-        }
+        })
+        .collect();
+    for r in running {
+        r.await;
     }
 }
 
@@ -4917,7 +5406,7 @@ async fn run_apart(handle: AnyWindowHandle, dir: &std::path::Path, cx: &mut Asyn
 /// picture was saved for since this run started, here or by a copy.
 fn finish(dir: &std::path::Path, cx: &mut AsyncApp) {
     if std::env::var_os("SIGNAL_GUILDS_SHOTS_APART").is_none() {
-        let since = *STARTED.get_or_init(SystemTime::now);
+        let since = *STARTED.get_or_init(files_now);
         let wanted = only().map_or_else(all_names, |o| o.hits.clone());
         let fresh = |n: &str| std::fs::metadata(dir.join(format!("{n}.png"))).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
         let missing: Vec<&str> = wanted.iter().copied().filter(|n| !fresh(n)).collect();
@@ -4926,6 +5415,9 @@ fn finish(dir: &std::path::Path, cx: &mut AsyncApp) {
         } else {
             tracing::error!("SGSHOT not rendered ({} of {}): {}", missing.len(), wanted.len(), missing.join(" "));
         }
+    }
+    if let Some(dir) = TEMP.get() {
+        let _ = std::fs::remove_dir_all(dir);
     }
     let _ = cx.update(|cx| cx.quit());
 }
@@ -5134,7 +5626,7 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
         for _ in 0..20 {
             settle(cx, 150).await;
             let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
-            if cx.update(|cx| map.read(cx).debug_loaded() >= 4) {
+            if !clock::held() && cx.update(|cx| map.read(cx).debug_loaded() >= 4) {
                 break;
             }
         }
@@ -5208,9 +5700,9 @@ fn thread_ms() -> f64 {
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" {
-            fn clock_gettime_nsec_np(clock: u32) -> u64;
+            fn clock_gettime_nsec_np(clock: std::ffi::c_int) -> u64;
         }
-        const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
+        const CLOCK_THREAD_CPUTIME_ID: std::ffi::c_int = 16;
         // SAFETY: it takes a number and gives one.
         unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) as f64 / 1e6 }
     }
@@ -5266,6 +5758,9 @@ async fn map_frames(handle: AnyWindowHandle, map: &Entity<crate::friend_map::Map
         ("downtown, turned", nothing, turn),
     ];
     for (what, step, act) in states {
+        if clock::held() {
+            break;
+        }
         let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| step(m, 0.0, cx)));
         // Every picture there, and nothing on its way.
         for _ in 0..40 {
@@ -5398,7 +5893,7 @@ async fn in_common(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl 
         for _ in 0..20 {
             settle(cx, 150).await;
             let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
-            if cx.update(|cx| map.read(cx).debug_loaded() >= 4) {
+            if !clock::held() && cx.update(|cx| map.read(cx).debug_loaded() >= 4) {
                 break;
             }
         }
@@ -6197,18 +6692,24 @@ async fn unread_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &im
     let below = t.probe(cx).await.from_bottom;
     t.press(cx, "pageup", "a screen up", move |p| p.from_bottom > below + 100.).await;
 
+    // (Not by how far up it is: the chat holds only some of its messages,
+    // and not the same ones each time: held.rs.)
+    fn at_the_line(p: &Probe) -> bool {
+        p.from_bottom > 2000. && p.new_line_top.is_some_and(|y| y.abs() < 40.)
+    }
+
     // Jump to Present, the bar still there; the bar takes you back to the line.
     let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
     t.click(cx, present, Button::Left, "Jump to Present", |p| p.from_bottom < 4. && p.bar).await;
     frames(handle, cx).await;
     let _ = capture(handle, shot("92a-present-keeps-unread-bar"), cx);
     let bar = t.with(cx, |a, _, _| a.debug_unread_bar_points().0);
-    t.click(cx, bar, Button::Left, "the bar goes back to the NEW line", move |p| (p.from_bottom - at_line).abs() < 200.).await;
+    t.click(cx, bar, Button::Left, "the bar goes back to the NEW line", at_the_line).await;
     frames(handle, cx).await;
     let _ = capture(handle, shot("92b-bar-back-to-line"), cx);
     let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
     t.click(cx, present, Button::Left, "Jump to Present again", |p| p.from_bottom < 4.).await;
-    t.press(cx, "shift-pageup", "Shift+Page Up to the oldest unread", move |p| (p.from_bottom - at_line).abs() < 200.).await;
+    t.press(cx, "shift-pageup", "Shift+Page Up to the oldest unread", at_the_line).await;
     let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
     t.click(cx, present, Button::Left, "and back down", |p| p.from_bottom < 4.).await;
 
@@ -6225,7 +6726,7 @@ async fn unread_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &im
     let _ = capture(handle, shot("92d-reply-original-deleted"), cx);
 
     // Esc: read; the bar goes, the line stays until we leave.
-    t.press(cx, "shift-pageup", "to the line", move |p| (p.from_bottom - at_line).abs() < 400.).await;
+    t.press(cx, "shift-pageup", "to the line", at_the_line).await;
     t.press(cx, "escape", "Esc: the bar goes, the line stays", |p| !p.bar && p.new_line).await;
     frames(handle, cx).await;
     let _ = capture(handle, shot("92e-escape-bar-gone-line-stays"), cx);
@@ -6329,6 +6830,7 @@ async fn paste_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &imp
 /// harness records what reaches the sound server (`./dev linux|windows
 /// shots`, scripts/desktop-port.sh). On a Mac the clock runs, silent.
 async fn sound_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let _real = clock::real();
     let out_loud = !cfg!(target_os = "macos");
     let mut t = Tries::start("94", handle, app, cx);
     let (Some((you, rt, owls)), Some(ada)) = (demo_parts(&t, cx), BOTS.get().and_then(|b| b.first()).cloned()) else {
@@ -6419,6 +6921,7 @@ fn second_of(px: [u8; 3]) -> Option<usize> {
 /// (`SGSOUND` lines); a Mac plays the same video without a sound track, so
 /// nothing reaches its speakers.
 async fn video_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let _real = clock::real();
     let mac = cfg!(target_os = "macos");
     let mut t = Tries::start("96", handle, app, cx);
     let (Some((you, rt, owls)), Some(ada)) = (demo_parts(&t, cx), BOTS.get().and_then(|b| b.first()).cloned()) else {
@@ -6486,7 +6989,9 @@ async fn video_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &imp
     let gif_at = |a: &GuildApp, _: &Window| a.debug_video_point(true);
     let start = Instant::now();
     let (mut right, mut wrong, mut order, mut taken) = (0, vec![], vec![], false);
-    while start.elapsed() < Duration::from_secs(14) {
+    // Until it was seen going round again; for longer on a busy computer,
+    // where a GIF not drawn for 400 ms starts anew (playback.rs, GONE_AFTER).
+    while (right <= 30 || order.len() < 7 || !taken) && start.elapsed() < Duration::from_secs(60) {
         settle(cx, 40).await;
         let Some((px, from, to)) = look(&gif_at, &|a| a.debug_gif_position(), cx) else { continue };
         let ok = |at: f64| second_of(px) == Some((at.rem_euclid(4.)) as usize % 4);
@@ -6504,6 +7009,14 @@ async fn video_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &imp
         }
     }
     t.judge("a GIF in the chat shows each second's colour at its time", right > 30 && wrong.len() * 20 <= right, &format!("{right} right, wrong: {wrong:?}"));
+    // Near its left edge: a clip squeezed into a square has bars there.
+    let edge_at = |a: &GuildApp, w: &Window| gif_at(a, w).map(|p| point(p.x - px(80.), p.y));
+    let mut edge = None;
+    while edge.is_none() && start.elapsed() < Duration::from_secs(60) {
+        edge = look(&edge_at, &|a| a.debug_gif_position(), cx);
+        settle(cx, 40).await;
+    }
+    t.judge("it fills its box", edge.is_some_and(|(px, from, to)| [from, to, from - 0.3].iter().any(|at| second_of(px) == Some(at.rem_euclid(4.) as usize % 4))), &format!("{edge:?}"));
     t.judge("it loops, in order", order.len() >= 7 && order.windows(2).all(|w| (w[0] + 1) % 4 == w[1]), &format!("{order:?}"));
 
     // ---- a video in the chat: its first frame, held
@@ -6650,6 +7163,7 @@ fn corners_drawn(img: &image::RgbaImage) -> Option<((u32, u32), (u32, u32), bool
 /// (own_video.rs), from cameras and a desktop that aren't
 /// there: told by what's drawn. The demo itself opens neither.
 async fn capture_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, dir: &std::path::Path, cx: &mut AsyncApp) {
+    let _real = clock::real();
     // Linux's stand-in cameras are loaded as a program starts: a copy of
     // this one has them.
     #[cfg(target_os = "linux")]

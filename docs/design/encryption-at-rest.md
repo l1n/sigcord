@@ -38,7 +38,7 @@ store what we ask, or read our memory.
 | the friend map's widgets (Android) | `map-widgets`, the app's no-backup folder | the same | whole file, always, by a Keystore key of its own |
 | map tiles | the cache folder | maps (their names say where was looked at) | **no** |
 | the debug log | the log folder | scrubbed of what was said and who | **no**: made to be shared |
-| `device-id`, `updates.json`, `appearance.json`, `zoom.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings; when scheduled messages are due; which account moved | **no** |
+| `device-id`, `updates.json`, `appearance.json`, `zoom.json`, `panes.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings; when scheduled messages are due; which account moved | **no** |
 
 Android's widgets draw in our own process, so their copy can be encrypted
 (`MapWidgets.kt`). Android hands files to other apps through
@@ -357,6 +357,17 @@ its own with `fullBackupOnly="false"`, so no files go, only the tokens in
 (`8bbac78`): `OWSFileSystem.protectFileOrFolder` marks what it makes, the
 database and its folder among them (`GRDBDatabaseStorageAdapter.swift`,
 `databaseFileUrl`).
+
+## A full disk
+
+The screen "Storage full" says so at a start, before anything's opened: a
+file of 32 KB is tried beside the database first (`moving::room`). SQLite
+keeps its locks in a file it makes as it opens, and with no room for that it
+says only "disk I/O error" or "unable to open database file", on a Mac's
+APFS too, while a store that's open says "database or disk is full". Later
+on, whatever the system or SQLite said, `at_rest::is_full` knows it: a send
+or a setting that couldn't be kept says the screen's words
+(`BackendError::Full`, `words::full`), never the system's.
 
 ## Tested
 

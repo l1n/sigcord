@@ -4,6 +4,8 @@
 //! (`listing.rs`). `sigcord-update-sign pack` runs it for
 //! `publish-update-desktop.sh`; the tests make packages with it too. The
 //! same folder always makes the same bytes: names in order, no times.
+//!
+//! Not translated: for whoever publishes.
 
 use super::listing::{self, MANIFEST};
 use std::io::Write;

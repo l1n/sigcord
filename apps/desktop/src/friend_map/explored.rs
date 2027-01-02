@@ -111,14 +111,14 @@ impl MapScreen {
                             .on_click(cx.listener(move |s, _, _, cx| s.open_recap(id, cx))),
                     );
                 }
-                col = col.child(section(v.recap.to_uppercase())).child(months);
+                col = col.child(heading(v.recap)).child(months);
             }
             for (id, title, names) in [("countries", "Countries", &v.countries), ("regions", "Regions", &v.regions), ("cities", "Cities", &v.cities)] {
                 col = col.children(self.render_names_seen(id, title, names, open == Some(id), cx));
             }
         }
         // Friends to compare with, those who chose us too in order.
-        col = col.child(section(v.compare.title.to_uppercase())).child(note(v.compare.intro));
+        col = col.child(heading(v.compare.title)).child(note(v.compare.intro));
         if v.compare.rows.len() < 2 {
             col = col.child(note(v.compare.nobody));
         } else {

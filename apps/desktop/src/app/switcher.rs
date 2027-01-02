@@ -6,6 +6,7 @@
 
 use super::*;
 use guild_core::switcher::{empty_words, parse, Scope, SwitchItem, SwitchKind, SHOWN};
+use guild_core::chat_pages::find::WORDS as W;
 
 pub struct Switcher {
     pub input: Entity<InputState>,
@@ -17,7 +18,7 @@ pub struct Switcher {
 
 impl GuildApp {
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Where would you like to go?"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(W.where_to.text()));
         let sub = cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.refresh_switcher(cx);
@@ -113,7 +114,7 @@ impl GuildApp {
         let top = (self.window_height() - 512.).clamp(16., 96.);
         let mut list = div().id("switcher-list").flex().flex_col().max_h(self.list_height(380., top + 148.)).overflow_y_scroll().track_scroll(&scroll);
         if idle && !results.is_empty() {
-            list = list.child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("RECENT AND UNREAD"));
+            list = list.child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.recent.text()));
         }
         if results.is_empty() {
             list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).child(empty_words(&query)));
@@ -229,7 +230,7 @@ impl GuildApp {
                             div()
                                 .text_xs()
                                 .text_color(t::muted())
-                                .child(SharedString::from("PROTIP: Start searches with @, #, ! or * to narrow results: people, channels, voice channels or servers.")),
+                                .child(W.tip.text()),
                         ),
                 )
                 .into_any_element(),

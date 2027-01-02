@@ -94,14 +94,15 @@ impl Engine {
         out
     }
 
-    /// A message's text as shown (mentions as @Name, no formatting), when
-    /// it has some: not a sticker, a poll, view-once media or a deleted one.
+    /// A message's text as shown (mentions as @Name, no formatting), or for
+    /// a post from Discord its markdown, when it has some: not a sticker, a poll, view-once media or a deleted one.
     fn copy_text(&self, group: &str, author: &str, sent_at: u64) -> Option<CopyItem> {
         let r = MessageRef { group: GroupId::from_base64(group).ok()?, author: Aci(author.into()), sent_at };
         let msg = self.lookup(&r)?;
         let v = self.message_view(&r.group, &msg, self.server_of_group(&r.group));
         let has_text = !v.deleted && !v.view_once && v.poll.is_none() && v.sticker.is_none() && v.call.is_none() && !v.body.trim().is_empty();
-        has_text.then(|| CopyItem { key: "text".into(), label: "Copy Text".into(), text: v.body, id: false })
+        let text = || self.discord_source(&r.group, &msg).unwrap_or(v.body);
+        has_text.then(|| CopyItem { key: "text".into(), label: tr!("Copy Text", in "an action on a message").into(), text: text(), id: false })
     }
 
     fn ids_of(&self, t: &CopyTarget) -> Vec<CopyItem> {
@@ -110,7 +111,7 @@ impl Engine {
             CopyTarget::Server { server } => manifest(server).map(server_ids).unwrap_or_default(),
             CopyTarget::Category { server, category } => manifest(server)
                 .and_then(|m| m.categories.iter().find(|c| c.id.0 == *category))
-                .map(|c| vec![id("category", "Copy Category ID", c.id.0.clone())])
+                .map(|c| vec![id("category", tr!("Copy Category ID"), c.id.0.clone())])
                 .unwrap_or_default(),
             CopyTarget::Channel { group } => {
                 let Ok(g) = GroupId::from_base64(group) else { return vec![] };
@@ -118,47 +119,47 @@ impl Engine {
                     return self.user_ids(&peer);
                 }
                 match self.locate(&g) {
-                    Some((_, Some(c))) => vec![id("channel", "Copy Channel ID", c.id.0.clone()), id("group", "Copy Signal Group ID", g.to_base64())],
+                    Some((_, Some(c))) => vec![id("channel", tr!("Copy Channel ID"), c.id.0.clone()), id("group", tr!("Copy Signal Group ID"), g.to_base64())],
                     Some((s, None)) => server_ids(&s.manifest),
-                    None => vec![id("group", "Copy Signal Group ID", g.to_base64())],
+                    None => vec![id("group", tr!("Copy Signal Group ID"), g.to_base64())],
                 }
             }
             CopyTarget::Thread { group, thread } => {
                 let Ok(g) = GroupId::from_base64(group) else { return vec![] };
                 let Some((s, Some(c))) = self.locate(&g) else { return vec![] };
                 let Some(t) = s.manifest.threads.get(thread).filter(|t| t.channel == c.id) else { return vec![] };
-                let label = if c.forum || c.media { "Copy Post ID" } else { "Copy Thread ID" };
-                vec![id("thread", label, t.id.clone()), id("channel", "Copy Channel ID", c.id.0.clone())]
+                let label = if c.forum || c.media { tr!("Copy Post ID") } else { tr!("Copy Thread ID") };
+                vec![id("thread", label, t.id.clone()), id("channel", tr!("Copy Channel ID"), c.id.0.clone())]
             }
             CopyTarget::Message { group, author, sent_at } => self.message_ids(group, author, *sent_at),
             CopyTarget::User { aci } => self.user_ids(&Aci(aci.clone())),
             CopyTarget::Role { server, role } => manifest(server)
                 .and_then(|m| m.role(&RoleId(role.clone())))
-                .map(|r| vec![id("role", "Copy Role ID", r.id.0.clone())])
+                .map(|r| vec![id("role", tr!("Copy Role ID"), r.id.0.clone())])
                 .unwrap_or_default(),
             CopyTarget::Emoji { name, pack_id, sticker_id } => {
-                vec![id("emoji", "Copy Emoji Name", name.clone()), id("pack", "Copy Sticker Pack ID", pack_id.clone()), id("sticker", "Copy Sticker ID", sticker_id.to_string())]
+                vec![id("emoji", tr!("Copy Emoji Name"), name.clone()), id("pack", tr!("Copy Sticker Pack ID"), pack_id.clone()), id("sticker", tr!("Copy Sticker ID"), sticker_id.to_string())]
             }
-            CopyTarget::StickerPack { pack_id } => vec![id("pack", "Copy Sticker Pack ID", pack_id.clone())],
+            CopyTarget::StickerPack { pack_id } => vec![id("pack", tr!("Copy Sticker Pack ID"), pack_id.clone())],
         }
     }
 
     /// When it was sent and who sent it; for a bridged or webhook post,
     /// the account that posted it, named as that.
     fn message_ids(&self, group: &str, author: &str, sent_at: u64) -> Vec<CopyItem> {
-        let mut out = vec![id("sent_at", "Copy Message Timestamp", sent_at.to_string())];
+        let mut out = vec![id("sent_at", tr!("Copy Message Timestamp"), sent_at.to_string())];
         let found = GroupId::from_base64(group).ok().and_then(|g| {
             let msg = self.lookup(&MessageRef { group: g, author: Aci(author.into()), sent_at })?;
             Some((self.message_view(&g, &msg, self.server_of_group(&g)), msg.server_guid))
         });
         let poster = match found.as_ref().map(|(v, _)| (&v.webhook, &v.bridged_from)) {
-            Some((Some(_), Some(_))) => "Copy Bridge Account ID",
-            Some((Some(_), None)) => "Copy Webhook Host ID",
-            _ => "Copy Author ID",
+            Some((Some(_), Some(_))) => tr!("Copy Bridge Account ID"),
+            Some((Some(_), None)) => tr!("Copy Webhook Host ID"),
+            _ => tr!("Copy Author ID"),
         };
         out.push(id("author", poster, author));
         if let Some(guid) = found.and_then(|(_, g)| g) {
-            out.push(id("guid", "Copy Signal Server GUID", guid));
+            out.push(id("guid", tr!("Copy Signal Server GUID"), guid));
         }
         out
     }
@@ -166,15 +167,15 @@ impl Engine {
     /// Someone's ACI, and their Signal username when a server we're in
     /// names it (its vanity name, hosted by them).
     fn user_ids(&self, who: &Aci) -> Vec<CopyItem> {
-        let mut out = vec![id("user", "Copy User ID", who.0.clone())];
+        let mut out = vec![id("user", tr!("Copy User ID"), who.0.clone())];
         let username = self.servers.values().filter_map(|s| s.manifest.vanity.as_ref()).find(|v| &v.host == who).map(|v| v.name.clone());
-        out.extend(username.map(|u| id("username", "Copy Username", u)));
+        out.extend(username.map(|u| id("username", tr!("Copy Username", in "an action: somebody's username on Signal"), u)));
         out
     }
 }
 
 fn server_ids(m: &Manifest) -> Vec<CopyItem> {
-    vec![id("server", "Copy Server ID", m.server_id.0.clone()), id("control_group", "Copy Control Group ID", m.control_group.id.to_base64())]
+    vec![id("server", tr!("Copy Server ID"), m.server_id.0.clone()), id("control_group", tr!("Copy Control Group ID"), m.control_group.id.to_base64())]
 }
 
 #[cfg(test)]
@@ -252,7 +253,7 @@ mod tests {
                 Thread { id: tid.into(), channel: ChannelId(ch.into()), root_author: aci(ADA), root_sent_at: at, name: tid.into(), created_by: aci(ADA), created_at: at, archived: false, tags: BTreeSet::new() },
             );
         }
-        m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: aci(BRIDGE), created_by: aci(ME) });
+        m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: aci(BRIDGE), created_by: aci(ME), channels: None });
         m.vanity = Some(Vanity { name: "nightowls.01".into(), host: aci(ADA) });
         for a in [ADA, BRIDGE] {
             m.members.insert(aci(a), Member { sync: true, ..Default::default() });

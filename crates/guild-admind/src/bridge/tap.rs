@@ -1,9 +1,12 @@
 //! A backend that passes everything through and copies each event it
 //! hands the client to the bridge, so the bridge sees sigcord's messages,
-//! edits, deletes and reactions as they arrive.
+//! edits, deletes and reactions as they arrive. What people write to its
+//! account 1:1 goes to the bridge alone, which looks for a code in it
+//! (attach.rs) and forgets it: the client would keep it on the server.
 
 use async_trait::async_trait;
 use guild_core::backend::*;
+use guild_core::files_again::Seal;
 use guild_core::ids::*;
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
@@ -34,13 +37,15 @@ impl Backend for Tap {
         self.inner.keeps_sent_at()
     }
     async fn next_event(&self) -> Option<BackendEvent> {
-        let ev = self.inner.next_event().await;
-        if let Some(e) = &ev {
-            if matches!(e, BackendEvent::Message { .. } | BackendEvent::Delete { .. } | BackendEvent::AdminDelete { .. } | BackendEvent::Reaction { .. }) {
-                let _ = self.tx.send(e.clone());
+        loop {
+            let ev = self.inner.next_event().await?;
+            if matches!(ev, BackendEvent::Message { .. } | BackendEvent::Delete { .. } | BackendEvent::AdminDelete { .. } | BackendEvent::Reaction { .. }) {
+                let _ = self.tx.send(ev.clone());
+            }
+            if !matches!(&ev, BackendEvent::Message { group, .. } if dm_peer(group).is_some()) {
+                return Some(ev);
             }
         }
-        ev
     }
     async fn groups(&self) -> BResult<Vec<GroupInfo>> {
         self.inner.groups().await
@@ -90,6 +95,30 @@ impl Backend for Tap {
     async fn attachment(&self, id: &str) -> BResult<Vec<u8>> {
         self.inner.attachment(id).await
     }
+    fn file_mark(&self, id: &str) -> Option<[u8; 32]> {
+        self.inner.file_mark(id)
+    }
+    fn file_uploaded_at(&self, id: &str) -> Option<u64> {
+        self.inner.file_uploaded_at(id)
+    }
+    fn file_place(&self, id: &str) -> Option<String> {
+        self.inner.file_place(id)
+    }
+    fn file_at(&self, id: &str, place: &str) -> Option<String> {
+        self.inner.file_at(id, place)
+    }
+    async fn attachment_sealed(&self, id: &str) -> BResult<(Vec<u8>, Option<Seal>)> {
+        self.inner.attachment_sealed(id).await
+    }
+    async fn find_seal(&self, id: &str, bytes: Vec<u8>) -> BResult<Option<Seal>> {
+        self.inner.find_seal(id, bytes).await
+    }
+    async fn put_again(&self, id: &str, bytes: Vec<u8>, seal: Seal) -> BResult<String> {
+        self.inner.put_again(id, bytes, seal).await
+    }
+    async fn ask_phone(&self, message: &MessageRef) -> BResult<()> {
+        self.inner.ask_phone(message).await
+    }
     async fn set_member_label(&self, group: &GroupId, emoji: Option<&str>, text: &str) -> BResult<()> {
         self.inner.set_member_label(group, emoji, text).await
     }
@@ -125,6 +154,9 @@ impl Backend for Tap {
     }
     async fn http_get(&self, url: &str, max: usize) -> BResult<Vec<u8>> {
         self.inner.http_get(url, max).await
+    }
+    async fn http_file(&self, url: &str, max: usize) -> BResult<Option<Vec<u8>>> {
+        self.inner.http_file(url, max).await
     }
     async fn avatar(&self, who: &Aci) -> BResult<Option<Vec<u8>>> {
         self.inner.avatar(who).await

@@ -16,6 +16,7 @@
 //!
 //! Times (until, now) are `{ms, offset}`, as pure.rs's (guild_core::when).
 
+use crate::refusal::bad_request;
 use guild_core::when::Local;
 use guild_core::{calls, composer_note, file_types};
 use serde::Deserialize;
@@ -92,7 +93,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
             if !METHODS.contains(&m) {
                 return None;
             }
-            json!({"err": format!("bad request: {e}")})
+            json!({"err": bad_request(e).to_string()})
         }
     };
     Some(out.to_string())

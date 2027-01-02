@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import 'app_lock.dart';
 import 'downloads.dart';
+import 'files_again.dart';
 import 'image_viewer.dart';
 import 'player.dart';
 import 'pure.dart';
@@ -325,14 +326,18 @@ class AttachmentView extends StatelessWidget {
         a: a,
         group: msg?['group'] as String?,
         builder: (context, comes, ask) {
-          if (comes == true) return _shown(context);
+          final gone = Downloads.of(store).gone(a);
+          if (gone != null && (a['kind'] == 'voice' || !drawnInline(a))) return GoneFile(store: store, a: a, gone: gone);
+          if (gone == null && comes == true) return _shown(context);
           if (a['kind'] == 'voice') return comes == null ? VoicePlayer(store: store, a: a, msg: msg) : WaitingVoice(a: a, ask: ask);
           if (!drawnInline(a)) return _FileTile(store: store, a: a, waits: comes == false);
           final w = (a['width'] as num?)?.toDouble() ?? 0, h = (a['height'] as num?)?.toDouble() ?? 0;
           final said = w > 0 && h > 0 ? Size(w, h) : null;
           final max = Size((MediaQuery.sizeOf(context).width - 90).clamp(120.0, 320.0), 320);
-          final box = playsHere(a) ? chatBox(context, said) : PictureSizes.of(a['id'] as String? ?? '', said, max);
-          return WaitingPicture(a: a, box: box == null || box.isEmpty ? const Size(220, 160) : box, ask: comes == null ? null : ask);
+          final known = playsHere(a) ? chatBox(context, said) : PictureSizes.of(a['id'] as String? ?? '', said, max);
+          final box = known == null || known.isEmpty ? const Size(220, 160) : known;
+          if (gone != null) return GoneFile(store: store, a: a, gone: gone, box: box);
+          return WaitingPicture(a: a, box: box, ask: comes == null ? null : ask);
         },
       );
 
@@ -438,7 +443,7 @@ class _InlineImage extends StatelessWidget {
             if (done && store.filesUnreachable) return CantLoadHere(store: store, width: box.width, height: box.height);
             if (done) PictureSizes.none(id);
             // One that failed before keeps its note while it's asked for again.
-            if (done || known == Size.zero) return _FileTile(store: store, a: a, note: 'Couldn’t load the image');
+            if (done || known == Size.zero) return _FileTile(store: store, a: a, note: Pure.chat('media', 'not_image'));
             return PictureBox(
               size: box,
               child: DecoratedBox(
@@ -448,7 +453,7 @@ class _InlineImage extends StatelessWidget {
             );
           }
           final px = (maxW * MediaQuery.devicePixelRatioOf(context)).ceil();
-          Widget error(BuildContext _) => _FileTile(store: store, a: a, note: 'Can’t show this image');
+          Widget error(BuildContext _) => _FileTile(store: store, a: a, note: Pure.chat('media', 'cant_show'));
           // A GIF's size is in its header if the sender didn't say.
           final header = known == null && gif ? gifHeaderSize(b) : null;
           final size = known ?? (header == null ? null : PictureSizes.drew(id, header, said, max));
@@ -470,7 +475,7 @@ class _InlineImage extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: Semantics(
-                label: 'Image ${attachmentName(a)}',
+                label: Pure.chatLine('picture', {'name': attachmentName(a)}),
                 image: true,
                 child: gif ? GifImageSlot(child: _GifBadge(size: shown, sending: isSendingFile(a), child: img)) : img,
               ),
@@ -515,7 +520,7 @@ class _FileTile extends StatelessWidget {
       child: Material(
         color: Palette.on(context).sidebar,
         borderRadius: BorderRadius.circular(8),
-        child: Semantics(button: true, child: HeldMenu(open: () => store.openAttachment(a, share: true), name: 'Share', child: InkWell(
+        child: Semantics(button: true, child: HeldMenu(open: () => store.openAttachment(a, share: true), name: Pure.chat('media', 'share'), child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => store.openAttachment(a),
           onLongPress: () => store.openAttachment(a, share: true),
@@ -532,7 +537,7 @@ class _FileTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Palette.link, fontWeight: FontWeight.w600)),
-                  Text(note ?? [if (size.isNotEmpty) size, mime].join(' · '),
+                  Text(note ?? Pure.facts([size, mime]),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
                 ]),
               ),
@@ -540,12 +545,12 @@ class _FileTile extends StatelessWidget {
                 FetchButton(store: store, a: a)
               else ...[
                 IconButton(
-                  tooltip: 'Open',
+                  tooltip: Pure.chat('media', 'open'),
                   icon: Icon(Icons.open_in_new_rounded, size: 20, color: Palette.muted),
                   onPressed: () => store.openAttachment(a),
                 ),
                 IconButton(
-                  tooltip: 'Share',
+                  tooltip: Pure.chatLine('share_file', {'file': attachmentName(a)}),
                   icon: Icon(Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, size: 20, color: Palette.muted),
                   onPressed: () => store.openAttachment(a, share: true),
                 ),
@@ -666,9 +671,9 @@ class PendingAttachment extends StatelessWidget {
         ),
         if (onViewOnce != null)
           Tooltip(
-            message: viewOnce ? 'View once: on' : 'View once: off',
+            message: Pure.chat('media', viewOnce ? 'view_once_on' : 'view_once_off'),
             excludeFromSemantics: true,
-            child: Semantics(label: 'View once', toggled: viewOnce, enabled: true, child: InkWell(
+            child: Semantics(label: Pure.chatWords['view_once'] as String, toggled: viewOnce, enabled: true, child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => onViewOnce!(!viewOnce),
               child: Container(

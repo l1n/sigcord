@@ -119,7 +119,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('Reply'));
     await settle(tester);
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
     // The keyboard came with the reply; the panel takes its place.
     final p = await panel(tester);
     p.onSticker!({'pack_id': 'p', 'pack_key': 'k', 'sticker_id': 3, 'emoji': '🦉'});
@@ -127,7 +127,7 @@ void main() {
     const at = {'server': 's', 'group': 'g1', 'thread': 't1'};
     expect(guild.sent.single.$1, 'start_sticker');
     expect(guild.sent.single.$2, {...at, 'pack_id': 'p', 'pack_key': 'k', 'sticker_id': 3, 'emoji': '🦉', 'reply_to': {'author': 'ada', 'sent_at': 1}});
-    expect(find.text('Replying to '), findsNothing);
+    expect(find.textContaining('Replying to '), findsNothing);
     await p.sendGif!(saved: 'owl');
     await p.sendGif!(found: {'id': 'moth'});
     await settle(tester);

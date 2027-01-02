@@ -36,6 +36,7 @@
 //!   thread: {server, id} from a thread's composer)
 //! ```
 
+use crate::refusal::bad_request;
 use super::{parse_aci, refusal, RefJson, Session};
 use base64::Engine as _;
 use guild_core::backend::WhoMay;
@@ -89,7 +90,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
             if matches!(serde_json::from_value::<PlainReq>(json!({"method": m})), Ok(PlainReq::Other)) {
                 return None;
             }
-            Err(anyhow::anyhow!("bad request: {e}"))
+            Err(bad_request(e))
         }
     };
     Some(match out {

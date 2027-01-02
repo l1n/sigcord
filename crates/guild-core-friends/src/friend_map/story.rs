@@ -5,11 +5,12 @@
 use super::life::{Go, Life, Part, What};
 use super::shape::{StoryBadge, StoryHead, StoryItem, StoryView};
 use super::status::{lasting, Reader};
-use super::{words, Person};
+use super::{places, words, Person};
 use crate::ids::Aci;
-use crate::tr;
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
 
-pub const NOTE: &str = "Made on this device from what was shared, and gone after 24 hours.";
+pub const NOTE: Word = word!("Made on this device from what was shared, and gone after 24 hours.");
 /// Stays shorter than this, and journeys, aren't told.
 const STAY_MS: u64 = 10 * 60_000;
 const WAY_M: f64 = 300.0;
@@ -27,10 +28,10 @@ pub struct Whose<'a> {
 fn spent(ms: u64) -> String {
     let min = ms / 60_000;
     match min {
-        0 => "a minute".into(),
-        1..=59 => format!("{min} min"),
-        _ if min % 60 < 5 => format!("{} h", min / 60),
-        _ => format!("{} h {} min", min / 60, min % 60),
+        0 => tr!("a minute", in "how long something took").into(),
+        1..=59 => tr_n!(n = min, "{n} min", in "how long something took"),
+        _ if min % 60 < 5 => tr_n!(n = min / 60, "{n} h", in "how long something took, in hours"),
+        _ => tr!("{h} h {min} min", in "how long something took: 1 h 20 min", h = min / 60, min = min % 60),
     }
 }
 
@@ -39,14 +40,18 @@ fn item(p: &Part, w: &Whose, r: &Reader) -> Option<StoryItem> {
     let took = until.saturating_sub(p.start);
     let person = |a: &Aci| Person { aci: a.clone(), name: (r.name)(a) };
     let mut with = vec![];
-    let stayed = Some(if p.end.is_none() { lasting(p.start, p.cut, r.now) } else { format!("for {}{}", spent(took), if p.cut { " or more" } else { "" }) });
+    let stayed = Some(match p.end {
+        None => lasting(p.start, p.cut, r.now),
+        Some(_) if p.cut => tr!("for {time} or more", in "how long somebody was somewhere: for 1 h 20 min or more", time = spent(took)),
+        Some(_) => tr!("for {time}", in "how long somebody was somewhere: for 1 h 20 min", time = spent(took)),
+    });
     let (kind, line, detail) = match &p.what {
         What::Stay { .. } => {
             if took < STAY_MS {
                 return None;
             }
             let t = r.there(w.who, p);
-            (t.icon, if t.icon == "spot" { "At a spot".into() } else { t.at }, stayed)
+            (t.icon, if t.icon == "spot" { tr!("At a spot", in "somewhere with no name, a while ago").into() } else { t.at }, stayed)
         }
         What::Go { how } => {
             if p.metres < WAY_M {
@@ -54,19 +59,31 @@ fn item(p: &Part, w: &Whose, r: &Reader) -> Option<StoryItem> {
             }
             let far = words::distance(p.metres);
             let (kind, line) = match how {
-                Go::Walk => ("walking", format!("Walked {far}")),
-                Go::Cycle => ("cycling", format!("Cycled {far}, or thereabouts")),
-                Go::Wheels => ("driving", format!("{far} on wheels")),
-                Go::Train => ("train", format!("{far} by fast train")),
-                Go::Plane => ("plane", format!("Flew {far}")),
+                Go::Walk => ("walking", tr!("Walked {distance}", in "what somebody did today", distance = far)),
+                Go::Cycle => ("cycling", tr!("Cycled {distance}, or thereabouts", distance = far)),
+                Go::Wheels => ("driving", tr!("{distance} on wheels", in "what somebody did: in a car or a bus", distance = far)),
+                Go::Train => ("train", tr!("{distance} by fast train", distance = far)),
+                Go::Plane => ("plane", tr!("Flew {distance}", in "what somebody did today", distance = far)),
             };
             (kind, line, Some(spent(took)))
         }
-        What::Trip { to } => ("trip", if to.is_empty() { format!("Set out to see {}", r.you()) } else { format!("Set out for {to}") }, None),
-        What::Arrived { to } => ("arrived", if to.is_empty() { format!("Got to {}", r.you()) } else { format!("Got to {to}") }, None),
+        What::Trip { to } => ("trip", match r.named {
+            _ if !to.is_empty() => tr!("Set out for {place}", place = places::said(to)),
+            None => tr!("Set out to see you").into(),
+            Some(name) => tr!("Set out to see {name}"),
+        }, None),
+        What::Arrived { to } => ("arrived", match r.named {
+            _ if !to.is_empty() => tr!("Got to {place}", in "somebody reached a place", place = places::said(to)),
+            None => tr!("Got to you", in "somebody reached you").into(),
+            Some(name) => tr!("Got to {name}", in "somebody reached a person"),
+        }, None),
         What::Met { who } => {
             with.extend(who.as_ref().map(person));
-            ("met", format!("Met {}", who.as_ref().map_or(r.you().into(), |a| (r.name)(a))), stayed)
+            ("met", match (who, r.named) {
+                (Some(a), _) => tr!("Met {name}", in "in somebody's last 24 hours", name = (r.name)(a)),
+                (None, None) => tr!("Met you", in "in somebody's last 24 hours").into(),
+                (None, Some(name)) => tr!("Met {name}", in "in somebody's last 24 hours"),
+            }, stayed)
         }
     };
     // The same for as long as it's told, whatever is learned of it since (a
@@ -90,11 +107,11 @@ fn items(life: Option<&Life>, w: &Whose, r: &Reader) -> Vec<StoryItem> {
 pub fn view(life: Option<&Life>, w: &Whose, r: &Reader) -> StoryView {
     let items = items(life, w, r);
     let empty = items.is_empty().then(|| match (w.who, w.mode) {
-        (None, _) => "Nothing yet. Your day shows up here as you move about.".into(),
-        (_, "approximate") => format!("{} shares only roughly, and that makes no story.", w.name),
-        (_, "frozen" | "ghost") => format!("{} isn't sharing where they are, so there's no story.", w.name),
-        (_, "off") => "Nothing's shared, so there's no story.".into(),
-        _ => "Nothing yet. Come back later in the day.".into(),
+        (None, _) => tr!("Nothing yet. Your day shows up here as you move about.").into(),
+        (_, "approximate") => tr!("{name} shares only roughly, and that makes no story.", in "in place of a friend's last 24 hours on the map", name = w.name),
+        (_, "frozen" | "ghost") => tr!("{name} isn't sharing where they are, so there's no story.", in "in place of a friend's last 24 hours on the map", name = w.name),
+        (_, "off") => tr!("Nothing's shared, so there's no story.", in "in place of a friend's last 24 hours on the map").into(),
+        _ => tr!("Nothing yet. Come back later in the day.", in "in place of a friend's last 24 hours on the map").into(),
     });
     let title = match &w.name {
         _ if w.who.is_none() => tr!("Your last 24 hours").into(),
@@ -102,7 +119,7 @@ pub fn view(life: Option<&Life>, w: &Whose, r: &Reader) -> StoryView {
         name if name.ends_with('s') => tr!("{name}' last 24 hours"),
         name => tr!("{name}'s last 24 hours"),
     };
-    StoryView { aci: w.who.cloned(), title, name: w.name.clone(), items, empty, note: NOTE }
+    StoryView { aci: w.who.cloned(), title, name: w.name.clone(), items, empty, note: NOTE.text() }
 }
 
 pub fn badge(life: Option<&Life>, w: &Whose, r: &Reader) -> StoryBadge {

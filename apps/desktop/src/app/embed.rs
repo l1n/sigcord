@@ -6,14 +6,18 @@ use super::*;
 use guild_core::LinkPreview;
 use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
+use guild_core::chat_pages::bots::{self, WORDS as W};
 
-const EMBED_IMAGE_MAX: (f32, f32) = (400., 225.);
+pub(super) const EMBED_IMAGE_MAX: (f32, f32) = (400., 225.);
 
 impl GuildApp {
-    pub(super) fn render_preview(&mut self, id: usize, p: &LinkPreview, cx: &mut Context<Self>) -> AnyElement {
+    /// `video`: the one that goes in it (app/card_video.rs).
+    pub(super) fn render_preview(&mut self, id: usize, p: &LinkPreview, video: Option<&MessageView>, cx: &mut Context<Self>) -> AnyElement {
         // The card's words are core's, as the phone's are.
         let (host, title) = (p.host(), p.display_title());
-        let image: Option<AnyElement> = p.image.clone().map(|a| {
+        // (Its ids are apart from the message's own files'.)
+        let video = video.and_then(|v| self.render_card_video(id + 50, v, p.image.as_ref(), cx));
+        let image: Option<AnyElement> = p.image.clone().filter(|_| video.is_none()).map(|a| {
             let att = a.clone();
             let src = AttSrc::Remote(a);
             let url = p.url.clone();
@@ -31,7 +35,7 @@ impl GuildApp {
                         .child(img(image).w(px(w)).h(px(h)))
                         // The picture opens in the viewer, with Open link
                         // there, as Discord's embeds do (viewer.rs).
-                        .says(guild_core::spoken::words().show_picture)
+                        .says(guild_core::spoken::words().show_picture.text())
                         .on_click(cx.listener(move |this, _, window, cx| this.view_preview(att.clone(), url.clone(), window, cx)))
                         .into_any_element()
                 }
@@ -79,6 +83,7 @@ impl GuildApp {
                     .when(!p.description.trim().is_empty(), |d| {
                         d.child(div().text_sm().text_color(t::text()).line_clamp(4).text_ellipsis().child(SharedString::from(p.description.trim().to_string())))
                     })
+                    .children(video)
                     .children(image),
             )
             .into_any_element()
@@ -111,9 +116,9 @@ impl GuildApp {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("Link code"))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(W.link_code.text()))
                         .child(div().text_sm().text_color(t::muted()).child(
-                            "On your phone open Signal → Settings → Linked devices → Link new device, and scan this. It works for a minute or two after it was sent.",
+                            W.link_code_note.text(),
                         )),
                 )
                 .into_any_element(),
@@ -143,9 +148,9 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&a.name, px(16.))))
-                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("An activity by {} · {}", a.app, a.host), px(14.)))),
+                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&bots::activity(&a.app, &a.host), px(14.)))),
             )
-            .child(Button::new(("activity-join", id)).small().primary().label("Join").tooltip(a.url.clone()).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
+            .child(Button::new(("activity-join", id)).small().primary().label(W.join.text()).tooltip(a.url.clone()).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
             .into_any_element()
     }
 }

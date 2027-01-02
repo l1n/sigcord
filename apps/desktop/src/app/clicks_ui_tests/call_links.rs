@@ -102,7 +102,7 @@ fn a_link_is_renamed_changed_and_deleted(cx: &mut TestAppContext) {
     s.until_links("in use", |l| l.said.as_ref().is_some_and(|(_, w, bad)| *bad && w.contains("call is on")));
     s.links(|l, _, cx| l.change(board.room, LinkChange::Delete, cx));
     s.until_links("deleted", |l| l.links.iter().all(|v| v.room != board.room));
-    assert_eq!(s.cx.read(|cx| s.app().read(cx).call.note.clone()).unwrap().0, WORDS.deleted);
+    assert_eq!(s.cx.read(|cx| s.app().read(cx).call.note.clone()).unwrap().0, WORDS.deleted.text());
     assert!(s.demo.you.link_passkey(&board.room).unwrap().is_none());
 }
 

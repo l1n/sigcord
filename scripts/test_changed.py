@@ -74,6 +74,19 @@ class ChangedTest(unittest.TestCase):
         self.assertEqual(set(reached("mobile/app/lib/home.dart")), {"mobile", "flutter"})
         self.assertEqual(set(reached("mobile/app/lib/theme.dart")), {"core", "desktop", "mobile", "flutter"})
 
+    def test_what_only_a_mac_tests(self):
+        """Found in the sources: a new one is in it by itself."""
+        r = dict((line.split("\t") + [None])[:2] for line in changed.on_a_mac(TREE))
+        self.assertEqual(list(r), ["core", "desktop", "mobile"])
+        self.assertIsNone(r["desktop"])
+        # afinfo, which reads back what we wrote; the Mac's version; where
+        # the key for what's stored is.
+        for test in ("(package(=guild-core-files) & test(/^voice_m4a::/))", "(package(=guild-core-files) & test(/^voice_play::tests::/))",
+                     "(package(=guild-log) & test(/^device::/))"):
+            self.assertIn(test, r["core"].split(" + "))
+        self.assertIn("(package(=guild-ffi) & test(/^at_rest::/))", r["mobile"])
+        self.assertNotIn("guild-presage", r["mobile"])
+
     def test_what_nobody_tests_and_what_nobody_knows(self):
         self.assertEqual(reached("docs/design/build-disk.md", "scripts/emu.sh"), {})
         self.assertEqual(reached("scripts/gate.py"), {"core": "none()"})

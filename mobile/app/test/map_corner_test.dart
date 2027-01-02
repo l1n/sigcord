@@ -61,6 +61,21 @@ void main() {
       // Drawn whole: as wide on one line as the words are.
       expect(tester.renderObject<RenderBox>(text).getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(tester.getSize(find.byKey(ValueKey('map-strip-$key'))).width));
     }
+    // No spaces to cut at (Japanese, Chinese, Thai; one long word): letters,
+    // not nothing, and never half of one.
+    await done(tester);
+    // (The font here has no Japanese: its stand-in is narrow, so there's much.)
+    final long = {'eki': '東京駅のすぐ近くにいます' * 4, 'hav': 'Hafnarfjarðarkirkjugarður', 'face': '👩🏽‍🚀' * 12};
+    await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: MapSrc([for (final e in long.entries) says(e.key, e.value)]))));
+    await tester.pumpAndSettle();
+    for (final MapEntry(:key, :value) in long.entries) {
+      final column = find.byKey(ValueKey('map-strip-$key'));
+      final text = tester.widgetList<Text>(find.descendant(of: column, matching: find.byType(Text))).firstWhere((t) => t.data!.endsWith('…'));
+      final cut = text.data!.characters.skipLast(1);
+      expect(cut, isNotEmpty);
+      expect(value.characters.take(cut.length), cut, reason: 'the start of $value');
+      expect(tester.renderObject<RenderBox>(find.byWidget(text)).getMaxIntrinsicWidth(double.infinity), lessThan(tester.getSize(column).width - 3), reason: text.data);
+    }
     // At any width, what's said keeps off the words beside it.
     await done(tester);
     await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: MapSrc([for (var k = 0; k < 12; k++) says('f$k', 'Out of ${'i' * (8 + k)}')]))));

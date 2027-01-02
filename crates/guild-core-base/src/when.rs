@@ -97,6 +97,24 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Every label of a moment says 2:05 PM from now on: pictures of the demo
+/// are compared with another run's (`demo::same_each_run`). Only the
+/// words: what happens when still goes by the clock, and a time somebody
+/// chose (an event's box, a schedule) stays itself.
+pub fn stand_still() {
+    STILL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// [`time_of_day`] of something that happened or will.
+pub fn time_said(at: Local, clock24: bool) -> String {
+    if STILL.load(std::sync::atomic::Ordering::Relaxed) {
+        return time_of_day(Local::new((14 * 60 + 5) * 60_000, 0), clock24);
+    }
+    time_of_day(at, clock24)
+}
+
 /// "2:05 PM", or "14:05" on a 24-hour clock.
 pub fn time_of_day(at: Local, clock24: bool) -> String {
     let t = at.time();
@@ -125,7 +143,7 @@ fn day_name(at: Local, now: Local) -> String {
 /// "Tomorrow at …", else "Mon, Dec 15 at 2:05 PM". A message's header,
 /// a search hit, a timeout's end, an event, an invite's expiry.
 pub fn when_label(at: Local, now: Local, clock24: bool) -> String {
-    let time = time_of_day(at, clock24);
+    let time = time_said(at, clock24);
     match at.day() - now.day() {
         0 => tr!("Today at {time}"),
         -1 => tr!("Yesterday at {time}"),
@@ -138,7 +156,7 @@ pub fn when_label(at: Local, now: Local, clock24: bool) -> String {
 /// "until Tomorrow at 1:00 AM" (an event's end).
 pub fn when_short(at: Local, now: Local, clock24: bool) -> String {
     if at.day() == now.day() {
-        time_of_day(at, clock24)
+        time_said(at, clock24)
     } else {
         when_label(at, now, clock24)
     }
@@ -147,7 +165,7 @@ pub fn when_short(at: Local, now: Local, clock24: bool) -> String {
 /// Since when, mid-sentence: "10:15 PM" today, "yesterday at 10:15 PM",
 /// else "Dec 13 at 10:15 PM" (", 2025" when it isn't this year).
 pub fn since_label(at: Local, now: Local, clock24: bool) -> String {
-    let time = time_of_day(at, clock24);
+    let time = time_said(at, clock24);
     match at.day() - now.day() {
         0 => time,
         -1 => tr!("yesterday at {time}", in "since when: 4 new messages since yesterday at 10:15 PM"),
@@ -163,31 +181,37 @@ pub fn since_label(at: Local, now: Local, clock24: bool) -> String {
     }
 }
 
+/// Alone, a month can have another form than in a date.
+const LONG_MONTHS: [Word; 12] = [
+    word!("January", in "a month alone, as a heading"),
+    word!("February", in "a month alone, as a heading"),
+    word!("March", in "a month alone, as a heading"),
+    word!("April", in "a month alone, as a heading"),
+    word!("May", in "a month alone, as a heading"),
+    word!("June", in "a month alone, as a heading"),
+    word!("July", in "a month alone, as a heading"),
+    word!("August", in "a month alone, as a heading"),
+    word!("September", in "a month alone, as a heading"),
+    word!("October", in "a month alone, as a heading"),
+    word!("November", in "a month alone, as a heading"),
+    word!("December", in "a month alone, as a heading"),
+];
+
 /// The heading over a month's photos: "December", or "December 2025" when
 /// it isn't this year.
 pub fn month_label(at: Local, now: Local) -> String {
-    // Alone, a month can have another form than in a date.
-    const LONG: [Word; 12] = [
-        word!("January", in "a month alone, as a heading"),
-        word!("February", in "a month alone, as a heading"),
-        word!("March", in "a month alone, as a heading"),
-        word!("April", in "a month alone, as a heading"),
-        word!("May", in "a month alone, as a heading"),
-        word!("June", in "a month alone, as a heading"),
-        word!("July", in "a month alone, as a heading"),
-        word!("August", in "a month alone, as a heading"),
-        word!("September", in "a month alone, as a heading"),
-        word!("October", in "a month alone, as a heading"),
-        word!("November", in "a month alone, as a heading"),
-        word!("December", in "a month alone, as a heading"),
-    ];
     let (year, m, _) = at.date();
-    let month = LONG[m as usize - 1];
     if year == now.date().0 {
-        month.text().into()
+        LONG_MONTHS[m as usize - 1].text().into()
     } else {
-        tr!("{month} {year}", in "a month as a heading: December 2025")
+        month_of_year(m, year)
     }
+}
+
+/// "December 2025"; `month` from 1.
+pub fn month_of_year(month: u32, year: i64) -> String {
+    let month = LONG_MONTHS[month.clamp(1, 12) as usize - 1];
+    tr!("{month} {year}", in "a month as a heading: December 2025")
 }
 
 /// The bar over the first unread message: "4 new messages since 10:15 PM",
@@ -409,5 +433,25 @@ mod tests {
     fn stamps() {
         assert_eq!(file_stamp(Local::new(NOW + 123, 0)), "20261220-140500-123");
         assert_eq!(file_stamp(Local::new(NOW + 123, -15 * 3600)), "20261219-230500-123");
+    }
+
+    /// For the whole program, so it's another copy of this one that does.
+    #[test]
+    fn labels_stand_still_when_asked() {
+        let me = std::env::current_exe().expect("this program");
+        let ran = std::process::Command::new(me).args(["--ignored", "--exact", "--nocapture", "when::tests::still"]).output().expect("it runs");
+        assert!(ran.status.success(), "{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    }
+
+    #[test]
+    #[ignore = "every label of this program stands still: labels_stand_still_when_asked runs it in one of its own"]
+    fn still() {
+        stand_still();
+        let (earlier, now) = (utc(NOW - 2 * H - 7 * 60_000), utc(NOW));
+        assert_eq!(when_label(earlier, now, false), "Today at 2:05 PM");
+        assert_eq!(when_label(earlier, now, true), "Today at 14:05");
+        assert_eq!(when_short(earlier, now, false), "2:05 PM");
+        assert_eq!(when_label(utc(NOW - 20 * H), now, false), "Yesterday at 2:05 PM", "the day stays itself");
+        assert_eq!(time_of_day(earlier, false), "11:58 AM", "and so does a time somebody chose");
     }
 }

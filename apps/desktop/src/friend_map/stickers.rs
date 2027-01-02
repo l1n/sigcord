@@ -242,7 +242,7 @@ impl MapScreen {
                         .gap_2()
                         .child(art)
                         .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(s.title.clone())).child(note(s.detail.clone())))
-                        .child(Button::new("map-sticker-close").xsmall().ghost().label(WORDS.close).on_click(cx.listener(|m, _, _, cx| {
+                        .child(Button::new("map-sticker-close").xsmall().ghost().label(WORDS.close.text()).on_click(cx.listener(|m, _, _, cx| {
                             m.stickers.open = None;
                             cx.notify();
                         }))),
@@ -258,7 +258,7 @@ impl MapScreen {
         if self.view.stickers.is_empty() {
             return None;
         }
-        let mut col = div().flex().flex_col().child(section(self.view.sticker_words.section.to_uppercase()));
+        let mut col = div().flex().flex_col().child(heading(self.view.sticker_words.section.text()));
         for (i, s) in self.view.stickers.clone().into_iter().enumerate() {
             let art = self.sticker_art(&s.emoji, &s.files, &s.sticker, ROW, cx);
             let (of, pos) = (key(&s), s.lat.zip(s.lon));

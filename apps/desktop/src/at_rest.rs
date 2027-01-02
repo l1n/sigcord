@@ -111,7 +111,7 @@ pub fn start(dir: &std::path::Path, next: impl FnOnce(guild_core::at_rest::Vault
         },
         // It panicked: the log has it.
         Ok(None) => std::process::exit(1),
-        Err(_) => Show::Busy("Opening your messages…".into()),
+        Err(_) => Show::Busy(guild_core::start_words::OPENING.text().into()),
     };
     Start::Opening(Opening { first, said: rx, act })
 }
@@ -139,7 +139,7 @@ impl OpeningView {
             Do::StartOver if !self.asking => self.asking = true,
             what => {
                 let _ = self.act.send(what);
-                (self.show, self.asking) = (Show::Busy("Opening your messages…".into()), false);
+                (self.show, self.asking) = (Show::Busy(guild_core::start_words::OPENING.text().into()), false);
             }
         }
         cx.notify();
@@ -153,7 +153,7 @@ impl Render for OpeningView {
             Show::Busy(text) => ("sigcord".to_string(), text.clone(), vec![]),
             Show::Stopped(s) if self.asking => {
                 let over = s.buttons.iter().filter(|b| b.what == Do::StartOver).cloned();
-                ("Link again?".into(), s.over_ask.clone(), std::iter::once(words::Button { what: Do::Retry, label: "Cancel".into() }).chain(over).collect())
+                (guild_core::tr!("Link again?", in "the heading of a question: this device, to your Signal").into(), s.over_ask.clone(), std::iter::once(words::Button { what: Do::Retry, label: guild_core::button_words::CANCEL.text().into() }).chain(over).collect())
             }
             Show::Stopped(s) => (s.title.clone(), s.text.clone(), s.buttons.clone()),
         };
@@ -192,7 +192,7 @@ pub fn status_line() -> Option<Div> {
         div()
             .flex()
             .flex_col()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ENCRYPTION ON THIS COMPUTER"))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(guild_core::tr!("Encryption on this computer", in "a heading in Settings"))))
             .child(div().pt_1().pb_4().text_sm().text_color(t::muted()).words(line)),
     )
 }

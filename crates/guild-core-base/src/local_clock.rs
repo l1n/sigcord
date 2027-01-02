@@ -37,6 +37,7 @@ impl Default for Zone {
     }
 }
 
+// Not translated: for us.
 impl std::fmt::Debug for Zone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Zone({}s now)", self.offset(crate::ids::now_ms()))

@@ -54,6 +54,12 @@ class _Store extends Fake implements GuildStore {
   Future<void> run(Future<dynamic> Function() f) async {
     await f();
   }
+
+  @override
+  Future<String?> tried(Future<dynamic> Function() f) async {
+    await f();
+    return null;
+  }
 }
 
 Future<_Guild> _renameAndSave(WidgetTester tester, int slowmode, {String shows = ''}) async {

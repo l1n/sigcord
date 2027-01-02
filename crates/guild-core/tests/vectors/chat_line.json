@@ -1,0 +1,407 @@
+{
+ "about": "The lines on a chat's own screens with a name or a number in them, each by its own name with what goes in it. \"replying\" and \"option\" come as spans, the name bold.",
+ "core": "guild_core::chat_pages::Line::said",
+ "pure": "chat_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "line": "add_people",
+    "group": "Family"
+   },
+   "out": "Add people to Family"
+  },
+  {
+   "in": {
+    "line": "add_people",
+    "group": ""
+   },
+   "out": "Add people to the group"
+  },
+  {
+   "in": {
+    "line": "add_pack",
+    "server": "Night Owls"
+   },
+   "out": "Add this pack to Night Owls?"
+  },
+  {
+   "in": {
+    "line": "add_pack",
+    "server": ""
+   },
+   "out": "Add this pack to this server?"
+  },
+  {
+   "in": {
+    "line": "pack_added",
+    "pack": "Doodles",
+    "server": "Night Owls"
+   },
+   "out": "Added Doodles to Night Owls's stickers."
+  },
+  {
+   "in": {
+    "line": "pack_added",
+    "pack": "",
+    "server": ""
+   },
+   "out": "Added the pack to this server's stickers."
+  },
+  {
+   "in": {
+    "line": "sticker_pack",
+    "count": 12,
+    "author": "Ada"
+   },
+   "out": "12 stickers · by Ada"
+  },
+  {
+   "in": {
+    "line": "sticker_pack",
+    "count": 1,
+    "author": ""
+   },
+   "out": "1 sticker"
+  },
+  {
+   "in": {
+    "line": "sticker",
+    "emoji": "🦉"
+   },
+   "out": "Sticker 🦉"
+  },
+  {
+   "in": {
+    "line": "sticker",
+    "emoji": ""
+   },
+   "out": "Sticker"
+  },
+  {
+   "in": {
+    "line": "custom_emoji",
+    "server": "Night Owls"
+   },
+   "out": "A custom emoji from Night Owls"
+  },
+  {
+   "in": {
+    "line": "custom_emoji",
+    "server": ""
+   },
+   "out": "A custom emoji from this server"
+  },
+  {
+   "in": {
+    "line": "custom_emoji",
+    "server": null
+   },
+   "out": "A custom emoji from another server"
+  },
+  {
+   "in": {
+    "line": "quick_note",
+    "source": "signal"
+   },
+   "out": "From your Signal account. Saved on this phone only: sigcord can't change the list Signal keeps for your account yet, and a change there takes over again."
+  },
+  {
+   "in": {
+    "line": "quick_note",
+    "source": "here"
+   },
+   "out": "Chosen on this phone. Saved on this phone only: sigcord can't change the list Signal keeps for your account yet, and a change there takes over again."
+  },
+  {
+   "in": {
+    "line": "quick_note",
+    "source": "default"
+   },
+   "out": "Signal's defaults. Saved on this phone only: sigcord can't change the list Signal keeps for your account yet, and a change there takes over again."
+  },
+  {
+   "in": {
+    "line": "gif_key_about"
+   },
+   "out": "GIF search uses your own free GIPHY API key. Make one at developers.giphy.com and paste its key here. It stays on this device."
+  },
+  {
+   "in": {
+    "line": "gif_privacy"
+   },
+   "out": "Searches go straight to GIPHY, which sees your IP address and what you search for. Signal's apps send them through Signal's proxy instead."
+  },
+  {
+   "in": {
+    "line": "gif",
+    "title": ""
+   },
+   "out": "GIF"
+  },
+  {
+   "in": {
+    "line": "gif",
+    "title": "Owl nod"
+   },
+   "out": "GIF: Owl nod"
+  },
+  {
+   "in": {
+    "line": "save_file",
+    "file": "owl.png"
+   },
+   "out": "Save owl.png"
+  },
+  {
+   "in": {
+    "line": "share_file",
+    "file": "owl.png"
+   },
+   "out": "Share owl.png"
+  },
+  {
+   "in": {
+    "line": "picture",
+    "name": "owl.png"
+   },
+   "out": "Image owl.png"
+  },
+  {
+   "in": {
+    "line": "video",
+    "name": "owl.mp4",
+    "length": "0:04"
+   },
+   "out": "Video owl.mp4, 0:04"
+  },
+  {
+   "in": {
+    "line": "video",
+    "name": "owl.mp4",
+    "length": null
+   },
+   "out": "Video owl.mp4"
+  },
+  {
+   "in": {
+    "line": "nth",
+    "at": 2,
+    "of": 5
+   },
+   "out": "2 of 5"
+  },
+  {
+   "in": {
+    "line": "not_saved",
+    "file": "owl.png",
+    "why": "the disk is full"
+   },
+   "out": "Couldn't save owl.png: the disk is full"
+  },
+  {
+   "in": {
+    "line": "files",
+    "n": 1
+   },
+   "out": "1 file"
+  },
+  {
+   "in": {
+    "line": "files",
+    "n": 3
+   },
+   "out": "3 files"
+  },
+  {
+   "in": {
+    "line": "not_opened",
+    "link": "https://owls.example"
+   },
+   "out": "Couldn’t open https://owls.example"
+  },
+  {
+   "in": {
+    "line": "named_there",
+    "name": "Night Ada"
+   },
+   "out": "as Night Ada"
+  },
+  {
+   "in": {
+    "line": "replying",
+    "name": "Ada"
+   },
+   "out": [
+    {
+     "bold": false,
+     "text": "Replying to "
+    },
+    {
+     "bold": true,
+     "text": "Ada"
+    }
+   ]
+  },
+  {
+   "in": {
+    "line": "not_pasted",
+    "why": null
+   },
+   "out": "Couldn't paste that picture."
+  },
+  {
+   "in": {
+    "line": "not_pasted",
+    "why": "the disk is full"
+   },
+   "out": "Couldn't paste that picture: the disk is full"
+  },
+  {
+   "in": {
+    "line": "voice_sized",
+    "size": "34 KB"
+   },
+   "out": "Voice message · 34 KB"
+  },
+  {
+   "in": {
+    "line": "voice_sized_said",
+    "size": "34 KB"
+   },
+   "out": "Voice message, 34 KB"
+  },
+  {
+   "in": {
+    "line": "voice_not_played",
+    "why": "no such file"
+   },
+   "out": "Can’t play this voice message: no such file"
+  },
+  {
+   "in": {
+    "line": "voice_not_recorded",
+    "why": "the disk is full"
+   },
+   "out": "Can’t record: the disk is full"
+  },
+  {
+   "in": {
+    "line": "disappearing",
+    "secs": 86400
+   },
+   "out": "Disappearing · 1d"
+  },
+  {
+   "in": {
+    "line": "slowmode",
+    "secs": 30
+   },
+   "out": "Slowmode · 30s"
+  },
+  {
+   "in": {
+    "line": "commands",
+    "typed": "/"
+   },
+   "out": "COMMANDS"
+  },
+  {
+   "in": {
+    "line": "commands",
+    "typed": "/wea"
+   },
+   "out": "COMMANDS MATCHING /WEA"
+  },
+  {
+   "in": {
+    "line": "goes_to",
+    "app": "Weather"
+   },
+   "out": "Goes to Weather privately. Its answer is posted here under your name."
+  },
+  {
+   "in": {
+    "line": "option",
+    "name": "city",
+    "kind": "text",
+    "about": "Where"
+   },
+   "out": [
+    {
+     "bold": true,
+     "text": "city"
+    },
+    {
+     "bold": false,
+     "text": " text — Where"
+    }
+   ]
+  },
+  {
+   "in": {
+    "line": "option",
+    "name": "city",
+    "kind": "text",
+    "about": ""
+   },
+   "out": [
+    {
+     "bold": true,
+     "text": "city"
+    },
+    {
+     "bold": false,
+     "text": " text"
+    }
+   ]
+  },
+  {
+   "in": {
+    "line": "command_problem",
+    "command": "weather",
+    "problem": "city is needed"
+   },
+   "out": "/weather: city is needed"
+  },
+  {
+   "in": {
+    "line": "form_from",
+    "bot": "Helper",
+    "server": "Night Owls"
+   },
+   "out": "From Helper, a bot in Night Owls. Never give a form your Signal PIN or a password."
+  },
+  {
+   "in": {
+    "line": "form_in",
+    "channel": "help"
+   },
+   "out": "In #help"
+  },
+  {
+   "in": {
+    "line": "activity",
+    "app": "Owl Games",
+    "site": "owl.example"
+   },
+   "out": "An activity by Owl Games · owl.example"
+  },
+  {
+   "in": {
+    "line": "under_thread",
+    "channel": "general",
+    "archived": false
+   },
+   "out": "#general"
+  },
+  {
+   "in": {
+    "line": "under_thread",
+    "channel": "general",
+    "archived": true
+   },
+   "out": "#general · archived"
+  }
+ ]
+}

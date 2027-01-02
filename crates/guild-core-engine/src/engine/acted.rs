@@ -39,6 +39,13 @@ impl Engine {
         self.activity.get(group).map(|a| a.last).unwrap_or(0)
     }
 
+    /// Our newest message held here, wherever it shows: in the chat, in a
+    /// thread or as a card's video. A new one's time is after it. Once the
+    /// chat's newest page is prepared.
+    pub fn newest_of_ours(&self, group: &GroupId) -> u64 {
+        self.messages.get(group).into_iter().flatten().filter(|m| m.author == self.me).map(|m| m.sent_at).max().unwrap_or(0)
+    }
+
     /// When we last acted in this chat, here or on another device (the
     /// engine's clock; 0 if not since starting).
     pub fn acted_in(&self, group: &GroupId) -> u64 {
@@ -88,7 +95,9 @@ impl Engine {
             self.tell_read(group);
             return seen;
         }
-        let (mut newly, rest): (Vec<MessageRef>, Vec<MessageRef>) = self.others_after(group, a.read_up_to).into_iter().partition(|r| r.sent_at <= up_to);
+        let mut newly = self.others_after(group, a.read_up_to);
+        newly.retain(|r| r.sent_at <= up_to);
+        let rest = self.unread_after(group, up_to);
         newly.retain(|r| r.sent_at > told);
         newly.extend(seen);
         self.start_timers(group, up_to);

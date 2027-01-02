@@ -12,11 +12,13 @@ extern crate web_crypto as verified_garbage;
 pub use guild_core_files::*;
 
 pub mod backend;
+pub mod card_video;
 pub mod cdn;
 pub mod chats;
 pub mod chat_style;
 pub mod clean_media;
 pub mod file_types;
+pub mod files_again;
 pub mod forward;
 pub mod group_retry;
 pub mod entry;

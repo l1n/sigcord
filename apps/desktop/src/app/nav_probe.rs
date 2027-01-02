@@ -31,6 +31,8 @@ pub struct Probe {
     pub bar: bool,
     /// The NEW line is in the chat.
     pub new_line: bool,
+    /// How far its top is under the top of the messages' view, in pixels.
+    pub new_line_top: Option<f32>,
     /// The text of the message just under the NEW line.
     pub first_new: Option<String>,
     /// How far up from the newest message the list is, in pixels.
@@ -94,6 +96,7 @@ impl GuildApp {
             dialog: false,
             bar: self.unread_bar_up(),
             new_line: self.new_line_at().is_some(),
+            new_line_top: self.new_line_at().and_then(|ix| self.scroll.bounds_for_item(self.item_of(ix))).map(|b| f32::from(b.top() - self.scroll.bounds().top() + off.y)),
             first_new: self.new_line_at().and_then(|ix| self.messages.get(ix)).map(|m| m.body.clone()),
             from_bottom: f32::from(max.y + off.y),
             staged: self.pending_files.len(),

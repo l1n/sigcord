@@ -4,9 +4,10 @@
 //! Quotes keep a phrase or a name with spaces together: `from:"Ada L"`.
 
 use crate::stored::StoredMessage;
+use crate::{tr, tr_n};
 use crate::ids::{Aci, GroupId, MessageRef};
 use crate::store::MessageSource;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// How many hits both apps ask for (the newest first).
@@ -15,10 +16,10 @@ pub const SHOWN: usize = 50;
 /// The results' heading: "1 Result", "12 Results", "50+ Results" when the
 /// list is full (there may be more).
 pub fn count_label(hits: usize) -> String {
-    match hits {
-        1 => "1 Result".into(),
-        n if n >= SHOWN => format!("{SHOWN}+ Results"),
-        n => format!("{n} Results"),
+    if hits >= SHOWN {
+        tr_n!(most = SHOWN, "{most}+ Results", in "a heading over what a search found: there may be more")
+    } else {
+        tr_n!(n = hits, "1 Result", "{n} Results", in "a heading over what a search found")
     }
 }
 
@@ -27,20 +28,20 @@ pub use crate::chat_words::{NO_RESULTS, NO_RESULTS_NOTE};
 /// Where a search looks: the open server's name (`server`), or all of
 /// Signal from Home.
 pub fn scope_name(server: Option<&str>) -> String {
-    server.unwrap_or("Signal").to_string()
+    server.unwrap_or(crate::share::SIGNAL).to_string()
 }
 
 /// The search box's placeholder, as Discord's: "Search Night Owls", or
 /// "Search Signal" from Home. The phone said "Search everywhere".
 pub fn placeholder(server: Option<&str>) -> String {
-    format!("Search {}", scope_name(server))
+    tr!("Search {place}", in "in an empty search box: a server's name, or Signal", place = scope_name(server))
 }
 
 /// Under the search options: where a search looks.
 pub fn scope_note(server: Option<&str>) -> String {
     match server {
-        Some(s) => format!("Searches {s}."),
-        None => "Searches all your Signal chats and servers.".into(),
+        Some(server) => tr!("Searches {server}.", in "where a search looks"),
+        None => tr!("Searches all your Signal chats and servers.").into(),
     }
 }
 
@@ -55,10 +56,24 @@ pub struct SearchOption {
 /// Discord's search options, as its popup lists them. The phone listed
 /// its own (with "ada" and "general" for examples, and a third column).
 pub fn options() -> Vec<SearchOption> {
-    [("from:", "name"), ("in:", "channel"), ("has:", "file, image, link, poll or sticker"), ("mentions:", "me"), ("\"…\"", "an exact phrase")]
-        .into_iter()
-        .map(|(key, example)| SearchOption { key: key.into(), example: example.into() })
-        .collect()
+    let option = |key: &str, example: &str| SearchOption { key: key.into(), example: example.into() };
+    // What's typed is read as it stands here, whatever the language.
+    let kinds = tr!(
+        "{file}, {image}, {link}, {poll} or {sticker}",
+        in "what can be typed after has: in a search; the words themselves stay English",
+        file = "file",
+        image = "image",
+        link = "link",
+        poll = "poll",
+        sticker = "sticker"
+    );
+    vec![
+        option("from:", tr!("name", in "what's typed after from: in a search: whose messages")),
+        option("in:", tr!("channel", in "what's typed after in: in a search: where")),
+        option("has:", &kinds),
+        option("mentions:", "me"),
+        option("\"…\"", tr!("an exact phrase", in "what's typed in quotation marks in a search")),
+    ]
 }
 
 /// The filters to put in the box with a tap (the phone's chips), in
@@ -120,7 +135,8 @@ impl SearchQuery {
     }
 
     /// Does a message match? `authors`: who `from:` names (`None`: anyone).
-    pub fn matches(&self, m: &StoredMessage, authors: Option<&BTreeSet<Aci>>, me: &Aci) -> bool {
+    /// `discord`: a bridge's from there brings the author's messages.
+    pub fn matches(&self, m: &StoredMessage, authors: Option<&BTreeSet<Aci>>, me: &Aci, discord: bool) -> bool {
         // View-once media is never found (see DESIGN.md, View-once media).
         if m.deleted || m.view_once {
             return false;
@@ -146,7 +162,10 @@ impl SearchQuery {
         if self.words.is_empty() {
             return true;
         }
-        let mut text = m.body.to_lowercase();
+        let mut text = match discord {
+            true => crate::discord::searched(&m.body, &m.ranges).to_lowercase(),
+            false => m.body.to_lowercase(),
+        };
         if let Some(p) = &m.poll {
             text.push('\n');
             text.push_str(&p.question.to_lowercase());
@@ -202,6 +221,9 @@ pub struct SearchPlan {
     pub me: Aci,
     pub groups: Vec<GroupId>,
     pub authors: Option<BTreeSet<Aci>>,
+    /// Who brings messages from Discord, in the groups of servers that have
+    /// such a bridge.
+    pub discord: HashMap<GroupId, BTreeSet<Aci>>,
     /// Matching messages from memory (newer than what's on disk).
     pub held: Vec<(GroupId, StoredMessage)>,
     /// Messages whose memory copy wins over the disk's, matching or not,
@@ -217,9 +239,10 @@ impl SearchPlan {
         if let Some(store) = &self.store {
             for g in &self.groups {
                 let mut found = 0;
+                let discord = self.discord.get(g);
                 store.scan_newest(g, &mut |m| {
                     let r = MessageRef { group: *g, author: m.author.clone(), sent_at: m.sent_at };
-                    if !self.skip.contains(&r) && self.query.matches(&m, self.authors.as_ref(), &self.me) {
+                    if !self.skip.contains(&r) && self.query.matches(&m, self.authors.as_ref(), &self.me, discord.is_some_and(|d| d.contains(&m.author))) {
                         hits.push((*g, m));
                         found += 1;
                     }

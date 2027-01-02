@@ -21,6 +21,7 @@
 
 use super::*;
 use gpui_kit::component::WindowExt as _;
+use guild_core::tr;
 
 /// What a key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +81,8 @@ pub enum Nav {
     Step { forward: bool },
     Leave { forward: bool },
     Around { forward: bool },
+    /// The handle with the keyboard (pane_handle.rs), left or right.
+    Widen { right: bool },
     /// What a right click opens on the control with the keyboard.
     Menu,
 }
@@ -127,14 +130,17 @@ pub struct KeyState {
     /// ringing us.
     pub call: bool,
     pub ringing: bool,
-    /// The composer's open picker has the keyboard (its search box): its
-    /// own key shuts it, another's switches, as in Discord.
+    /// The composer's open picker has the keyboard (its search box, or a tab
+    /// or button in it): its own key shuts it, another's switches, as in
+    /// Discord.
     pub picker: bool,
     /// The open thread's composer has the keyboard: the pickers' keys open
     /// its.
     pub thread: bool,
     /// The keyboard is in an open menu or panel (popup.rs).
     pub popup: bool,
+    /// It's on the handle of the sidebar or another pane.
+    pub handle: bool,
 }
 
 /// Which of our keys `k` is, if any.
@@ -196,9 +202,9 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
         }
     }
     // The composer's pickers fill the composer: not from another field
-    // (but from their own search box). A thread's fill its own.
+    // (but from an open one of theirs). A thread's fill its own.
     let composing = matches!(st.focus, Focus::Nothing | Focus::Composer { .. }) || (st.focus == Focus::Control && !st.popup);
-    if cmd && !m.alt && !m.shift && (st.thread || ((composing || st.picker) && st.composer)) {
+    if cmd && !m.alt && !m.shift && (st.thread || st.picker || (composing && st.composer)) {
         match key {
             "e" => return Some(Nav::Picker(Pick::Emoji)),
             "g" => return Some(Nav::Picker(Pick::Gif)),
@@ -323,18 +329,19 @@ fn chord(mac: bool, keys: &[&str]) -> String {
     keys.iter()
         .map(|k| match (*k, mac) {
             ("cmd", true) => "⌘",
-            ("cmd", false) => "Ctrl",
+            ("cmd", false) => tr!("Ctrl", in "a key, as it's called on the keyboard"),
             ("alt", true) => "⌥",
-            ("alt", false) => "Alt",
+            ("alt", false) => tr!("Alt", in "a key, as it's called on the keyboard"),
             ("shift", true) => "⇧",
-            ("shift", false) => "Shift",
+            ("shift", false) => tr!("Shift", in "a key, as it's called on the keyboard"),
             ("up", _) => "↑",
             ("down", _) => "↓",
-            ("esc", _) => "Esc",
+            ("esc", _) => tr!("Esc", in "a key, as it's called on the keyboard"),
             ("enter", true) => "↩",
-            ("enter", false) => "Enter",
-            ("pageup", _) => "Page Up",
-            ("pagedown", _) => "Page Down",
+            ("enter", false) => tr!("Enter", in "a key, as it's called on the keyboard"),
+            ("pageup", _) => tr!("Page Up", in "a key, as it's called on the keyboard"),
+            ("pagedown", _) => tr!("Page Down", in "a key, as it's called on the keyboard"),
+            ("tab", _) => tr!("Tab", in "a key, as it's called on the keyboard"),
             ("[", _) => "[",
             ("]", _) => "]",
             (k, _) => k,
@@ -346,38 +353,38 @@ fn chord(mac: bool, keys: &[&str]) -> String {
 /// The shortcuts list (Ctrl/⌘+/): what each does, and its keys.
 pub fn shortcuts(mac: bool) -> Vec<(&'static str, String)> {
     vec![
-        ("Find or start a conversation", chord(mac, &["cmd", "K"])),
-        ("Previous or next channel", format!("{} / {}", chord(mac, &["alt", "up"]), chord(mac, &["alt", "down"]))),
-        ("Previous or next unread channel", format!("{} / {}", chord(mac, &["alt", "shift", "up"]), chord(mac, &["alt", "shift", "down"]))),
-        ("Previous or next server", format!("{} / {}", chord(mac, &["cmd", "alt", "up"]), chord(mac, &["cmd", "alt", "down"]))),
-        ("Previous or next channel with a mention", format!("{} / {}", chord(mac, &["cmd", "alt", "shift", "up"]), chord(mac, &["cmd", "alt", "shift", "down"]))),
-        ("Back or forward through chats", format!("{} / {}", chord(mac, &["cmd", "["]), chord(mac, &["cmd", "]"]))),
-        ("Open the inbox (recent mentions)", chord(mac, &["cmd", "I"])),
-        (guild_core::app_words::PINNED_MESSAGES, chord(mac, &["cmd", "P"])),
-        ("Search", chord(mac, &["cmd", "F"])),
-        ("Show or hide the member list", chord(mac, &["cmd", "U"])),
-        ("Scroll the chat up or down", format!("{} / {}", chord(mac, &["pageup"]), chord(mac, &["pagedown"]))),
-        ("Jump to the oldest unread message", chord(mac, &["shift", "pageup"])),
-        ("Mark channel read", chord(mac, &["esc"])),
-        ("Mark server read", chord(mac, &["shift", "esc"])),
-        ("Type a message (from anywhere)", "Start typing, or Tab".to_string()),
-        ("Edit your last message", format!("{} (in an empty message box)", chord(mac, &["up"]))),
-        ("Emoji picker", chord(mac, &["cmd", "E"])),
-        ("GIF picker", chord(mac, &["cmd", "G"])),
-        ("Sticker picker (in a server)", chord(mac, &["cmd", "S"])),
-        ("Upload a file", chord(mac, &["cmd", "shift", "U"])),
-        ("Paste a picture or copied files", chord(mac, &["cmd", "V"])),
-        ("Mute or unmute yourself (in a call)", chord(mac, &["cmd", "shift", "M"])),
-        ("Deafen or undeafen yourself (in a call)", chord(mac, &["cmd", "shift", "D"])),
-        ("Answer an incoming call", chord(mac, &["cmd", "enter"])),
-        ("Next or previous part of the window", format!("F6 / {}", chord(mac, &["shift", "F6"]))),
-        ("Next or previous button", format!("Tab / {}", chord(mac, &["shift", "Tab"]))),
-        ("Next or previous message or channel (on one)", format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
-        ("What a right click opens", if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
+        (tr!("Find or start a conversation"), chord(mac, &["cmd", "K"])),
+        (tr!("Previous or next channel"), format!("{} / {}", chord(mac, &["alt", "up"]), chord(mac, &["alt", "down"]))),
+        (tr!("Previous or next unread channel"), format!("{} / {}", chord(mac, &["alt", "shift", "up"]), chord(mac, &["alt", "shift", "down"]))),
+        (tr!("Previous or next server"), format!("{} / {}", chord(mac, &["cmd", "alt", "up"]), chord(mac, &["cmd", "alt", "down"]))),
+        (tr!("Previous or next channel with a mention"), format!("{} / {}", chord(mac, &["cmd", "alt", "shift", "up"]), chord(mac, &["cmd", "alt", "shift", "down"]))),
+        (tr!("Back or forward through chats"), format!("{} / {}", chord(mac, &["cmd", "["]), chord(mac, &["cmd", "]"]))),
+        (tr!("Open the inbox (recent mentions)"), chord(mac, &["cmd", "I"])),
+        (guild_core::app_words::PINNED_MESSAGES.text(), chord(mac, &["cmd", "P"])),
+        (tr!("Search", in "the list of keyboard shortcuts: into the search box"), chord(mac, &["cmd", "F"])),
+        (tr!("Show or hide the member list"), chord(mac, &["cmd", "U"])),
+        (tr!("Scroll the chat up or down"), format!("{} / {}", chord(mac, &["pageup"]), chord(mac, &["pagedown"]))),
+        (tr!("Jump to the oldest unread message"), chord(mac, &["shift", "pageup"])),
+        (tr!("Mark channel read"), chord(mac, &["esc"])),
+        (tr!("Mark server read"), chord(mac, &["shift", "esc"])),
+        (tr!("Type a message (from anywhere)"), tr!("Start typing, or Tab", in "the keys that do it: type a message").to_string()),
+        (tr!("Edit your last message"), tr!("{keys} (in an empty message box)", in "the keys that do it: edit your last message", keys = chord(mac, &["up"]))),
+        (tr!("Emoji picker", in "the list of keyboard shortcuts"), chord(mac, &["cmd", "E"])),
+        (tr!("GIF picker", in "the list of keyboard shortcuts"), chord(mac, &["cmd", "G"])),
+        (tr!("Sticker picker (in a server)"), chord(mac, &["cmd", "S"])),
+        (tr!("Upload a file", in "the list of keyboard shortcuts"), chord(mac, &["cmd", "shift", "U"])),
+        (tr!("Paste a picture or copied files"), chord(mac, &["cmd", "V"])),
+        (tr!("Mute or unmute yourself (in a call)"), chord(mac, &["cmd", "shift", "M"])),
+        (tr!("Deafen or undeafen yourself (in a call)"), chord(mac, &["cmd", "shift", "D"])),
+        (tr!("Answer an incoming call"), chord(mac, &["cmd", "enter"])),
+        (tr!("Next or previous part of the window"), format!("F6 / {}", chord(mac, &["shift", "F6"]))),
+        (tr!("Next or previous button"), format!("{} / {}", chord(mac, &["tab"]), chord(mac, &["shift", "tab"]))),
+        (tr!("Next or previous message or channel (on one)"), format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
+        (tr!("What a right click opens"), if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
         (guild_core::zoom::SHORTCUT.text(), format!("{} / {}", chord(mac, &["cmd", "+"]), chord(mac, &["cmd", "−"]))),
         (guild_core::zoom::SHORTCUT_ACTUAL.text(), chord(mac, &["cmd", "0"])),
-        ("Debug log", chord(mac, &["cmd", "shift", "L"])),
-        ("Show these shortcuts", chord(mac, &["cmd", "/"])),
+        (guild_core::debug_log_words::PAGE.title.text(), chord(mac, &["cmd", "shift", "L"])),
+        (tr!("Show these shortcuts"), chord(mac, &["cmd", "/"])),
     ]
 }
 
@@ -483,14 +490,14 @@ impl GuildApp {
             }
             let popup = ev.context_stack.iter().any(|c| c.contains(crate::popup::CONTEXT));
             let control = !in_field && (popup || ev.context_stack.iter().any(|c| c.contains(super::PART)));
-            let st = KeyState { popup, ..app.read(cx).key_state(dialog, in_field, control, window, cx) };
+            let st = app.read(cx).key_state(dialog, in_field, control, popup, window, cx);
             let Some(nav) = route(&ev.keystroke, &st) else { return };
             cx.stop_propagation();
             app.update(cx, |this, cx| this.do_nav(nav, window, cx));
         }));
     }
 
-    fn key_state(&self, dialog: bool, in_field: bool, control: bool, window: &Window, cx: &App) -> KeyState {
+    fn key_state(&self, dialog: bool, in_field: bool, control: bool, popup: bool, window: &Window, cx: &App) -> KeyState {
         let switcher = self.nav.switcher.as_ref().is_some_and(|s| s.input.read(cx).focus_handle(cx).is_focused(window));
         let focus = if control {
             Focus::Control
@@ -507,13 +514,15 @@ impl GuildApp {
         // it's ringing (core's card).
         let call = self.call.state.direct.holds_mic() || self.call.state.live.is_some();
         let ringing = self.call.state.card().is_some();
+        // `popup`: not every one opens in a search box. The GIFs' has none
+        // on Favourites, nor without a GIPHY key.
         let picker = match self.composer_picker {
-            Some(ComposerPicker::Emoji(_)) => self.emoji_search.has_keyboard(window, cx),
-            Some(ComposerPicker::Gifs(_)) => self.gif.has_keyboard(window, cx),
-            Some(ComposerPicker::Stickers(_)) => self.stickers.has_keyboard(window, cx),
+            Some(ComposerPicker::Emoji(_)) => popup || self.emoji_search.has_keyboard(window, cx),
+            Some(ComposerPicker::Gifs(_)) => popup || self.gif.has_keyboard(window, cx),
+            Some(ComposerPicker::Stickers(_)) => popup || self.stickers.has_keyboard(window, cx),
             Some(ComposerPicker::Plus(_)) | None => false,
         };
-        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker, thread: self.thread_box_focused(window, cx), popup: false }
+        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker, thread: self.thread_box_focused(window, cx), popup, handle: pane_handle::focused(window).is_some() }
     }
 
     /// The open thread's composer has the keyboard.
@@ -633,6 +642,7 @@ impl GuildApp {
                 if forward { window.focus_next(cx) } else { window.focus_prev(cx) }
             }
             Nav::Around { forward } => crate::popup::step(forward, window, cx),
+            Nav::Widen { right } => self.handle_by_key(right, window, cx),
             Nav::Menu => self.menu_by_key(window, cx),
             Nav::FocusComposer => {
                 self.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -761,11 +771,11 @@ impl GuildApp {
                     .border_color(t::border())
                     .id(("shortcut", i))
                     .role(Role::Label)
-                    .aria_value(says::of(what, keys))
-                    .child(div().text_color(t::text()).child(*what))
-                    .child(div().px_2().py_0p5().rounded(px(4.)).bg(t::rail()).text_sm().text_color(t::text_strong()).child(SharedString::from(keys.clone())))
+                    .aria_value(guild_core::spoken::line([what.to_string(), keys.to_string()]))
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text()).child(*what))
+                    .child(div().flex_none().px_2().py_0p5().rounded(px(4.)).bg(t::rail()).text_sm().text_color(t::text_strong()).child(SharedString::from(keys.clone())))
             }));
-            d.title("Keyboard Shortcuts").w(px(520.)).child(list)
+            d.title(tr!("Keyboard Shortcuts", in "a window's title")).w(px(520.)).child(list)
         });
     }
 }
@@ -777,7 +787,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn st(focus: Focus) -> KeyState {
-        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, thread: false, popup: false }
+        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, thread: false, popup: false, handle: false }
     }
     fn on(k: &'static str, s: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(k).unwrap(), &s)
@@ -957,6 +967,12 @@ mod tests {
         assert_eq!(on("escape", in_picker), None, "the box's own Esc");
         let pc = KeyState { mac: false, ..in_picker };
         assert_eq!(route(&Keystroke::parse("ctrl-g").unwrap(), &pc), Some(Nav::Picker(Pick::Gif)));
+        // On a tab or button in it, and in a forum's post, whose chat has
+        // no composer.
+        for st in [KeyState { picker: true, popup: true, ..st(Focus::Control) }, KeyState { composer: false, ..in_picker }] {
+            assert_eq!(on("cmd-s", st), Some(Nav::Picker(Pick::Sticker)));
+        }
+        assert_eq!(on("cmd-s", KeyState { popup: true, ..st(Focus::Control) }), None, "another menu keeps it");
     }
 
     #[test]

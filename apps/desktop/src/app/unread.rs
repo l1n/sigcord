@@ -216,8 +216,9 @@ impl GuildApp {
 
     /// Scroll to a message in the open channel and flash it, showing more
     /// of the channel first if it's further back. False if the channel
-    /// doesn't show it.
+    /// doesn't show it. A card's video is at its card.
     pub(super) fn reveal(&mut self, target: &MessageRef) -> bool {
+        let target = &self.client.row_of(target);
         let find = |msgs: &[MessageView]| msgs.iter().position(|m| m.sent_at == target.sent_at && m.author == target.author.0);
         let mut found = find(&self.messages);
         if found.is_none() && self.selected_gid() == Some(target.group) {
@@ -236,23 +237,25 @@ impl GuildApp {
     /// A reply's quote was clicked: go to the original, in the channel or
     /// in the open thread.
     pub(super) fn jump_to_quote(&mut self, author: String, sent_at: u64, in_thread: bool, cx: &mut Context<Self>) {
-        const GONE: &str = "Original message was deleted";
+        let gone = guild_core::chat_pages::message::WORDS.original_deleted.text();
         if in_thread {
             let Some(t) = self.thread.as_ref() else { return };
             let Ok(group) = group_id(&t.group) else { return };
+            let sent_at = self.client.row_of(&MessageRef { group, author: Aci(author.clone()), sent_at }).sent_at;
             match find_quote(&t.messages, &author, sent_at) {
                 QuoteJump::Here(i) => {
                     t.scroll.scroll_to_top_of_item(thread_item(i));
                     t.hold.to(&author, sent_at);
                     self.flash = Some((MessageRef { group, author: Aci(author), sent_at }, Instant::now()));
                 }
-                _ => self.jump_note(GONE, cx),
+                _ => self.jump_note(gone, cx),
             }
             cx.notify();
             return;
         }
         let Some(group) = self.selected_gid() else { return };
-        let target = MessageRef { group, author: Aci(author.clone()), sent_at };
+        let target = self.client.row_of(&MessageRef { group, author: Aci(author), sent_at });
+        let (author, sent_at) = (target.author.0.clone(), target.sent_at);
         let shown = match find_quote(&self.messages, &author, sent_at) {
             QuoteJump::Elsewhere => {
                 // Further back: show more of the channel, then look again.
@@ -268,7 +271,7 @@ impl GuildApp {
             QuoteJump::Here(_) => {
                 self.reveal(&target);
             }
-            _ => self.jump_note(GONE, cx),
+            _ => self.jump_note(gone, cx),
         }
         cx.notify();
     }
@@ -419,10 +422,10 @@ impl GuildApp {
                         .text_color(t::on_accent())
                         .cursor_pointer()
                         .hover(|s| s.bg(t::accent_hover()))
-                        .says("Jump to Present")
+                        .says(guild_core::app_words::JUMP_TO_PRESENT.text())
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_present(cx)))
                         .child(div().flex_1().min_w(px(0.)).child(tw::line(&label, px(16.))))
-                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(guild_core::app_words::JUMP_TO_PRESENT))
+                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(guild_core::app_words::JUMP_TO_PRESENT.text()))
                         .child(tw::icon("arrow-down", px(16.)).text_color(t::on_accent())),
                 )
                 .into_any_element(),
@@ -483,7 +486,7 @@ pub(super) fn new_line() -> AnyElement {
                 .text_size(px(10.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(t::on_fill())
-                .child("NEW"),
+                .child(SharedString::from(guild_core::chat_pages::message::WORDS.new.text().into_owned())),
         )
         .into_any_element()
 }

@@ -12,8 +12,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The scripts are imported here, and a checkout stays as it is.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
 AT = "@"
 WHO = "l1n <1367322+l1n" + AT + "users.noreply.github.com>"
 WORKFLOW = ".github/workflows/tests.yml"
@@ -32,6 +36,10 @@ if a[:2] == ["run", "list"]:
     print(json.dumps(runs[0] if runs and isinstance(runs[0], list) else runs))
 elif a[:2] == ["run", "view"]:
     print(json.dumps({"jobs": said["jobs"]}))
+elif a[0] == "api" and a[1].endswith("/artifacts"):
+    print(json.dumps({"artifacts": said.get("artifacts", [])}))
+elif a[0] == "api" and a[1].endswith("/zip"):
+    sys.stdout.buffer.write(open(d + "/pictures.zip", "rb").read())
 elif a[0] == "api":
     sys.stdout.write(said["logs"][a[1].split("/")[-2]])
 else:
@@ -85,7 +93,8 @@ class Push(unittest.TestCase):
         self.git("init", "-q", "--bare", self.hub, at=self.dir)
         self.git("init", "-q", self.repo, at=self.dir)
         # GitHub's main, then ours: with the check, its list and the workflow.
-        self.commit("README", "sigcord\n")
+        # (build/ is where the pictures go: ignored, as it is in ours.)
+        self.commit(".gitignore", "/build/\n")
         self.git("push", "-q", self.hub, "main")
         self.base = self.git("rev-parse", "main")
         for p in ("scripts/public.py", "scripts/public_pictures.py", "scripts/ci.py", WORKFLOW):
@@ -202,6 +211,45 @@ class Push(unittest.TestCase):
         self.ci("push", code=1)
         self.assertIn("all of the tree", self.ci("push", code=1))
 
+    def reach(self, says, code=0):
+        """A stand-in for changed.py, that says which groups; in main, as
+        the real one is."""
+        self.git("checkout", "-q", "main")
+        self.commit("scripts/changed.py", f"import sys\nopen({self.dir + '/told'!r}, 'w').write(' '.join(sys.argv[1:]))\nprint({says!r}, end='')\nsys.exit({code})\n")
+        self.git("checkout", "-q", "wt/thing")
+        self.git("rebase", "-q", "main")
+
+    def message(self):
+        return self.git("log", "-1", "--format=%B", "refs/heads/ci/thing", at=self.hub)
+
+    def test_only_what_it_changes_reaches(self):
+        self.reach("core\tpackage(=guild-tr)\nflutter\n")
+        self.assertIn("only core, flutter", self.ci("push"))
+        self.assertEqual(self.message(), "Tests: wt/thing\n\nonly: [core] [flutter]")
+        # Asked of the branch's own changes, not main's.
+        with open(os.path.join(self.dir, "told"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "-- thing.txt")
+        self.assertNotIn("only", self.ci("push", "--all"))
+        self.assertEqual(self.message(), "Tests: wt/thing")
+
+    def test_everything_when_in_doubt(self):
+        self.reach("core\ndesktop\nmobile\nflutter\n")
+        self.ci("push")
+        self.assertEqual(self.message(), "Tests: wt/thing")
+        self.reach("core\n", code=1)
+        self.ci("push")
+        self.assertEqual(self.message(), "Tests: wt/thing")
+        # Not the commit that's here: changed.py would read other sources.
+        self.reach("core\n")
+        self.git("checkout", "-q", "main")
+        self.ci("push", "wt/thing")
+        self.assertEqual(self.message(), "Tests: wt/thing")
+
+    def test_nothing_to_run(self):
+        self.reach("")
+        self.assertIn("not pushed", self.ci("push"))
+        self.assertEqual(self.on_hub(), {})
+
     def test_history(self):
         self.assertIn("✓ nothing", self.ci("history"))
         # In a pull request, whose branch is gone, by its name alone.
@@ -226,6 +274,7 @@ class Run(Push):
     test_one_commit_by_l1n_and_none_of_our_history = test_what_mustnt_be_public_isnt_pushed = None
     test_no_private_list_no_push = test_goes_by_mains_rules = test_another_branch_from_mains_checkout = test_only_whats_committed = None
     test_the_whole_tree_again_when_the_rules_change = test_history = None
+    test_only_what_it_changes_reaches = test_everything_when_in_doubt = test_nothing_to_run = None
 
     def run_(self, status="completed", conclusion="success", sha=None):
         return {"databaseId": 7, "headSha": sha or self.commit_, "workflowName": "Tests", "status": status, "conclusion": conclusion, "url": "https://github.com/l1n/sigcord/actions/runs/7"}
@@ -265,6 +314,54 @@ class Run(Push):
         self.assertIn("isn't the file it was", only)
         self.assertNotIn("a_failing_one", only)
 
+    def test_a_run_of_some_groups(self):
+        """Passed is what was asked for; what GitHub skipped isn't a failure
+        then, and it's said that it's not the whole suite."""
+        self.reach("core\n")
+        self.ci("push")
+        self.commit_ = self.on_hub()["refs/heads/ci/thing"]
+        jobs = [("core", "success"), ("mobile", "skipped"), ("flutter ${{ matrix.part }}/2", "skipped"), ("desktop build", "skipped"), ("desktop ${{ matrix.part }}/3", "skipped")]
+        self.github([self.run_()], jobs, {0: CORE})
+        out = self.ci("wait")
+        self.assertIn("✓ core", out)
+        self.assertIn("only core of test-all ran", out)
+        self.assertNotIn("mobile", out)
+        self.ci("passed", code=2)
+        # One that was asked for and isn't there is no pass,
+        self.reach("core\nmobile\n")
+        self.ci("push")
+        self.commit_ = self.on_hub()["refs/heads/ci/thing"]
+        self.github([self.run_()], jobs, {0: CORE})
+        self.ci("status", code=2)
+        # nor is a skipped one of the whole suite.
+        self.ci("push", "--all")
+        self.commit_ = self.on_hub()["refs/heads/ci/thing"]
+        self.github([self.run_()], jobs, {0: CORE})
+        self.ci("status", code=2)
+
+    def test_the_very_tree_that_passed(self):
+        whole = [("core", "success"), ("mobile", "success"), ("flutter 1/2", "success"), ("desktop build", "success"), ("desktop 1/3", "success")]
+        says = lambda jobs, **run: self.github([self.run_(**run)], jobs, {i: CORE for i in range(5)})
+        self.ci("passed", code=2)
+        # Not with one failed, nor with a group missing.
+        says([*whole[:4], ("desktop 1/3", "failure")], conclusion="failure")
+        self.ci("status", code=1)
+        says(whole[:3])
+        self.ci("status")
+        self.ci("passed", code=2)
+        says(whole)
+        self.ci("wait")
+        self.assertIn("actions/runs/7", self.ci("passed"))
+        # Merged, the commit is another and the tree the same; main's isn't.
+        self.git("checkout", "-q", "--detach", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge", "wt/thing")
+        self.ci("passed")
+        self.ci("passed", "main", code=2)
+        # What isn't committed wasn't tested.
+        with open(os.path.join(self.repo, "thing.txt"), "a", encoding="utf-8") as f:
+            f.write("two")
+        self.ci("passed", code=2)
+
     def test_still_going(self):
         self.github([self.run_("in_progress", "")], [("core", "success"), ("mobile", None)], {0: CORE})
         out = self.ci("status", code=2)
@@ -297,12 +394,126 @@ class Run(Push):
         self.assertIn("nothing was pushed", self.ci("off", "main", code=2))
 
     def test_gh_only_reads(self):
-        sys.path.insert(0, os.path.join(ROOT, "scripts"))
-        sys.dont_write_bytecode = True
         import ci
         for call in (["workflow", "run", "tests.yml"], ["run", "delete", "7"], ["run", "rerun", "7"], ["api", "-X", "DELETE", "repos/x"], ["api", "repos/x", "-f", "a=b"], ["repo", "edit"]):
             with self.assertRaises(ci.Stop, msg=call):
                 ci.gh(*call)
+
+
+SHOTS = stamped("""##[group]Run python3 -I scripts/ci_shots.py "$RUNNER_TEMP/shots"
+##[endgroup]
+   Compiling guild-desktop v0.9.0
+== shots: the demo built in 100s
+… 3 states in 2 parts, 3 at once (4s to ask)
+✓ main   2 of 2 (61s)
+✗ 83*    0 of 1 (5s), exit 1
+    not drawn: 83-friend-map
+##[error]Process completed with exit code 1.
+Post job cleanup.""")
+PNG = b"\x89PNG\r\n\x1a\n and so on"
+
+
+class Shots(Run):
+    """./dev ci shots: asks in the commit's message, and brings the pictures
+    back."""
+
+    def setUp(self):
+        Push.setUp(self)
+
+    test_all_green = test_only_what_failed = test_still_going = test_waits_for_the_run_of_this_push = test_no_result = test_leaves_anothers_push = test_off = test_gh_only_reads = test_a_run_of_some_groups = test_the_very_tree_that_passed = None
+
+    def ask(self, *args, files, conclusion="success", code=0, expired=False, kind="Shots"):
+        with zipfile.ZipFile(os.path.join(self.dir, "pictures.zip"), "w") as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        # Its commit isn't known before the push: the stand-in says it's the
+        # one a branch of the hub has.
+        gh = os.path.join(self.dir, "gh")
+        with open(gh, "w", encoding="utf-8") as f:
+            f.write(GH.replace("json.load(open(d + \"/said.json\"))", """json.load(open(d + "/said.json"))
+import subprocess
+for r in said["runs"]: r["headSha"] = subprocess.run(["git", "-C", d + "/hub.git", "rev-parse", a[a.index("--branch") + 1]], capture_output=True, text=True).stdout.strip() if "--branch" in a else ""
+"""))
+        with open(os.path.join(self.dir, "said.json"), "w", encoding="utf-8") as f:
+            json.dump({"runs": [self.run_(conclusion=conclusion, sha="x") | {"workflowName": kind}], "jobs": [{"databaseId": 0, "name": kind.lower(), "status": "completed", "conclusion": conclusion}],
+                       "logs": {"0": SHOTS}, "artifacts": [{"id": 5, "name": kind.lower(), "expired": expired}]}, f)
+        return self.ci(*args, code=code)
+
+    def test_pictures_come_back(self):
+        into = os.path.join(self.repo, "build/ci/thing/shots")
+        os.makedirs(into)
+        for f in ("01-old.png", "notes.md"):
+            self.write(os.path.join(into, f), "")
+        out = self.ask("shots", "wt/thing", "05-*,83*", "--lang", "en-XA", files={"05-a.png": PNG, "05-b.png": PNG}, conclusion="failure", code=1)
+        self.assertIn("✓ main   2 of 2 (61s)\n✗ 83*    0 of 1", out)
+        self.assertNotIn("Compiling", out)
+        self.assertNotIn("##[error]", out)
+        # The last run's are gone; what isn't a picture of ours stays.
+        self.assertEqual(sorted(os.listdir(into)), ["05-a.png", "05-b.png", "notes.md"])
+        self.assertIn(os.path.join(into, "05-a.png"), out)
+        # Off GitHub, and it only read but for the branch.
+        self.assertEqual(self.on_hub(), {})
+        for a in self.asked():
+            self.assertRegex(a, r"^(run list -R l1n/sigcord --branch ci-shots/thing |run view 7 -R l1n/sigcord --json jobs$|api repos/l1n/sigcord/actions/(jobs/0/logs|runs/7/artifacts|artifacts/5/zip)$)")
+
+    def test_whats_asked_is_in_the_message(self):
+        self.ask("shots", "wt/thing", "05-*,83*", "--lang", "en-XA", files={}, code=0)
+        with open(os.path.join(self.repo, ".git/sigcord-ci/shots/thing.json"), encoding="utf-8") as f:
+            commit = json.load(f)["commit"]
+        message = self.git("log", "-1", "--format=%B", commit)
+        self.assertEqual(message, "Shots: wt/thing\n\nonly: 05-*,83*\nlang: en-XA")
+        import ci_shots
+        self.assertEqual(ci_shots.asked(message), {"only": "05-*,83*", "lang": "en-XA"})
+        # The check reads it too.
+        self.private(SECRET, "83-quux")
+        self.assertIn("the commit's message", self.ci("shots", "wt/thing", "83-quux", code=1))
+        for bad in (["wt/thing", "83*; rm -rf x"], ["wt/thing", "83*", "--lang", "x y"], ["wt/thing", "a", "b"], []):
+            self.ci("shots", *bad, code=2)
+        self.assertEqual(self.on_hub(), {})
+
+    def test_only_pictures_are_taken(self):
+        odd = {"../05-up.png": PNG, "a/05-in.png": PNG, "05-not.png": b"#!/bin/sh", "05-run.sh": b"#!/bin/sh", ".05-dot.png": PNG, "05-good.png": PNG}
+        out = self.ask("shots", "wt/thing", "05-*", files=odd)
+        self.assertEqual(os.listdir(os.path.join(self.repo, "build/ci/thing/shots")), ["05-good.png"])
+        self.assertEqual(out.count("left out"), 5)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "build/ci/thing/05-up.png")))
+
+    def test_gone_after_a_day(self):
+        self.assertIn("keeps them for a day", self.ask("shots", "wt/thing", "05-*", files={}, expired=True))
+
+    def write(self, path, text):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+class OnTheRunner(unittest.TestCase):
+    """scripts/ci_shots.py, where it needs no runner."""
+
+    def setUp(self):
+        import ci_shots
+        self.shots = ci_shots
+
+    def test_who_draws_what(self):
+        # As shots.rs has them: a part kept apart draws on a demo of its own.
+        apart, but = self.shots.apart()
+        self.assertIn("83", apart)
+        self.assertIn("14", apart)
+        self.assertEqual(self.shots.parts(["05-a", "83-b", "15-c", "14-of-the-main-flow", "14a-f", "15rtl-d", "83a-e"], apart, but), [("", ["05-a", "15-c", "14-of-the-main-flow"]), ("14", ["14a-f"]), ("15rtl", ["15rtl-d"]), ("83", ["83-b", "83a-e"])])
+
+    def test_says_what_went_wrong(self):
+        log = "2027-01-01T00:00:00Z ERROR guild_desktop::shots: SGSHOT waited 30 s for the map: it never came\n2027-01-01T00:00:00Z ERROR guild_desktop::shots::tries: SGTRY FAIL 10: a key: nothing\nINFO guild_desktop::shots: SGSHOT rendered all 3 state(s)"
+        self.assertEqual(self.shots.WRONG.findall(log), ["SGSHOT waited 30 s for the map: it never came", "SGTRY FAIL 10: a key: nothing"])
+
+    def test_builds_what_the_tests_do(self):
+        # Other crates or features would build the cache's work again.
+        with open(os.path.join(ROOT, "scripts/test-all.sh"), encoding="utf-8") as f:
+            args = re.search(r"^desktop_args=\((.*)\)$", f.read(), re.M)[1].split()
+        self.assertEqual(self.shots.BUILD[3:], args)
+
+    def test_refuses_what_isnt_states(self):
+        for message in ("only: $(id)", "only: 83*\nlang: a b", "only: "):
+            with self.assertRaises(SystemExit, msg=message):
+                self.shots.asked(message)
 
 
 CARGO = """#!/bin/sh
@@ -390,35 +601,94 @@ A RenderFlex overflowed by 2.8 pixels on the right.
 
 
 class Workflow(unittest.TestCase):
-    """What the workflow may and mustn't do (docs/design/ci.md)."""
+    """What the workflows may and mustn't do (docs/design/ci.md)."""
 
-    def setUp(self):
-        with open(os.path.join(ROOT, WORKFLOW), encoding="utf-8") as f:
-            self.text = re.sub(r"^ *#.*\n", "", f.read(), flags=re.M)
+    # Each file, and the branches ./dev ci makes that it runs on.
+    ON = {"tests.yml": "ci/**", "shots.yml": "ci-shots/**"}
+
+    def text(self, name):
+        with open(os.path.join(ROOT, ".github/workflows", name), encoding="utf-8") as f:
+            return re.sub(r"^ *#.*\n", "", f.read(), flags=re.M)
 
     def test_when_and_with_what_rights(self):
-        self.assertIn('\non:\n  push:\n    branches: ["ci/**"]\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\n', self.text)
-        self.assertEqual(len(re.findall("permissions", self.text)), 1)
-        for word in ("pull_request", "secrets", "self-hosted", "github.token", "GITHUB_TOKEN", "write", "printenv", "toJ" + "SON"):
-            self.assertNotIn(word, self.text, word)
-        self.assertEqual(self.text.count("persist-credentials: false"), self.text.count("actions/checkout" + AT))
-        self.assertEqual(self.text.count("timeout-minutes:"), self.text.count("runs-on:"))
-        self.assertEqual(os.listdir(os.path.join(ROOT, ".github/workflows")), ["tests.yml"])
+        self.assertEqual(sorted(os.listdir(os.path.join(ROOT, ".github/workflows"))), sorted(self.ON))
+        self.assertEqual(os.listdir(os.path.join(ROOT, ".github")), ["workflows"])
+        for name, branches in self.ON.items():
+            text = self.text(name)
+            # By hand too, the tests: on main, which fills the caches.
+            by_hand = "  workflow_dispatch:\n" if name == "tests.yml" else ""
+            self.assertIn(f'\non:\n  push:\n    branches: ["{branches}"]\n{by_hand}\npermissions:\n  contents: read\n\n', text)
+            self.assertEqual(len(re.findall("permissions", text)), 1)
+            for word in ("pull_request", "secrets", "self-hosted", "github.token", "GITHUB_TOKEN", "write", "printenv", "toJ" + "SON"):
+                self.assertNotIn(word, text, f"{name}: {word}")
+            self.assertEqual(text.count("persist-credentials: false"), text.count("actions/checkout" + AT))
+            self.assertEqual(text.count("timeout-minutes:"), text.count("runs-on:"))
+            # What a run hands back is kept for a day, no longer.
+            self.assertEqual(text.count("retention-days: 1\n"), text.count("actions/upload-artifact" + AT))
 
     def test_actions_by_commit(self):
-        uses = re.findall(r"uses: (.*)", self.text)
-        self.assertTrue(uses)
-        for u in uses:
-            self.assertRegex(u, r"^actions/[a-z/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+        for name in self.ON:
+            uses = re.findall(r"uses: (.*)", self.text(name))
+            self.assertTrue(uses)
+            for u in uses:
+                self.assertRegex(u, r"^actions/[a-z/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+
+    def test_ci_knows_them(self):
+        import ci
+        self.assertEqual(sorted((f"{ref}/**", title) for ref, title in ci.KINDS.values()),
+                         sorted((on, re.search(r"^name: (.*)$", self.text(name), re.M)[1]) for name, on in self.ON.items()))
+        # One env for all: a cache is found by it.
+        env = [re.search(r"^env:\n((?:  .*\n)+)", self.text(name), re.M)[1] for name in self.ON]
+        self.assertEqual(len(set(env)), 1)
 
     def test_every_group_and_only_known_names(self):
+        text = self.text("tests.yml")
         with open(os.path.join(ROOT, "scripts/test-all.sh"), encoding="utf-8") as f:
             groups = re.search(r"groups=\((core [a-z ]+)\)", f.read())[1].split()
-        matrix = re.findall(r"- \{ group: (\w+)", self.text)
-        jobs = re.findall(r"^    name: (.*)$", self.text, re.M)
-        self.assertEqual(jobs, ["${{ matrix.group }}", "desktop build", "desktop ${{ matrix.part }}/3"])
-        self.assertEqual(sorted([*matrix, "desktop"]), sorted(groups))
-        self.assertIn("part: [1, 2, 3]", self.text)
+        import ci
+        self.assertEqual(sorted(groups), sorted(ci.GROUPS))
+        jobs = {j.split("\n", 1)[0]: j for j in re.split(r"^  (?=[a-z-]+:\n)", text.split("\njobs:\n")[1], flags=re.M)[1:]}
+        names = [re.search(r"^    name: (.*)$", j, re.M)[1] for j in jobs.values()]
+        self.assertEqual(names, ["core", "mobile", "flutter ${{ matrix.part }}/2", "desktop build", "desktop ${{ matrix.part }}/3"])
+        self.assertEqual(sorted({n.split()[0] for n in names}), sorted(groups))
+        # In parts: all of them, or some tests would run nowhere.
+        for job, parts in (("flutter:", "[1, 2]"), ("desktop:", "[1, 2, 3]")):
+            self.assertIn(f"part: {parts}\n", jobs[job])
+            self.assertIn(f"SG_TEST_PART: ${{{{ matrix.part }}}}/{parts[-2]}\n", jobs[job])
+        # Each runs without the line, and with its own name in it; the
+        # desktop's parts go by what built them.
+        for job, body in jobs.items():
+            group = re.search(r"^    name: (\w+)", body, re.M)[1]
+            when = re.findall(r"^    if: (.*)$", body, re.M)
+            self.assertEqual(when, [] if job == "desktop:" else
+                             ["${{ !contains(github.event.head_commit.message, 'only:') || contains(github.event.head_commit.message, '[%s]') }}" % group], job)
+        self.assertIn("    needs: desktop-build\n", jobs["desktop:"])
+        # A message anyone could have written is only ever compared.
+        self.assertEqual(text.count("github.event"), 2 * 4)
+        self.assertEqual(len(re.findall(r"^    if: .*github\.event", text, re.M)), 4)
+
+
+class FlutterParts(unittest.TestCase):
+    """scripts/flutter_parts.py: what each runner runs of Flutter's tests."""
+
+    def part(self, which):
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts/flutter_parts.py"), which], capture_output=True, text=True, check=True)
+        return r.stdout.split()
+
+    def test_each_file_once(self):
+        top = os.path.join(ROOT, "mobile/app")
+        files = [os.path.relpath(os.path.join(d, f), top) for d, _, fs in os.walk(os.path.join(top, "test")) for f in fs if f.endswith("_test.dart")]
+        self.assertGreater(len(files), 100)
+        for parts in (["1/1"], ["1/2", "2/2"], ["1/3", "2/3", "3/3"]):
+            self.assertEqual(sorted(f for p in parts for f in self.part(p)), sorted(files))
+
+    def test_about_as_long_each(self):
+        import flutter_parts
+        one, two = (sum(map(flutter_parts.takes, self.part(p))) for p in ("1/2", "2/2"))
+        self.assertLess(abs(one - two), 10)
+        # A name that's gone takes time from no file.
+        here = "".join(self.part("1/1"))
+        self.assertEqual([n for n in flutter_parts.SLOW if f"/{n}_test.dart" not in here], [])
 
 
 if __name__ == "__main__":

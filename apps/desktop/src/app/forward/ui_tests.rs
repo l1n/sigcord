@@ -148,6 +148,6 @@ fn the_bar_has_it_and_a_refusal_is_said(cx: &mut TestAppContext) {
     let before = bodies(&w, "Family");
     click(cx, "forward-send");
     let form = cx.update(|_, cx| w.app.read(cx).forwarding.clone().unwrap().upgrade().unwrap());
-    until(cx, "why not", |cx| cx.update(|_, cx| form.read(cx).debug_said() == Some(guild_core::forward::CANT)));
+    until(cx, "why not", |cx| cx.update(|_, cx| form.read(cx).debug_said() == Some(guild_core::forward::CANT.text())));
     assert_eq!(bodies(&w, "Family"), before);
 }

@@ -17,11 +17,28 @@
 //!   {server, name, code, expires, bridge}, missing}` until someone who
 //!   manages that server sends the bridge's account the code 1:1, then
 //!   `{server, name, attached, invite, channels, skipped: [{id, name,
-//!   why}], missing}`. `invite` is only ever for Fletcher to hand to whoever
-//!   asked, privately
+//!   why, needs?}], missing}`: `needs` and `missing` are permissions its
+//!   account hasn't got. `invite` is only ever for Fletcher to hand to
+//!   whoever asked, privately
+//! * `roles {guild, roles: [{id, name, color, position, hoist,
+//!   mentionable}], channels: [{id, everyone, roles: [ids]}], remake?}`: the
+//!   guild's roles, all of them, and who reads each channel (`roles.rs`) →
+//!   `{roles: how many, changed, open, admins, hand, held, deleted, clash,
+//!   stuck, leftover: how many, missing, administrator?: {give, blind}}`:
+//!   Discord ids of channels open to roles, for admins only, whose readers
+//!   were chosen in the server, and that take nothing more; of roles deleted
+//!   there, called otherwise, and out of reach. `leftover` are gone from
+//!   Discord and can't be deleted, as somebody above the bridge has them
 //! * `post {channel, thread?, id, author, content, files, links,
-//!   reply_to?}` → `{sent_at, need_avatar}`
-//! * `edit {id, author, content}`, `delete {id}`, `react {id, emoji, user,
+//!   reply_to?, private?, card?}` → `{sent_at, need_avatar}`. `private`,
+//!   here, in `edit`, `card_video` and `history`: whether the channel is on
+//!   Discord; then the answer may be `{later: seconds, why}`, to be asked
+//!   again, or `{held}`. `card: {url, title, description, picture?}`, here
+//!   and in `edit`, is Discord's embed of a link in the words (`cards.rs`)
+//! * `card_video {id, url, path, gif?, private?}`: the video of that card,
+//!   once the post has it → `{sent_at}` or `{skipped}`. It runs beside other
+//!   requests: it may wait minutes for Signal
+//! * `edit {id, author, content, card?, in_words?}`, `delete {id}`, `react {id, emoji, user,
 //!   remove}`. Text and reactions may hold the guild's emoji as Discord
 //!   writes them (`<:name:id>`, `<a:name:id>`)
 //! * `persona {guild, author, path}`: the author's picture, once per change
@@ -33,17 +50,31 @@
 //!   sticker packs (`emoji.rs`). A list left out stays as it is. It runs
 //!   beside other requests, one sync at a time
 //! * `history {channel, thread?, items, done}` → `{added, skipped,
-//!   need_avatar: [author names]}`
+//!   need_avatar: [author names]}`. An item's `files: [{id, filename, size,
+//!   url}]` are those on it: one given before with `file` is an attachment,
+//!   any other a link. Its threads are added to the server many at a time,
+//!   the last once the channel's `done`
+//! * `file {id, message, path, filename, voice?}`: one of a copied message's
+//!   files, to upload before the message comes (`files.rs`). It runs beside
+//!   other requests, and is answered once the file is up, which can take
+//!   minutes: Signal says how fast files go. `files {messages}` → `{done:
+//!   [messages copied already], have: [files uploaded already]}`, so that a
+//!   copy that goes on fetches nothing twice
 //! * `unmirror {guild, channels}` → `{channels, made, detached}`: an
 //!   attached server keeps everything; `made` names the channels the
 //!   bridge made there. The whole guild unbridged detaches it
 //! * `status`, `ping`
 //!
-//! Events to Fletcher: `ready {aci}`; `message {guild, channel, thread?,
+//! Events to Fletcher: `ready {aci, max_file, roles, cards, files?: {gap,
+//! rate}}`: the biggest file Signal takes, that `roles` and a `card` are
+//! taken, and, if `file` is taken, the seconds from one to
+//! the next and the bytes a second they go at, at best; `message {guild, channel, thread?,
 //! author: {aci, name}, content, files, reply_to?}`, answered with the
 //! Discord message's `{id}`; `edit {channel, thread?, id, content}`;
 //! `delete {channel, thread?, id}`; `reaction {channel, thread?, id, emoji,
-//! remove, custom?: {id, name, animated}}`. A file is `{path, filename,
+//! remove, custom?: {id, name, animated}}`; `fetch {channel, thread?, id,
+//! file}`, a copied message's file from Discord once more, answered with its
+//! `{path}`. A file is `{path, filename,
 //! content_type, size}`, written to the data folder's outbox for Fletcher
 //! to upload and then delete. The guild's emoji go out as Discord's markup
 //! (a reaction's also as `custom`), and a sticker from the guild's sticker
@@ -57,37 +88,53 @@
 //! requests (`own.rs`).
 
 mod attach;
+mod cards;
+mod channels;
 mod emoji;
+mod files;
+mod files_out;
+mod later;
 mod own;
 pub mod proto;
 mod reactions;
+mod refused;
+mod roles;
 pub mod store;
 pub mod tap;
+mod tell;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use guild_core::backend::{BackendEvent, Quote};
-use guild_core::client::{Client, LayoutCategory, LayoutChannel, LayoutThread};
+use guild_core::client::{BridgeCard, Client, LayoutCategory, LayoutChannel, LayoutThread};
 use guild_core::control;
 use guild_core::ids::*;
-use guild_core::manifest::{ChannelKind, Permissions};
+use guild_core::manifest::{ChannelKind, Permissions, Visibility};
+use guild_signalcli::uploads::Uploader;
 use proto::*;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use reactions::Layer;
-use store::{AttachOk, ChannelState, EmojiBook, GuildState, Placed, State, Store, ThreadState};
+use store::{AttachOk, ChannelState, EmojiBook, GuildState, Placed, State, Store, ThreadState, Unnamed};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
+/// What goes up again for members in a day (a person's app gives 250 MB):
+/// some 50 minutes of the uploads' pace (`uploads::Pace`), which copying
+/// shares.
+pub const SHARE_A_DAY: u64 = 2_000_000_000;
 /// How long Fletcher has to post a sigcord message to Discord.
 const ANSWER_WAIT: Duration = Duration::from_secs(120);
 /// Persona pictures go to every member: at most one this often.
-const PERSONA_GAP: Duration = Duration::from_secs(2);
+const PERSONA_GAP: Duration = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_secs(2) };
+/// Old threads added to the server in one change, at most: two control
+/// messages, where each thread by itself was one.
+const THREADS_AT_ONCE: usize = 50;
 
 pub struct Bridge {
     client: Client,
@@ -98,9 +145,20 @@ pub struct Bridge {
     out: mpsc::UnboundedSender<String>,
     next_id: AtomicU64,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    /// Posts whose card's video is on its way (cards.rs).
+    sending_videos: Mutex<HashSet<u64>>,
     /// Files from Signal for Fletcher to upload.
     outbox: PathBuf,
+    /// Puts copied messages' files on Signal's servers; None: they're links.
+    uploads: Option<Arc<Uploader>>,
+    /// Held by the copied message's file that's going up: the same one, asked
+    /// for again while it waits its turn, doesn't go twice.
+    one_file: tokio::sync::Mutex<()>,
+    /// Live posts' files are waiting to go up once more (later.rs).
+    more_later: tokio::sync::Notify,
     persona_at: tokio::sync::Mutex<Option<Instant>>,
+    /// Channels whose copy we've said is there since we started (tell.rs).
+    told: Mutex<BTreeSet<GroupId>>,
     /// Each guild's emoji and stickers as the last sync left them (its own
     /// store key: a sync runs beside other requests).
     emoji: Mutex<EmojiBook>,
@@ -110,9 +168,19 @@ pub struct Bridge {
     /// What they confirmed (its own store key: it arrives as an event,
     /// beside requests).
     attach_ok: Mutex<AttachOk>,
-    /// Held by each request while it runs, Fletcher's (but an emoji sync)
+    /// Discord channels whose readers were compared with Discord's in this
+    /// run, since they were last bridged: until then nothing goes into those
+    /// that aren't for everyone (roles.rs).
+    compared: Mutex<HashSet<u64>>,
+    /// Held by each request while it runs, Fletcher's (but an emoji sync or
+    /// a file, which change none of `state`, and an author's picture, which
+    /// takes it once it's sent)
     /// and the socket's (`own.rs`): one at a time, as `state` needs.
     turn: tokio::sync::Mutex<()>,
+    /// How many of Fletcher's requests wait for that or run.
+    asked: AtomicU64,
+    /// We're stopping, and take no more of them (tell.rs, `takes`).
+    closed: AtomicBool,
 }
 
 fn parse<T: DeserializeOwned>(data: Value) -> Result<T, String> {
@@ -155,7 +223,7 @@ fn kind_of(k: &str) -> Option<(ChannelKind, bool)> {
 }
 
 impl Bridge {
-    pub fn new(client: Client, store: Store, out: mpsc::UnboundedSender<String>, outbox: PathBuf) -> Result<Bridge, String> {
+    pub fn new(client: Client, store: Store, out: mpsc::UnboundedSender<String>, outbox: PathBuf, uploads: Option<Arc<Uploader>>) -> Result<Bridge, String> {
         std::fs::create_dir_all(&outbox).map_err(e2s)?;
         // Files Fletcher never took (it was down): gone after a day.
         if let Ok(dir) = std::fs::read_dir(&outbox) {
@@ -175,13 +243,21 @@ impl Bridge {
             out,
             next_id: AtomicU64::new(0),
             waiting: Mutex::new(HashMap::new()),
+            sending_videos: Default::default(),
             outbox,
+            uploads,
+            one_file: Default::default(),
+            more_later: Default::default(),
             persona_at: tokio::sync::Mutex::new(None),
+            told: Default::default(),
             emoji: Mutex::new(emoji),
             emoji_lock: tokio::sync::Mutex::new(()),
             codes: Mutex::new(attach::Codes::default()),
             attach_ok: Mutex::new(attach_ok),
+            compared: Mutex::new(HashSet::new()),
             turn: tokio::sync::Mutex::new(()),
+            asked: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -244,6 +320,7 @@ impl Bridge {
             "ping" => Ok(json!({})),
             "status" => self.status(),
             "mirror" => self.mirror(parse(data)?).await,
+            "roles" => self.roles(parse(data)?).await,
             "post" => self.post(parse(data)?).await,
             "edit" => self.edit(parse(data)?).await,
             "delete" => self.delete(parse(data)?).await,
@@ -251,6 +328,9 @@ impl Bridge {
             "persona" => self.persona(parse(data)?).await,
             "emoji_sync" => self.emoji_sync(parse(data)?).await,
             "history" => self.history(parse(data)?).await,
+            "file" => self.file(parse(data)?).await,
+            "card_video" => self.card_video(parse(data)?).await,
+            "files" => self.files(parse(data)?),
             "unmirror" => self.unmirror(parse(data)?).await,
             _ => Err(format!("unknown op {op:?}")),
         }
@@ -258,6 +338,7 @@ impl Bridge {
 
     fn status(&self) -> Result<Value, String> {
         let st = self.state();
+        let no_room = self.no_room().map(|d| d.as_secs());
         let guilds: Vec<Value> = st
             .guilds
             .iter()
@@ -283,6 +364,10 @@ impl Bridge {
                     "invite": link,
                     "attached": g.attached,
                     "emoji": self.emoji_counts(*gid),
+                    // Seconds until Signal takes a file again.
+                    "no_room": no_room,
+                    "roles": m.as_ref().map(|m| g.roles.made.values().filter(|r| m.role(&r.id).is_some()).count()),
+                    "administrator": m.as_ref().and_then(|m| roles::without_administrator(m, &self.client.me(), g)),
                 })
             })
             .collect();
@@ -360,6 +445,7 @@ impl Bridge {
     async fn attach(&self, m: Mirror, server: ServerId) -> Result<Value, String> {
         let me = self.client.me();
         let mut st = self.state();
+        let left = st.left.get(&m.guild.id).filter(|g| g.server == server).cloned();
         let mut gs = match st.guilds.get(&m.guild.id) {
             Some(g) if g.attached => g.clone(),
             _ => GuildState {
@@ -369,9 +455,11 @@ impl Bridge {
                 categories: Default::default(),
                 channels: Default::default(),
                 threads: Default::default(),
+                unnamed: Default::default(),
                 personas: Default::default(),
                 attached: true,
                 made_categories: Default::default(),
+                roles: left.as_ref().map(|g| g.roles.clone()).unwrap_or_default(),
             },
         };
         let man = self.client.manifest(&gs.server).filter(|x| x.is_member(&me)).ok_or("The bridge's account isn't in that sigcord server any more.")?;
@@ -395,6 +483,11 @@ impl Bridge {
             ok.remove(&m.guild.id);
             self.store.save_attach_ok(&ok)?;
         }
+        // What isn't for everyone on Discord is closed here, but for admins
+        // and the bridge, until `roles` says whom to let in.
+        let closed = if m.create && m.channels.iter().any(|c| c.private) { self.closed(m.guild.id).await? } else { None };
+        st = self.state();
+        gs.roles = st.guilds.get(&m.guild.id).map(|g| g.roles.clone()).unwrap_or_default();
         let man = self.client.manifest(&gs.server).ok_or("server gone")?;
 
         // Where each Discord channel goes. A group goes to one Discord
@@ -416,7 +509,7 @@ impl Bridge {
             let Some((kind, forum)) = kind_of(&c.kind) else { continue };
             let known = gs.channels.get(&c.id).map(|x| x.id.clone());
             let taken = |g: &GroupId| others.contains(g) || claimed.contains(g);
-            let s = attach::Server { m: &man, me: &me, groups: &groups, taken: &taken, create: m.create, may_make: rights.channels };
+            let s = attach::Server { m: &man, me: &me, groups: &groups, taken: &taken, create: m.create, may_make: rights.channels, reads_closed: closed.is_some() };
             match attach::place(&s, c, kind, forum, known.as_ref()) {
                 attach::Placement::Existing(id) => {
                     if let Some(ch) = man.channel(&id) {
@@ -429,6 +522,7 @@ impl Bridge {
                 }
                 attach::Placement::New(name) => wanted.push((c, kind, forum, name)),
                 attach::Placement::Skip(why) => skipped.push(json!({"id": id_str(c.id), "name": c.name, "why": why})),
+                attach::Placement::Needs(what, why) => skipped.push(json!({"id": id_str(c.id), "name": c.name, "why": why, "needs": what})),
             }
         }
 
@@ -457,7 +551,7 @@ impl Bridge {
                     position: c.position,
                     kind: *kind,
                     forum: *forum,
-                    private: c.private,
+                    visibility: if c.private { closed.clone().unwrap_or(Visibility::Roles(Default::default())) } else { Visibility::Everyone },
                     age_restricted: c.nsfw,
                 });
             }
@@ -485,17 +579,27 @@ impl Bridge {
         let all = found.into_iter().map(|(k, id)| (k, id, false)).chain(made.into_iter().map(|(k, id)| (k, id, true)));
         for (k, id, new) in all {
             let group = man.channel(&id).ok_or("a bridged channel is missing")?.group.id;
-            let prev = gs.channels.get(&k).cloned();
+            // One it made before it was detached is its still.
+            let before = || left.as_ref().and_then(|g| g.channels.values().find(|c| c.id == id && !c.attached));
+            let prev = gs.channels.get(&k).or_else(before).cloned();
             let since = prev.as_ref().filter(|p| !p.off).map(|p| p.since).unwrap_or(now);
             // Ours if the bridge made it, now or before.
             let attached = if new { false } else { prev.as_ref().is_none_or(|p| p.attached || p.id != id) };
-            gs.channels.insert(k, ChannelState { id: id.clone(), group, since, copying: prev.as_ref().is_some_and(|p| p.copying), copied: prev.map_or(0, |p| p.copied), off: false, attached });
+            let (readers, setting) = match &prev {
+                _ if new => (man.channel(&id).map(|c| c.visibility.clone()), None),
+                Some(p) if p.id == id => (p.readers.clone(), p.setting.clone()),
+                _ => (None, None),
+            };
+            gs.channels.insert(k, ChannelState { id: id.clone(), group, since, copying: prev.as_ref().is_some_and(|p| p.copying), told_at: prev.as_ref().map_or(0, |p| p.told_at), told: prev.as_ref().is_some_and(|p| p.told), round: prev.as_ref().map_or(0, |p| p.round), copied: prev.map_or(0, |p| p.copied), off: false, attached, readers, setting });
             out.insert(id_str(k), json!({"channel": id.0, "group": group.to_base64(), "since": since, "made": !attached}));
         }
         let server = gs.server.clone();
         st = self.state();
+        st.left.remove(&m.guild.id);
         st.guilds.insert(m.guild.id, gs);
         self.save(st)?;
+        self.uncompare(&m);
+        self.say_channels(&server).await;
         // Its own link, if its admins have one on; never changed.
         let invite = (!man.invites.is_off()).then(|| self.client.group_info(&man.control_group.id)).flatten().and_then(|i| i.invite_link).map(|l| l.url);
         Ok(json!({"server": server.0, "name": man.name, "attached": true, "invite": invite, "channels": out, "skipped": skipped, "missing": rights.missing()}))
@@ -519,9 +623,11 @@ impl Bridge {
                     categories: Default::default(),
                     channels: Default::default(),
                     threads: Default::default(),
+                    unnamed: Default::default(),
                     personas: Default::default(),
                     attached: false,
                     made_categories: Default::default(),
+                    roles: Default::default(),
                 };
                 // Saved at once: a failure below must not make a second server.
                 st.guilds.insert(m.guild.id, g.clone());
@@ -545,12 +651,30 @@ impl Bridge {
             cat_index.insert(c.id, cats.len());
             cats.push(LayoutCategory { id, name: c.name.clone(), position: c.position, keep: false });
         }
+        let closed = self.closed(m.guild.id).await?.unwrap_or(Visibility::Roles(Default::default()));
+        st = self.state();
+        gs.roles = st.guilds.get(&m.guild.id).map(|g| g.roles.clone()).unwrap_or_default();
+        let man = self.client.manifest(&server).ok_or("server gone")?;
         let mut chans = vec![];
         let mut keys = vec![];
         for c in &m.channels {
             let Some((kind, forum)) = kind_of(&c.kind) else { continue };
             let known = gs.channels.get(&c.id).map(|x| x.id.clone()).filter(|id| man.channel(id).is_some());
             let id = known.or_else(|| if kind == ChannelKind::Text && !forum { gs.spare_channel.take() } else { None });
+            // One it has already is narrowed here if need be, and opened by
+            // `roles`, if at all.
+            let cs = gs.channels.get_mut(&c.id);
+            let now = id.as_ref().and_then(|id| man.channel(id)).map(|ch| &ch.visibility);
+            let theirs = cs.as_ref().zip(now).is_some_and(|(cs, now)| roles::by_hand(&man, cs, now));
+            let visibility = match now {
+                Some(now) if theirs => now.clone(),
+                Some(now) if c.private && *now != Visibility::Everyone => now.clone(),
+                _ if c.private => closed.clone(),
+                _ => Visibility::Everyone,
+            };
+            if let Some(cs) = cs.filter(|_| !theirs) {
+                cs.setting = Some(visibility.clone());
+            }
             chans.push(LayoutChannel {
                 id,
                 name: c.name.clone(),
@@ -559,11 +683,19 @@ impl Bridge {
                 position: c.position,
                 kind,
                 forum,
-                private: c.private,
+                visibility,
                 age_restricted: c.nsfw,
             });
             keys.push(c.id);
         }
+        // Noted before it's done: cut off in between, it mustn't look like
+        // somebody's choice (`by_hand`).
+        if let Some(g) = st.guilds.get_mut(&m.guild.id) {
+            for (k, c) in g.channels.iter_mut() {
+                c.setting = gs.channels.get(k).and_then(|x| x.setting.clone());
+            }
+        }
+        self.save(st.clone())?;
         let (cat_ids, chan_ids) = self.client.bridge_layout(&server, cats, chans).await.map_err(e2s)?;
         for (c, id) in m.categories.iter().zip(cat_ids) {
             gs.categories.insert(c.id, id);
@@ -572,12 +704,17 @@ impl Bridge {
         let now = now_ms();
         let mut out = serde_json::Map::new();
         for (k, id) in keys.iter().zip(chan_ids) {
-            let group = man.channel(&id).ok_or("a mirrored channel is missing")?.group.id;
+            let ch = man.channel(&id).ok_or("a mirrored channel is missing")?;
+            let group = ch.group.id;
             let prev = gs.channels.get(k).cloned();
+            let readers = match &prev {
+                Some(p) if p.id == id && p.setting.is_none() => p.readers.clone(),
+                _ => Some(ch.visibility.clone()),
+            };
             // Bridged again after a break: what was said meanwhile can be
             // copied in (what was bridged before is known, and skipped).
             let since = prev.as_ref().filter(|p| !p.off).map(|p| p.since).unwrap_or(now);
-            gs.channels.insert(*k, ChannelState { id: id.clone(), group, since, copying: prev.as_ref().is_some_and(|p| p.copying), copied: prev.map_or(0, |p| p.copied), off: false, attached: false });
+            gs.channels.insert(*k, ChannelState { id: id.clone(), group, since, copying: prev.as_ref().is_some_and(|p| p.copying), told_at: prev.as_ref().map_or(0, |p| p.told_at), told: prev.as_ref().is_some_and(|p| p.told), round: prev.as_ref().map_or(0, |p| p.round), copied: prev.map_or(0, |p| p.copied), off: false, attached: false, readers, setting: None });
             out.insert(id_str(*k), json!({"channel": id.0, "group": group.to_base64(), "since": since, "made": true}));
         }
         // What the server was made with and nothing took over: a mirror of
@@ -594,6 +731,8 @@ impl Bridge {
         }
         st.guilds.insert(m.guild.id, gs);
         self.save(st)?;
+        self.uncompare(&m);
+        self.say_channels(&server).await;
 
         let mut invite = self.client.bridge_invite(&server, m.invite).await.map_err(e2s)?;
         let start = Instant::now();
@@ -602,6 +741,13 @@ impl Bridge {
             invite = self.client.bridge_invite(&server, false).await.map_err(e2s)?;
         }
         Ok(json!({"server": server.0, "invite": invite, "channels": out}))
+    }
+
+    /// Bridged, maybe after a while of not being: who reads these has to be
+    /// compared before anything private goes in.
+    fn uncompare(&self, m: &Mirror) {
+        let mut c = self.compared.lock().unwrap();
+        c.retain(|id| !m.channels.iter().any(|x| x.id == *id));
     }
 
     /// Make a Discord thread a sigcord thread on `root`, dated as on
@@ -614,7 +760,37 @@ impl Bridge {
         let gs = st.guilds.get_mut(&guild).ok_or("guild gone")?;
         let root_author = (root.author != self.client.me()).then(|| root.author.clone());
         gs.threads.insert(t.id, ThreadState { channel, id: ids[0].clone(), root: root.sent_at, root_author });
+        gs.unnamed.remove(&t.id);
         self.save(st)
+    }
+
+    /// Add a channel's copied threads to the server, as many at a time as go
+    /// in one change; fewer only once they're `all` there. One that stops
+    /// halfway is safe to do again: a root has one thread.
+    async fn name_threads(&self, guild: u64, channel: u64, all: bool) -> Result<(), String> {
+        let me = self.client.me();
+        loop {
+            let st = self.state();
+            let gs = st.guilds.get(&guild).ok_or("guild gone")?;
+            let group = gs.channels.get(&channel).ok_or("channel gone")?.group;
+            let some: Vec<(u64, Unnamed)> = gs.unnamed.iter().filter(|(_, t)| t.channel == channel).take(THREADS_AT_ONCE).map(|(id, t)| (*id, t.clone())).collect();
+            if some.is_empty() || (!all && some.len() < THREADS_AT_ONCE) {
+                return Ok(());
+            }
+            let layout = some.iter().map(|(id, t)| LayoutThread {
+                root: MessageRef { group, author: t.root_author.clone().unwrap_or(me.clone()), sent_at: t.root },
+                name: t.name.clone(),
+                created_at: snowflake_ms(*id).min(t.root),
+            });
+            let ids = self.client.bridge_threads(&gs.server, layout.collect()).await.map_err(e2s)?;
+            let mut st = self.state();
+            let gs = st.guilds.get_mut(&guild).ok_or("guild gone")?;
+            for ((discord, t), id) in some.into_iter().zip(ids) {
+                gs.unnamed.remove(&discord);
+                gs.threads.insert(discord, ThreadState { channel, id, root: t.root, root_author: t.root_author });
+            }
+            self.save(st)?;
+        }
     }
 
     /// The sigcord thread a Discord thread is, made if need be, for a live
@@ -643,6 +819,9 @@ impl Bridge {
         }
         let me = self.client.me();
         let st = self.state();
+        if let Some(wait) = self.gate(&st, p.channel, p.private)?.answer() {
+            return Ok(wait);
+        }
         let (guild, gs, cs) = st.channel(p.channel).ok_or("that channel isn't bridged")?;
         let group = cs.group;
         // A forum post's first message has the thread's id: it's the root.
@@ -655,11 +834,27 @@ impl Bridge {
             Some(pl) if !pl.deleted && pl.group == group => Some(pl.target(&me)),
             _ => root,
         };
-        let text = with_links(&self.text_in(Some(guild), &p.content), &p.links);
+        let content = self.text_in(Some(guild), &p.content);
         let files = p.files.iter().map(|f| f.path.clone()).collect();
-        let at = self.client.bridge_post(&group, &p.author.name, &text, files, quote.as_ref()).await.map_err(e2s)?;
+        let card = p.card.filter(|_| p.files.is_empty()).map(BridgeCard::from);
+        let mut text = with_links(&content, &p.links);
+        let mut sent = self.client.bridge_post_card(&group, &p.author.name, &text, files, quote.as_ref(), card.as_ref()).await;
+        let as_words = sent.as_ref().is_err_and(refused::refused);
+        if let Some(e) = sent.as_ref().err().filter(|_| as_words) {
+            tracing::warn!("bridge: a post goes as words with a link: {e}");
+            let url = refused::on_discord(guild, p.thread.as_ref().map_or(p.channel, |t| t.id), p.id);
+            text = refused::words_only(&p.author.name, &content, &p.links, &p.files, url);
+            sent = self.client.bridge_post_card(&group, &p.author.name, &text, vec![], quote.as_ref(), card.as_ref()).await;
+        }
+        let at = sent.map_err(e2s)?;
         let placed = Placed { group, author: None, sent_at: at, channel: p.channel, thread: p.thread.as_ref().map(|t| t.id), copied: false, deleted: false };
         self.store.put(&[(p.id, placed)])?;
+        self.keep_card(p.id, card.as_ref(), &text)?;
+        // The post is out, whatever becomes of this.
+        let files = if as_words { &[][..] } else { &p.files };
+        if let Err(e) = self.ours_later(&MessageRef { group, author: me.clone(), sent_at: at }, p.id, files) {
+            tracing::warn!("bridge: a post's files won't be there for who joins later: {e}");
+        }
         if let Some(t) = starts {
             self.add_thread(guild, p.channel, &MessageRef { group, author: me, sent_at: at }, t).await?;
         }
@@ -672,8 +867,24 @@ impl Bridge {
         if p.author.is_some() || p.deleted {
             return Ok(json!({"skipped": "not ours to edit"}));
         }
-        let text = with_links(&self.text_in(self.state().guild_of(p.channel), &e.content), &e.links);
-        self.client.bridge_edit(&p.group, p.sent_at, &e.author.name, &text).await.map_err(e2s)?;
+        if let Some(wait) = self.gate(&self.state(), p.channel, e.private)?.answer() {
+            return Ok(wait);
+        }
+        let links = if p.copied && !e.files.is_empty() { self.files_on(e.id, &e.files)?.1 } else { e.links };
+        let guild = self.state().guild_of(p.channel);
+        let card = e.card.filter(|_| !p.copied).map(BridgeCard::from);
+        let content = self.text_in(guild, e.in_words.as_deref().filter(|_| p.copied).unwrap_or(&e.content));
+        let mut text = with_links(&content, &links);
+        self.video_goes(e.id, &p, card.as_ref().filter(|c| c.fits(&text)).map(|c| c.url.as_str())).await?;
+        let mut sent = self.client.bridge_edit_card(&p.group, p.sent_at, &e.author.name, &text, card.as_ref()).await;
+        if let (Some(why), Some(guild)) = (sent.as_ref().err().filter(|e| refused::refused(e)), guild) {
+            tracing::warn!("bridge: an edit goes cut short, with a link: {why}");
+            text = refused::words_only(&e.author.name, &content, &links, &[], refused::on_discord(guild, p.thread.unwrap_or(p.channel), e.id));
+            self.video_goes(e.id, &p, card.as_ref().filter(|c| c.fits(&text)).map(|c| c.url.as_str())).await?;
+            sent = self.client.bridge_edit_card(&p.group, p.sent_at, &e.author.name, &text, card.as_ref()).await;
+        }
+        sent.map_err(e2s)?;
+        self.keep_card(e.id, card.as_ref(), &text)?;
         Ok(json!({}))
     }
 
@@ -685,7 +896,12 @@ impl Bridge {
         let st = self.state();
         let attached = st.guild_of(p.channel).and_then(|g| st.guilds.get(&g)).is_some_and(|g| g.attached);
         let r = match &p.author {
-            None => self.client.delete_message(&p.group, p.sent_at).await,
+            None => {
+                if let Err(e) = self.video_goes(d.id, &p, None).await {
+                    tracing::warn!("bridge: a card's video stays: {e}");
+                }
+                self.client.delete_message(&p.group, p.sent_at).await
+            }
             // In a server the bridge was let into, its members' messages
             // are its admins' to take down, not Discord's.
             Some(_) if attached => {
@@ -706,7 +922,11 @@ impl Bridge {
             },
         };
         p.deleted = true;
-        self.store.put(&[(d.id, p)])?;
+        self.store.put(&[(d.id, p.clone())])?;
+        // One that arrived meanwhile.
+        if p.author.is_none() {
+            self.video_goes(d.id, &p, None).await?;
+        }
         r.map(|_| json!({})).map_err(e2s)
     }
 
@@ -732,8 +952,7 @@ impl Bridge {
     }
 
     async fn persona(&self, p: Persona) -> Result<Value, String> {
-        let mut st = self.state();
-        let gs = st.guilds.get_mut(&p.guild).ok_or("that guild isn't bridged")?;
+        let server = self.state().guilds.get(&p.guild).ok_or("that guild isn't bridged")?.server.clone();
         {
             let mut last = self.persona_at.lock().await;
             if let Some(wait) = last.and_then(|t| PERSONA_GAP.checked_sub(t.elapsed())) {
@@ -741,15 +960,30 @@ impl Bridge {
             }
             *last = Some(Instant::now());
         }
-        self.client.send_persona(&gs.server, &p.author.name, &p.path).await.map_err(e2s)?;
+        self.client.send_persona(&server, &p.author.name, &p.path).await.map_err(e2s)?;
+        // It may have waited for posts to go first, so they don't wait for it.
+        let _turn = self.turn.lock().await;
+        let mut st = self.state();
+        let gs = st.guilds.get_mut(&p.guild).ok_or("that guild isn't bridged")?;
         gs.personas.insert(p.author.name.clone(), p.author.avatar.clone().unwrap_or_default());
         self.save(st)?;
         Ok(json!({}))
     }
 
+    /// Whether a message from before its channel went live is here. What's
+    /// placed for one that starts a thread can be the line naming that, for
+    /// someone wrote in the thread before the past was copied (`live_thread`):
+    /// the message itself is still to come.
+    fn has_old(&self, id: u64) -> Result<bool, String> {
+        Ok(self.store.placed(id)?.is_some_and(|p| p.copied || p.thread != Some(id)))
+    }
+
     async fn history(&self, h: History) -> Result<Value, String> {
         let me = self.client.me();
         let st = self.state();
+        if let Some(wait) = self.gate(&st, h.channel, h.private)?.answer() {
+            return Ok(wait);
+        }
         let (guild, gs, cs) = st.channel(h.channel).ok_or("that channel isn't bridged")?;
         let (server, group, since) = (gs.server.clone(), cs.group, cs.since);
         let mut need_avatar: Vec<String> = vec![];
@@ -784,6 +1018,7 @@ impl Bridge {
         };
         let mut items = vec![];
         let mut placed = vec![];
+        let mut files = vec![];
         let mut here: HashMap<u64, (u64, String)> = HashMap::new();
         if let (Some(t), None) = (&h.thread, &root) {
             // A thread with no starter message: a line naming it, at its start.
@@ -797,7 +1032,7 @@ impl Bridge {
         }
         let mut skipped = 0;
         for it in &h.items {
-            if here.contains_key(&it.id) || self.store.placed(it.id)?.is_some() {
+            if here.contains_key(&it.id) || self.has_old(it.id)? {
                 skipped += 1;
                 continue;
             }
@@ -815,9 +1050,15 @@ impl Bridge {
                 let text = text.or_else(|| self.client.message_text(&r)).unwrap_or_default();
                 Quote { author: r.author, sent_at: r.sent_at, text, ranges: vec![] }
             });
-            let body = guild_core::bridge::body(&it.author.name, &with_links(&self.text_in(Some(guild), &it.content), &it.links));
+            let (on, mut links) = self.files_on(it.id, &it.files)?;
+            links.extend(it.links.iter().cloned());
+            let body = guild_core::bridge::body(&it.author.name, &with_links(&self.text_in(Some(guild), &it.content), &links));
             here.insert(it.id, (at, body.clone()));
-            items.push(guild_core::history::HistoryItem { author: me.clone(), sent_at: at, body, quote, edited: it.edited, ..Default::default() });
+            let attachments = on.iter().map(|k| k.attachment.clone()).collect();
+            items.push(guild_core::history::HistoryItem { author: me.clone(), sent_at: at, body, quote, attachments, edited: it.edited, ..Default::default() });
+            if !it.files.is_empty() {
+                files.push((it.id, on));
+            }
             placed.push((it.id, Placed { group, author: None, sent_at: at, channel: h.channel, thread: h.thread.as_ref().map(|t| t.id), copied: true, deleted: false }));
             if h.thread.as_ref().is_some_and(|t| t.id == it.id) {
                 root = Some(MessageRef { group, author: me.clone(), sent_at: at });
@@ -827,22 +1068,34 @@ impl Bridge {
         // On disk before they're noted as placed: a crash in between sends
         // them again, and the engine skips what it has.
         self.client.save_now();
+        self.keep_seals(files.iter().flat_map(|(_, on)| on));
+        self.store.set_files(&files)?;
         self.store.put(&placed)?;
 
-        if let (Some(t), None, Some(r)) = (&h.thread, &known_thread, &root) {
-            self.add_thread(guild, h.channel, r, t).await?;
-        }
         let mut st = self.state();
-        let cs = st.guilds.get_mut(&guild).and_then(|g| g.channels.get_mut(&h.channel)).ok_or("channel gone")?;
+        let gs = st.guilds.get_mut(&guild).ok_or("guild gone")?;
+        if let (Some(t), None, Some(r)) = (&h.thread, &known_thread, root) {
+            let root_author = (r.author != me).then_some(r.author);
+            gs.unnamed.insert(t.id, Unnamed { channel: h.channel, name: t.name.clone(), root: r.sent_at, root_author });
+        }
+        let cs = gs.channels.get_mut(&h.channel).ok_or("channel gone")?;
         cs.copied += added as u64;
-        cs.copying = !h.done;
-        let copied = cs.copied;
+        cs.copying = true;
+        // Nobody has been told of these. Kept, as the copy may be cut off.
+        cs.told &= placed.is_empty();
+        let news = cs.copied > 0 && !cs.told;
         self.save(st)?;
+        self.name_threads(guild, h.channel, h.done).await?;
+        if h.done {
+            let mut st = self.state();
+            st.guilds.get_mut(&guild).and_then(|g| g.channels.get_mut(&h.channel)).ok_or("channel gone")?.copying = false;
+            self.save(st)?;
+        }
         if h.done && self.client.history_hold(&group).is_some() {
             self.client.set_history_hold(&group, None);
             self.client.save_now();
-            if copied > 0 {
-                self.client.announce_history(&server, vec![group]).await.map_err(e2s)?;
+            if news {
+                self.tell(&server, vec![group]).await?;
             }
         }
         Ok(json!({"added": added, "skipped": skipped, "need_avatar": need_avatar}))
@@ -858,7 +1111,8 @@ impl Bridge {
         let mut st = self.state();
         let whole = u.channels.is_empty();
         let Some(gs) = st.guilds.get_mut(&u.guild) else { return Ok(json!({"channels": 0, "made": [], "detached": false})) };
-        let man = self.client.manifest(&gs.server);
+        let server = gs.server.clone();
+        let man = self.client.manifest(&server);
         let mut groups = vec![];
         let mut made = vec![];
         for (k, c) in gs.channels.iter_mut() {
@@ -873,13 +1127,18 @@ impl Bridge {
         }
         let detached = gs.attached && whole;
         if detached {
-            st.guilds.remove(&u.guild);
+            if let Some(g) = st.guilds.remove(&u.guild).filter(|g| man.is_some() && g.channels.values().any(|c| !c.attached)) {
+                st.left.insert(u.guild, g);
+            }
             let mut ok = self.attach_ok.lock().unwrap();
             if ok.remove(&u.guild).is_some() {
                 self.store.save_attach_ok(&ok)?;
             }
         }
         self.save(st)?;
+        if man.is_some() && !groups.is_empty() {
+            self.say_channels(&server).await;
+        }
         for g in &groups {
             self.client.set_history_hold(g, None);
             if let Err(e) = self.client.bridge_post(g, "Discord", "This channel is no longer bridged to Discord.", vec![], None).await {
@@ -919,6 +1178,9 @@ impl Bridge {
                 if meta.timer().is_some() || meta.view_once {
                     return Ok(());
                 }
+                if edit_of.is_none() && self.is_card_video(&MessageRef { group, author: author.clone(), sent_at }, &body, quote.as_ref(), &attachments) {
+                    return Ok(());
+                }
                 let text = guild_core::rich::plain(&body, &meta.ranges, &|a: &Aci| self.client.name_in(&group, a));
                 let mut text = self.text_out(guild, &text);
                 if let Some(orig) = edit_of {
@@ -939,28 +1201,7 @@ impl Bridge {
                         (text, discord_sticker) = (t, d);
                     }
                 }
-                let mut files = vec![];
-                for a in &attachments {
-                    match self.client.attachment_unkept(&a.id).await {
-                        Ok(bytes) => {
-                            // From an app that left its place in it, say:
-                            // Discord doesn't get that (guild_core::clean_media).
-                            let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || guild_core::clean_media::clean(bytes)).await else {
-                                tracing::warn!("bridge: left out a damaged attachment");
-                                continue;
-                            };
-                            let name = name_out(a);
-                            let path = self.outbox.join(format!("{}-{name}", uuid::Uuid::new_v4().simple()));
-                            // One file that can't be written mustn't lose the message.
-                            if let Err(e) = std::fs::write(&path, &bytes) {
-                                tracing::warn!("bridge: couldn't save an attachment: {e}");
-                                continue;
-                            }
-                            files.push(FileOut { path: path.to_string_lossy().into_owned(), filename: name, content_type: a.content_type.clone(), size: bytes.len() as u64 });
-                        }
-                        Err(e) => tracing::warn!("bridge: couldn't fetch an attachment: {e}"),
-                    }
-                }
+                let out = self.files_out(&attachments).await;
                 let (reply_to, thread) = match &quote {
                     Some(q) => {
                         let who = (q.author != me).then_some(&q.author);
@@ -979,23 +1220,29 @@ impl Bridge {
                     "thread": thread.map(id_str),
                     "author": {"aci": author.0, "name": self.client.name_in(&group, &author)},
                     "content": text,
-                    "files": files,
+                    "files": out.files,
                     "reply_to": reply_to.map(id_str),
                     "sent_at": sent_at,
                 });
                 if let Some(d) = discord_sticker {
                     data["sticker"] = d;
                 }
+                if !out.missing.is_empty() {
+                    data["missing"] = json!(out.missing);
+                }
                 let answer = self.ask("message", data, ANSWER_WAIT).await;
                 let id = answer.as_ref().ok().and_then(|v| v.get("id")).and_then(|i| match i {
                     Value::String(s) => s.parse().ok(),
                     v => v.as_u64(),
                 });
+                let ids: Vec<u64> = answer.as_ref().ok().and_then(|v| v["files"].as_array()).map_or(vec![], |l| l.iter().filter_map(|i| i.as_str()?.parse().ok()).collect());
+                let at = MessageRef { group, author: author.clone(), sent_at };
                 match (id, answer) {
                     (Some(id), _) => self.store.put(&[(id, Placed { group, author: Some(author), sent_at, channel, thread, copied: false, deleted: false })])?,
                     (None, Err(e)) => tracing::warn!("bridge: Fletcher didn't post a message: {e}"),
                     (None, Ok(_)) => {}
                 }
+                self.theirs_later(at, id, out.at.iter().map(|i| (*i, &attachments[*i])).collect(), &ids)?;
             }
             BackendEvent::Delete { group, author, target_sent_at } => {
                 if author != me {
@@ -1075,17 +1322,28 @@ pub async fn run(bridge: std::sync::Arc<Bridge>, mut out: mpsc::UnboundedReceive
             }
         }
     });
-    bridge.emit("ready", json!({"aci": bridge.client.me().0}));
+    bridge.give_files();
+    bridge.emit("ready", bridge.hello().await);
     let b = bridge.clone();
     tokio::spawn(async move { b.events(events).await });
-    // Requests run one at a time, in order, an emoji sync beside them;
-    // answers to ours don't wait.
+    let b = bridge.clone();
+    tokio::spawn(async move { b.upload_later().await });
+    let b = bridge.clone();
+    tokio::spawn(async move { b.tell_again().await });
+    // Requests run one at a time, in order, an emoji sync, a file and an
+    // author's picture beside them; answers to ours don't wait.
     let (tx, mut rx) = mpsc::unbounded_channel::<(Option<u64>, String, Value)>();
     let b = bridge.clone();
     tokio::spawn(async move {
+        {
+            let _turn = b.turn.lock().await;
+            b.say_all_channels().await;
+        }
         while let Some((id, op, data)) = rx.recv().await {
-            // A sync may upload packs for minutes: posts don't wait for it.
-            if op == "emoji_sync" {
+            // A sync may upload packs for minutes, and a file or a picture
+            // waits its turn on Signal's servers: posts don't wait for them.
+            if matches!(op.as_str(), "emoji_sync" | "file" | "persona" | "card_video") {
+                b.asked.fetch_sub(1, Ordering::SeqCst);
                 let b = b.clone();
                 tokio::spawn(async move {
                     let r = b.handle(&op, data).await;
@@ -1098,6 +1356,7 @@ pub async fn run(bridge: std::sync::Arc<Bridge>, mut out: mpsc::UnboundedReceive
                 b.handle(&op, data).await
             };
             b.reply(id, &op, r);
+            b.asked.fetch_sub(1, Ordering::SeqCst);
         }
     });
     let mut lines = stdin_lines();
@@ -1109,7 +1368,9 @@ pub async fn run(bridge: std::sync::Arc<Bridge>, mut out: mpsc::UnboundedReceive
         match parse_line(&line) {
             Ok(Line::Answer { re, result }) => bridge.answered(re, result),
             Ok(Line::Request { id, op, data }) => {
-                let _ = tx.send((id, op, data));
+                if bridge.takes() {
+                    let _ = tx.send((id, op, data));
+                }
             }
             Err(e) => tracing::warn!("bridge: unreadable line from Fletcher: {e}"),
         }

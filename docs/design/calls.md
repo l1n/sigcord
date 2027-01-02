@@ -296,6 +296,22 @@ Unlocked, a tap on the ring or the call's notification opens the app as
 before, and the app in front closes the lock-screen one. iOS wakes only
 Signal's own app for calls, so ours rings only while it's open.
 
+**The call screen goes with its call.** The phone app's call screen, and a
+group's ring over everything, are up only while the call state has
+something for them (`CallRoute`, call_route.dart): the route itself asks,
+from the moment it's pushed, each time the calls change. The screen used to,
+from its first frame; but the service keeps the app running in the
+background, where a ring still pushes the screen and no frame is drawn. So a
+call that rang and ended there, its last words already over, opened with
+the app on a call with nobody: "Someone", no status, and an End with nothing
+to end. The same way a call core refused, or a call link that couldn't be
+looked up, left one open: now there's no screen until there's a call. It
+takes itself away, never the sheet or menu that's over it, and fades out as
+it last was. A missed call is still said where it always was: its line in
+the chat, and its notification. And Answer on a group's ring is for that
+ring only: one over before its screen was drawn once left the Answer
+waiting, and a later ring was joined with nobody asked.
+
 **Soundboard.** Signal has no soundboard, so a sound is a group-call
 reaction whose value is the sound's emoji. Our apps play the sound;
 Signal's show the emoji. Core synthesizes the seven sounds (sine waves,

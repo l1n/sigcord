@@ -195,7 +195,7 @@ impl GuildApp {
                     .rounded(px(4.))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("ellipsis", px(16.)).text_color(t::muted()))
-                    .says(crate::says::of(guild_core::spoken::words().menu, &row.name))
+                    .says(guild_core::spoken::does(guild_core::spoken::Does::OpenMenu, &row.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if let Some(s) = this.stories.open.as_mut() {

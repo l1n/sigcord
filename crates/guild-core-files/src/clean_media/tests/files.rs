@@ -82,7 +82,7 @@ fn stopped_or_damaged_leaves_nothing() {
     assert!(!spare(&d).exists());
     // Nowhere to write the copy: it doesn't go, and says why.
     let e = ready(&path, false, &|| path.join("not a folder"), &Vault::plain(), &no_halt).unwrap_err();
-    assert!(e.to_string().starts_with(NO_COPY), "{e}");
+    assert!(e.to_string().starts_with(NO_COPY.text()), "{e}");
     let gone = ready(&d.0.join("gone"), false, &|| spare(&d), &Vault::plain(), &no_halt).unwrap_err();
     assert!(matches!(gone, Trouble::Io(e) if e.kind() == io::ErrorKind::NotFound));
 }

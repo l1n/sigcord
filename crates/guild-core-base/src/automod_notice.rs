@@ -3,29 +3,29 @@
 //! blocks 3 words and blocks suspected spam."); the computer saved
 //! silently.
 
+use crate::{tr, tr_n};
+
 /// The notice after saving AutoMod's settings: the preset word lists on
 /// (`lists`), our own blocked words (`words`), the spam rule and the
 /// mention limit, in one sentence, or that AutoMod is off.
 pub fn saved(lists: usize, words: usize, spam: bool, mention_limit: Option<u32>) -> String {
-    let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
-    let mut parts = Vec::new();
+    let mut does = vec![];
     if lists > 0 {
-        parts.push(format!("uses {}", n(lists, "word list", "word lists")));
+        does.push(tr_n!(lists, "uses 1 word list", "uses {lists} word lists", in "what AutoMod does, in a list after its name"));
     }
     if words > 0 {
-        parts.push(format!("blocks {}", n(words, "word", "words")));
+        does.push(tr_n!(words, "blocks 1 word", "blocks {words} words", in "what AutoMod does, in a list after its name"));
     }
     if spam {
-        parts.push("blocks suspected spam".to_string());
+        does.push(tr!("blocks suspected spam", in "what AutoMod does, in a list after its name").into());
     }
-    if let Some(m) = mention_limit {
-        parts.push(format!("allows {} a message", n(m as usize, "mention", "mentions")));
+    if let Some(n) = mention_limit {
+        does.push(tr_n!(n, "allows 1 mention a message", "allows {n} mentions a message", in "what AutoMod does, in a list after its name"));
     }
-    match parts.split_last() {
-        None => "AutoMod is off.".into(),
-        Some((last, [])) => format!("AutoMod {last}."),
-        Some((last, rest)) => format!("AutoMod {} and {last}.", rest.join(", ")),
+    if does.is_empty() {
+        return tr!("AutoMod is off.").into();
     }
+    tr!("AutoMod {does}.", in "what it does, in a list: AutoMod uses 1 word list, blocks 3 words and blocks suspected spam.", does = crate::lang::list(&does))
 }
 
 #[cfg(test)]

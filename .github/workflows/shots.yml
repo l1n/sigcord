@@ -1,0 +1,63 @@
+# ./dev ci shots: the desktop's pictures, drawn on the demo by one of GitHub's
+# runners (docs/design/ci.md, Pictures). Makes ci-shots/* branches, and says
+# which states in the commit's message. The repository is public, and so are
+# the pictures, for the day they're kept: the demo's made-up people only.
+name: Shots
+
+on:
+  push:
+    branches: ["ci-shots/**"]
+
+# Reading the code is all a run can do. It's given no secrets either.
+permissions:
+  contents: read
+
+concurrency:
+  group: shots-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+# As in tests.yml: the cache's name goes by these too.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "false"
+  CARGO_NET_RETRY: "5"
+  CARGO_TERM_COLOR: never
+  SG_NO_NIX: "1"
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: key
+        run: scripts/ci-setup.sh key desktop
+      # The tests' own cache, only read.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ steps.key.outputs.key }}
+      - run: scripts/ci-setup.sh desktop
+      - run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+        working-directory: apps/desktop
+      - run: python3 -I scripts/ci_shots.py "$RUNNER_TEMP/shots"
+      # Those that were drawn, if some weren't.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots/*.png
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: ignore

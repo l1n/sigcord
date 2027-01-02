@@ -11,11 +11,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::button_words::{CANCEL, DONE};
+use guild_core::server_words::webhooks as words;
 use guild_core::views::{WebhookHostView, WebhookView};
 use guild_core::{Aci, ChannelId, ServerId};
-
-/// What to tell a server with no webhook hosts.
-pub const NO_HOSTS: &str = "Run guild-admind with --webhooks on an always-on machine to host webhooks";
 
 /// `{base_url}/api/webhooks/{id}/{token}`.
 pub fn url(base_url: &str, id: &str, token: &str) -> String {
@@ -41,7 +40,7 @@ pub fn face(name: &str, size: f32) -> Div {
 
 /// Discord's small "APP" tag beside a webhook's name.
 pub fn app_tag() -> Div {
-    div().flex_none().px(px(4.)).rounded(px(3.)).bg(t::accent()).text_size(px(10.)).font_weight(FontWeight::BOLD).text_color(t::on_accent()).child("APP")
+    div().flex_none().px(px(4.)).rounded(px(3.)).bg(t::accent()).text_size(px(10.)).font_weight(FontWeight::BOLD).text_color(t::on_accent()).child(words::WORDS.tag.text())
 }
 
 /// The settings list: each webhook, where it posts, who hosts it.
@@ -68,9 +67,9 @@ pub fn list(app: &Entity<GuildApp>, sid: &ServerId, hooks: &[WebhookView], cx: &
                         .flex_col()
                         .child(div().flex().items_center().gap_1p5().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).words_line(&w.name, px(16.)).child(app_tag()))
                         // Core's words, the phone's too.
-                        .child(div().text_xs().text_color(t::muted()).words(format!("{} · {}", w.line, w.made_by))),
+                        .child(div().text_xs().text_color(t::muted()).words(guild_core::lang::facts([&w.line, &w.made_by]))),
                 )
-                .child(Button::new(("webhook-delete", i)).small().danger().label("Delete").on_click(move |_, w, cx| {
+                .child(Button::new(("webhook-delete", i)).small().danger().label(words::WORDS.delete_short.text()).on_click(move |_, w, cx| {
                     // Core's question, the phone's too.
                     let (app, sid, id) = (app.clone(), sid.clone(), id.clone());
                     crate::forms::confirm_asked(w, cx, guild_core::asks::delete_webhook_confirm(&name), None, move |_, cx| {
@@ -81,7 +80,7 @@ pub fn list(app: &Entity<GuildApp>, sid: &ServerId, hooks: &[WebhookView], cx: &
         );
     }
     if hooks.is_empty() {
-        list = list.child(div().py_4().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("webhook", px(36.)).text_color(t::faint())).words("No webhooks yet."));
+        list = list.child(div().py_4().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("webhook", px(36.)).text_color(t::faint())).words(words::WORDS.none.text()));
     }
     list
 }
@@ -107,7 +106,7 @@ pub struct NewWebhook {
 
 /// The New Webhook dialog: name, channel, host; then the URL, once.
 pub fn open_new(app: Entity<GuildApp>, sid: ServerId, channels: Vec<(ChannelId, String)>, hosts: Vec<WebhookHostView>, window: &mut Window, cx: &mut App) -> Entity<NewWebhook> {
-    let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Build Bot"));
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder(words::WORDS.name_hint.text()));
     let form = cx.new(|cx| {
         let sub = cx.subscribe(&name, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -123,17 +122,17 @@ pub fn open_new(app: Entity<GuildApp>, sid: ServerId, channels: Vec<(ChannelId, 
         let _ = &enter;
         let made = matches!(f.read(cx).step, Step::Made { .. });
         let footer = if made {
-            div().flex().justify_end().pt_3().child(Button::new("webhook-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx)))
+            div().flex().justify_end().pt_3().child(Button::new("webhook-done").primary().label(DONE.text()).on_click(|_, w, cx| w.close_dialog(cx)))
         } else {
             div()
                 .flex()
                 .justify_end()
                 .gap_2()
                 .pt_3()
-                .child(Button::new("webhook-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
-                .child(submit.on(Button::new("webhook-create").primary().label("Create Webhook"), cx))
+                .child(Button::new("webhook-cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
+                .child(submit.on(Button::new("webhook-create").primary().label(words::WORDS.create.text()), cx))
         };
-        d.title(if made { "Webhook Ready" } else { "New Webhook" }).w(px(500.)).child(f.clone()).footer(footer)
+        d.title(if made { words::WORDS.ready } else { words::WORDS.new }.text()).w(px(500.)).child(f.clone()).footer(footer)
     });
     name.update(cx, |s, cx| s.focus(window, cx));
     form
@@ -162,10 +161,9 @@ impl NewWebhook {
         cx.spawn_in(window, async move |this, cx| {
             let r = h.await;
             let _ = this.update(cx, |f, cx| {
-                f.step = match r {
-                    Ok(Ok((id, token))) => Step::Made { url: url(&host.base_url, &id, &token), copied: false },
-                    Ok(Err(e)) => Step::Editing(Some(e.to_string())),
-                    Err(e) => Step::Editing(Some(e.to_string())),
+                f.step = match crate::outcome::of(r) {
+                    Ok((id, token)) => Step::Made { url: url(&host.base_url, &id, &token), copied: false },
+                    Err(why) => Step::Editing(Some(why)),
                 };
                 cx.notify()
             });
@@ -224,7 +222,7 @@ impl NewWebhook {
 }
 
 #[track_caller]
-fn label(text: &'static str) -> Div {
+fn label(text: impl Into<SharedString>) -> Div {
     div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text)
 }
 
@@ -236,14 +234,14 @@ impl Render for NewWebhook {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().text_color(t::text()).words("Services post to this URL, the way they post to a Discord webhook (JSON with content, and optionally username)."))
+                .child(div().text_sm().text_color(t::text()).words(words::WORDS.ready_note.text()))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().min_w(px(0.)).rounded(px(4.)).bg(t::input_bg()).px_2().py_1p5().font_family(crate::theme::MONO).text_xs().text_color(t::text_strong()).words(u.clone()))
-                        .child(Button::new("webhook-copy").primary().label(if copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |f, _, _, cx| {
+                        .child(Button::new("webhook-copy").primary().label(if copied { words::WORDS.copied } else { words::WORDS.copy }.text()).on_click(cx.listener(move |f, _, _, cx| {
                             crate::copied::copy(u.clone(), crate::copied::What::WebhookUrl, cx);
                             if let Step::Made { copied, .. } = &mut f.step {
                                 *copied = true;
@@ -259,7 +257,7 @@ impl Render for NewWebhook {
                         .text_xs()
                         .text_color(t::warning())
                         .child(tw::icon("triangle-alert", px(14.)).flex_none())
-                        .child(div().flex_1().min_w(px(0.)).words("Copy it now: it won't be shown again. Anyone with it can post here, so keep it secret.")),
+                        .child(div().flex_1().min_w(px(0.)).words(words::WORDS.once.text())),
                 )
                 .into_any_element();
         }
@@ -270,19 +268,19 @@ impl Render for NewWebhook {
         let mut body = div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).words("Lets another service post into a channel, under the webhook's name. A member's always-on guild-admind receives the posts and passes them on."))
-            .child(label("NAME"))
-            .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(Input::new(&self.name).aria_label("Name").appearance(false)))
-            .child(label("CHANNEL"))
+            .child(div().text_sm().text_color(t::muted()).words(words::WORDS.about.text()))
+            .child(label(words::WORDS.name_heading.text()))
+            .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(Input::new(&self.name).aria_label(words::WORDS.name.text()).appearance(false)))
+            .child(label(words::WORDS.channel_heading.text()))
             .child(self.chips("webhook-channel", channels, self.channel, cx, |f, i| f.channel = i))
-            .child(label("HOSTED BY"));
+            .child(label(words::WORDS.host_heading.text()));
         if self.hosts.is_empty() {
-            body = body.child(div().flex().items_center().gap_2().p_2().rounded(px(6.)).bg(t::sidebar()).text_sm().text_color(t::text()).child(tw::icon("server", px(16.)).flex_none().text_color(t::muted())).child(div().flex_1().min_w(px(0.)).child(NO_HOSTS)));
+            body = body.child(div().flex().items_center().gap_2().p_2().rounded(px(6.)).bg(t::sidebar()).text_sm().text_color(t::text()).child(tw::icon("server", px(16.)).flex_none().text_color(t::muted())).child(div().flex_1().min_w(px(0.)).child(words::WORDS.no_hosts.text())));
         } else {
-            body = body.child(self.chips("webhook-host", hosts, self.host, cx, |f, i| f.host = i)).children(host_url.map(|u| div().pt_1().text_xs().text_color(t::faint()).words(format!("Posts go to {u}"))));
+            body = body.child(self.chips("webhook-host", hosts, self.host, cx, |f, i| f.host = i)).children(host_url.map(|u| div().pt_1().text_xs().text_color(t::faint()).words(words::posts_go_to(&u))));
         }
         match &self.step {
-            Step::Creating => body = body.child(div().pt_3().text_sm().text_color(t::muted()).words("Creating…")),
+            Step::Creating => body = body.child(div().pt_3().text_sm().text_color(t::muted()).words(words::WORDS.creating.text())),
             Step::Editing(Some(err)) => body = body.child(div().pt_3().text_sm().text_color(t::danger()).words(err.clone())),
             _ => {}
         }

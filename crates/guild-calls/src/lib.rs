@@ -191,6 +191,7 @@ impl Calls {
         let live: Arc<Mutex<HashMap<u64, Live>>> = Arc::default();
         let groups: Arc<Mutex<Groups>> = Arc::default();
         let me = client.me();
+        // Not translated: ours: an account always has one.
         let my_uuid = uuid_bytes(&me).ok_or_else(|| anyhow::anyhow!("our ACI isn't a UUID"))?;
         let sfu_url = opts.sfu_url.clone();
         let peeks: Arc<Mutex<HashMap<u32, _>>> = Arc::default();
@@ -249,7 +250,7 @@ impl CallControl for Calls {
     async fn place(&self, peer: &Aci) -> Result<u64, String> {
         // One call at a time.
         if self.glue.groups.lock().unwrap().in_call.is_some() {
-            return Err(guild_core::calls::words::ALREADY_IN_CALL.into());
+            return Err(guild_core::calls::words::ALREADY_IN_CALL.text().into());
         }
         let keys = self.glue.client.call_keys(peer).await.map_err(|e| e.to_string())?;
         let call = CallId::random();
@@ -347,7 +348,7 @@ impl CallControl for Calls {
             // One call at a time (a 1:1 call only ringing us doesn't count).
             let in_one = self.glue.live.lock().unwrap().values().any(Live::ours);
             if g.in_call.is_some() || in_one {
-                return Err(guild_core::calls::words::ALREADY_IN_CALL.into());
+                return Err(guild_core::calls::words::ALREADY_IN_CALL.text().into());
             }
             g.in_call = Some(group.clone());
         }
@@ -519,7 +520,7 @@ impl CallControl for Calls {
             let mut g = self.glue.groups.lock().unwrap();
             let in_one = self.glue.live.lock().unwrap().values().any(Live::ours);
             if g.in_call.is_some() || in_one {
-                return Err(guild_core::calls::words::ALREADY_IN_CALL.into());
+                return Err(guild_core::calls::words::ALREADY_IN_CALL.text().into());
             }
             g.in_call = Some(room.clone());
         }
@@ -593,6 +594,7 @@ impl CallControl for Calls {
         self.glue.peeks.lock().unwrap().remove(&id);
         match got {
             Ok(Ok(r)) => r,
+            // Not translated: for the log: a chat's call banner only waits and asks again.
             _ => Err("Signal's call server didn't answer.".into()),
         }
     }
@@ -887,18 +889,21 @@ pub fn signal_of(id: u64, m: &signaling::Message) -> CallSignal {
 }
 
 impl SignalingSender for Glue {
+    // Not translated: for RingRTC.
     fn send_signaling(&self, recipient_id: &str, call_id: CallId, receiver_device_id: Option<DeviceId>, message: signaling::Message) -> RResult<()> {
         let signal = signal_of(call_id.as_u64(), &message);
         let o = Outgoing { peer: Aci(recipient_id.to_string()), to_device: receiver_device_id, call: Some(call_id), signal };
         self.out.send(o).map_err(|_| anyhow::anyhow!("calls have stopped"))
     }
 
+    // Not translated: for RingRTC.
     fn send_call_message(&self, to: UserId, message: Vec<u8>, urgency: group_call::SignalingMessageUrgency) -> RResult<()> {
         let peer = aci_of_bytes(&to).ok_or_else(|| anyhow::anyhow!("not a user"))?;
         self.send_opaque(vec![peer], message, urgency)
     }
 
     /// To each member (or those named), one by one, as call messages.
+    // Not translated: for RingRTC.
     fn send_call_message_to_group(
         &self,
         group: group_call::GroupId,
@@ -984,6 +989,7 @@ impl CallStateHandler for Glue {
 }
 
 impl Glue {
+    // Not translated: for RingRTC.
     fn send_opaque(&self, to: Vec<Aci>, data: Vec<u8>, urgency: group_call::SignalingMessageUrgency) -> RResult<()> {
         let urgent = matches!(urgency, group_call::SignalingMessageUrgency::HandleImmediately);
         for peer in to {
@@ -1149,6 +1155,7 @@ impl GroupUpdateHandler for Glue {
                     }
                     // No call under way.
                     Err(status) if status.code == 404 => Ok(vec![]),
+                    // Not translated: for the log: a chat's call banner only waits and asks again.
                     Err(status) => Err(format!("Signal's call server said {}.", status.code)),
                 };
                 let _ = tx.send(result);
@@ -1283,6 +1290,7 @@ const PARTICIPANTS: &str = "/v2/conference/participants";
 /// What the call server said to a request that failed, for the log: its
 /// status and the start of its answer (it names what it didn't like), as
 /// plain text on one line. Never the request: that has the token.
+// Not translated: for the log.
 fn refusal_line(method: &reqwest::Method, url: &str, code: u16, body: &[u8]) -> String {
     let path = reqwest::Url::parse(url).map(|u| u.path().to_string()).unwrap_or_default();
     let said: String = String::from_utf8_lossy(body).chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();

@@ -6,6 +6,7 @@
 use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::WindowExt as _;
+use guild_core::server_words::{automod, gates, onboarding};
 
 /// A send AutoMod refused, shown above the composer it came from.
 #[derive(Clone, Debug)]
@@ -34,7 +35,7 @@ impl GuildApp {
     /// An age-restricted channel we haven't confirmed our age for: asked
     /// in place of its messages (core shows none until we answer).
     pub(super) fn render_age_gate(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> AnyElement {
-        let name = ch.name.clone();
+        let w = gates::WORDS;
         div()
             .id("age-gate")
             .flex_1()
@@ -45,17 +46,17 @@ impl GuildApp {
             .justify_center()
             .gap_3()
             .px_8()
-            .child(div().size(px(80.)).rounded_full().bg(t::sidebar()).flex().items_center().justify_center().child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).text_color(t::danger_text()).words("18+")))
-            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&format!("#{name} is age-restricted"), px(22.)))
-            .child(div().max_w(px(420.)).text_center().text_color(t::muted()).words("This channel is age-restricted. Are you 18 or older?"))
-            .child(div().max_w(px(420.)).text_center().text_xs().text_color(t::faint()).words("Nobody checks: you're telling this app, which then shows age-restricted channels on this device. The regular Signal app shows the group as usual."))
+            .child(div().size(px(80.)).rounded_full().bg(t::sidebar()).flex().items_center().justify_center().child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).text_color(t::danger_text()).words(w.mark.text())))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&gates::named(&ch.name), px(22.)))
+            .child(div().max_w(px(420.)).text_center().text_color(t::muted()).words(w.ask.text()))
+            .child(div().max_w(px(420.)).text_center().text_xs().text_color(t::faint()).words(w.note.text()))
             .child(
                 div()
                     .pt_2()
                     .flex()
                     .gap_2()
-                    .child(Button::new("age-back").ghost().label("Back").on_click(cx.listener(|this, _, w, cx| this.leave_age_gate(w, cx))))
-                    .child(Button::new("age-continue").primary().label("Continue").on_click(cx.listener(|this, _, _, cx| this.confirm_age(cx)))),
+                    .child(Button::new("age-back").ghost().label(guild_core::button_words::BACK.text()).on_click(cx.listener(|this, _, w, cx| this.leave_age_gate(w, cx))))
+                    .child(Button::new("age-continue").primary().label(w.go_on.text()).on_click(cx.listener(|this, _, _, cx| this.confirm_age(cx)))),
             )
             .into_any_element()
     }
@@ -149,7 +150,7 @@ impl GuildApp {
             let _ = this.update_in(cx, |a, w, cx| match res {
                 Ok(Ok(_)) => a.send_went(&group, thread.as_ref(), cx),
                 Ok(Err(e)) => a.send_refused(e, group, thread, Some(restore), w, cx),
-                Err(e) => a.notify_error(e.to_string(), cx),
+                Err(_) => a.notify_error(guild_core::client_error::BROKE_OFF.text(), cx),
             });
         })
         .detach();
@@ -179,8 +180,8 @@ impl GuildApp {
                         .flex_col()
                         .gap_0p5()
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words_line(&b.text, px(18.)))
-                        .child(div().text_sm().text_color(t::muted()).words("It's back in the box so you can change it."))
-                        .child(div().pt_0p5().flex().items_center().gap_1().text_xs().text_color(t::faint()).child(tw::icon("eye", px(12.)).text_color(t::faint())).words("Only you can see this")),
+                        .child(div().text_sm().text_color(t::muted()).words(automod::WORDS.back_in_box.text()))
+                        .child(div().pt_0p5().flex().items_center().gap_1().text_xs().text_color(t::faint()).child(tw::icon("eye", px(12.)).text_color(t::faint())).words(automod::WORDS.only_you.text())),
                 )
                 .child(
                     div()
@@ -190,7 +191,7 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon("x", px(14.)).text_color(t::muted()))
-                        .says("Dismiss")
+                        .says(automod::WORDS.dismiss.text())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.automod_block = None;
                             cx.notify()
@@ -224,8 +225,8 @@ impl GuildApp {
             .text_color(t::muted())
             .hover(|s| s.text_color(t::text_strong()).border_color(t::faint()))
             .child(tw::icon("shield-alert", px(14.)).text_color(t::warning()))
-            .child("Flagged by AutoMod, click to show")
-            .says("Flagged by AutoMod, click to show")
+            .child(automod::WORDS.click_to_show.text())
+            .says(automod::WORDS.click_to_show.text())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.revealed.insert(key.clone());
                 cx.notify()
@@ -236,7 +237,7 @@ impl GuildApp {
     /// Shown after a revealed flagged message's text.
     pub(super) fn flagged_mark(&self, ix: usize, m: &MessageView) -> Option<AnyElement> {
         (m.flagged && !self.flagged_hidden(m)).then(|| {
-            div().id(("flag-mark", ix)).ml_1().tooltip_text("Flagged by AutoMod").child(tw::icon("shield-alert", px(14.)).text_color(t::faint())).into_any_element()
+            div().id(("flag-mark", ix)).ml_1().tooltip_text(guild_core::notify_fold::FLAGGED.text()).child(tw::icon("shield-alert", px(14.)).text_color(t::faint())).into_any_element()
         })
     }
 
@@ -269,10 +270,10 @@ impl GuildApp {
                         .min_w(px(0.))
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words("Pick your channels and roles"))
-                        .child(div().text_sm().text_color(t::muted()).words(format!("{} asks a few questions before you post.", self.server_name()))),
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(onboarding::WORDS.bar_title.text()))
+                        .child(div().text_sm().text_color(t::muted()).words(onboarding::bar_text(&self.server_name()))),
                 )
-                .child(Button::new("onboard-start").primary().label("Get Started").on_click(cx.listener(|this, _, w, cx| this.open_onboarding(w, cx))))
+                .child(Button::new("onboard-start").primary().label(onboarding::WORDS.get_started.text()).on_click(cx.listener(|this, _, w, cx| this.open_onboarding(w, cx))))
                 .into_any_element(),
         )
     }
@@ -331,10 +332,10 @@ impl GuildApp {
                         .flex()
                         .flex_col()
                         // Core's words, the phone's too.
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::rules_words::BAR_TITLE))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::rules_words::BAR_TITLE.text()))
                         .child(div().text_sm().text_color(t::muted()).words(guild_core::rules_words::bar_text(&self.server_name()))),
                 )
-                .child(Button::new("read-rules").primary().label(guild_core::rules_words::READ_RULES).on_click(cx.listener(|this, _, w, cx| this.open_rules(w, cx))))
+                .child(Button::new("read-rules").primary().label(guild_core::rules_words::READ_RULES.text()).on_click(cx.listener(|this, _, w, cx| this.open_rules(w, cx))))
                 .into_any_element(),
         )
     }

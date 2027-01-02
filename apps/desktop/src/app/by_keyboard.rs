@@ -12,6 +12,7 @@ use gpui_kit::component::WindowExt as _;
 
 /// The key context of each part of the window, for `keys.rs`: a control in
 /// one has the keyboard, not nothing.
+// Not translated: a name for the program.
 pub const CONTEXT: &str = "Part";
 
 /// The parts F6 goes through, in its order. One that isn't drawn is skipped.
@@ -74,6 +75,7 @@ pub(super) fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
         "tab" if bare && popup => Some(Nav::Around { forward: !m.shift }),
         "up" | "down" if bare && !m.shift => Some(Nav::Step { forward: key == "down" }),
         "left" | "right" if bare && !m.shift && popup => Some(Nav::Around { forward: key == "right" }),
+        "left" | "right" if bare && !m.shift && st.handle => Some(Nav::Widen { right: key == "right" }),
         "left" | "right" if bare && !m.shift => Some(Nav::Leave { forward: key == "right" }),
         // Its own Esc closes a popup, and what's open goes first.
         "escape" if bare && !m.shift && !popup && st.composer && !st.inbox && !st.media => Some(Nav::FocusComposer),
@@ -317,7 +319,7 @@ mod tests {
     use core::prelude::v1::test;
 
     /// A control has the keyboard, in the main window.
-    const ON: KeyState = KeyState { mac: true, focus: Focus::Control, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, thread: false, popup: false };
+    const ON: KeyState = KeyState { mac: true, focus: Focus::Control, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, thread: false, popup: false, handle: false };
 
     fn on(key: &'static str, st: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(key).unwrap(), &st)
@@ -329,6 +331,9 @@ mod tests {
         assert_eq!(on("down", st), Some(Nav::Step { forward: true }));
         assert_eq!(on("up", st), Some(Nav::Step { forward: false }));
         assert_eq!(on("right", st), Some(Nav::Leave { forward: true }));
+        let handle = KeyState { handle: true, ..st };
+        assert_eq!((on("left", handle), on("right", handle)), (Some(Nav::Widen { right: false }), Some(Nav::Widen { right: true })));
+        assert_eq!(on("down", handle), Some(Nav::Step { forward: true }), "on from it");
         assert_eq!(on("escape", st), Some(Nav::FocusComposer));
         assert_eq!(on("escape", KeyState { composer: false, ..st }), None, "nowhere to go back to");
         assert_eq!(on("escape", KeyState { inbox: true, ..st }), None, "that closes first");

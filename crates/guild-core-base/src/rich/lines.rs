@@ -17,7 +17,7 @@ impl Span {
     /// What it is for the order of a line it's in, `at` of its text.
     pub fn bit(&self, at: Range<usize>) -> Bit<'_> {
         match &self.segment {
-            Segment::Text { text } if self.mention.is_none() && self.link.is_none() && self.group.is_none() => {
+            Segment::Text { text } if self.mention.is_none() && (self.link.is_none() || self.masked) && self.group.is_none() => {
                 if self.style.monospace {
                     Bit::Code(&text[at])
                 } else {

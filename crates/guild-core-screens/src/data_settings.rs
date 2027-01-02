@@ -7,11 +7,11 @@ use crate::auto_download::{self, Connection, Kind, Rules};
 use crate::keep_messages::{self, Keep, Limits, LENGTHS};
 use crate::lang::Word;
 use crate::photo_quality::{self, Quality};
-use crate::word;
+use crate::{files_again, tr, word};
 use serde::{Deserialize, Serialize};
 
 /// What's kept of them, with the state.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataSettings {
     #[serde(default)]
     pub auto_download: Rules,
@@ -19,6 +19,24 @@ pub struct DataSettings {
     pub photos: Quality,
     #[serde(default)]
     pub limits: Limits,
+    /// A computer fetches new files as they arrive, looked at or not
+    /// (docs/design/files-again.md).
+    #[serde(default = "on")]
+    pub fetch_new: bool,
+    /// Uploads a file that Signal has deleted again when a server's member
+    /// asks for it.
+    #[serde(default = "on")]
+    pub share_files: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for DataSettings {
+    fn default() -> Self {
+        DataSettings { auto_download: Default::default(), photos: Default::default(), limits: Default::default(), fetch_new: on(), share_files: on() }
+    }
 }
 
 /// What the page is drawn on: which connections it tells apart.
@@ -76,6 +94,24 @@ pub struct Pick {
     pub choices: Vec<Choice>,
 }
 
+/// What's turned on and off by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Switch {
+    /// [`DataSettings::fetch_new`]: a computer's alone.
+    FetchNew,
+    /// [`DataSettings::share_files`].
+    ShareFiles,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Toggle {
+    pub id: Switch,
+    pub label: &'static str,
+    pub note: String,
+    pub on: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Page {
     pub title: &'static str,
@@ -84,6 +120,8 @@ pub struct Page {
     pub downloads_title: &'static str,
     pub downloads: Vec<Downloads>,
     pub downloads_note: String,
+    /// Under the downloads, each with its note.
+    pub switches: Vec<Toggle>,
     pub photos: Pick,
     pub limits_title: &'static str,
     pub keep: Pick,
@@ -104,24 +142,50 @@ pub fn page(s: &DataSettings, device: Device) -> Page {
     Page {
         title: TITLE.text(),
         storage: crate::storage_use::TITLE.text(),
-        downloads_title: auto_download::TITLE,
+        downloads_title: auto_download::TITLE.text(),
         downloads,
         downloads_note: auto_download::note(device),
-        photos: Pick { title: photo_quality::TITLE, note: photo_quality::NOTE, value: s.photos.name().into(), choices: qualities(s.photos) },
-        limits_title: keep_messages::TITLE,
+        switches: switches(s, device),
+        photos: Pick { title: photo_quality::TITLE.text(), note: photo_quality::NOTE.text(), value: s.photos.name().into(), choices: qualities(s.photos) },
+        limits_title: keep_messages::TITLE.text(),
         keep: Pick {
-            title: keep_messages::KEEP,
-            note: keep_messages::KEEP_NOTE,
+            title: keep_messages::KEEP.text(),
+            note: keep_messages::KEEP_NOTE.text(),
             value: s.limits.keep.label().into(),
             choices: Keep::ALL.into_iter().map(|k| Choice { id: serde_json::json!(k), label: k.label().into(), note: None, on: k == s.limits.keep }).collect(),
         },
         length: Pick {
-            title: keep_messages::LENGTH,
-            note: keep_messages::LENGTH_NOTE,
+            title: keep_messages::LENGTH.text(),
+            note: keep_messages::LENGTH_NOTE.text(),
             value: keep_messages::length_label(s.limits.length),
             choices: LENGTHS.into_iter().map(|n| Choice { id: serde_json::json!(n), label: keep_messages::length_label(n), note: None, on: n == s.limits.length }).collect(),
         },
     }
+}
+
+/// The two about files that Signal deletes (docs/design/files-again.md).
+fn switches(s: &DataSettings, device: Device) -> Vec<Toggle> {
+    let computer = device == Device::Computer;
+    let most = crate::fmt::size_text(auto_download::MOST_BYTES);
+    let free = crate::fmt::size_text(files_again::FLOOR);
+    let a_day = crate::fmt::size_text(files_again::SHARE_A_DAY);
+    let fetch = computer.then(|| Toggle {
+        id: Switch::FetchNew,
+        label: tr!("Keep new files on this computer"),
+        note: tr!("Otherwise a file is only fetched when you look at it, and Signal deletes it after about 45 days. Files of up to {most} are kept, of the kinds ticked above, while {free} of the disk is free."),
+        on: s.fetch_new,
+    });
+    let share = Toggle {
+        id: Switch::ShareFiles,
+        label: tr!("Share files when a member asks"),
+        note: if computer {
+            tr!("Signal deletes files after about 45 days. If someone in one of your servers asks for one that's still on this computer, it's uploaded for them again. That uses your connection: up to {a_day} a day, on Wi-Fi or a cable only.")
+        } else {
+            tr!("Signal deletes files after about 45 days. If someone in one of your servers asks for one that's still on this phone, it's uploaded for them again. That uses your connection: up to {a_day} a day, on Wi-Fi only.")
+        },
+        on: s.share_files,
+    };
+    fetch.into_iter().chain([share]).collect()
 }
 
 /// Standard and High, the one picked marked: the setting's, and the choice
@@ -134,8 +198,8 @@ pub fn qualities(picked: Quality) -> Vec<Choice> {
 /// setting's. None: nothing among `files` it could change.
 pub fn quality_choice(files: &[crate::staging::File], picked: Quality) -> Option<Pick> {
     files.iter().any(crate::staging::applies_to).then(|| Pick {
-        title: photo_quality::CHOICE,
-        note: photo_quality::NOTE,
+        title: photo_quality::CHOICE.text(),
+        note: photo_quality::NOTE.text(),
         value: picked.name().into(),
         choices: qualities(picked),
     })
@@ -173,6 +237,19 @@ mod tests {
         assert_eq!(rows(Device::Android), [("When using mobile data", "Photos, Audio".into()), ("When using Wi-Fi", all.clone()), ("When roaming", "None".into())]);
         assert_eq!(rows(Device::Iphone), [("When using mobile data", "Photos, Audio".into()), ("When using Wi-Fi", all)]);
         assert!(page(&s, Device::Iphone).downloads_note.contains("roaming") && !page(&s, Device::Android).downloads_note.contains("iPhone"));
+    }
+
+    /// A phone never fetches ahead, and is told what sharing costs it.
+    #[test]
+    fn each_device_has_the_switches_that_are_its_own() {
+        let s = DataSettings { share_files: false, ..Default::default() };
+        let of = |d| page(&s, d).switches.into_iter().map(|t| (t.id, t.on)).collect::<Vec<_>>();
+        assert_eq!(of(Device::Computer), [(Switch::FetchNew, true), (Switch::ShareFiles, false)]);
+        assert_eq!((of(Device::Android), of(Device::Iphone)), (vec![(Switch::ShareFiles, false)], vec![(Switch::ShareFiles, false)]));
+        let notes = page(&s, Device::Computer).switches.into_iter().map(|t| t.note).collect::<String>();
+        // 25 MiB, as the page writes every size.
+        assert!(notes.starts_with("Otherwise a file is only fetched when you look at it") && notes.contains("up to 26 MB are kept") && notes.contains("while 10 GB of") && notes.contains("up to 250 MB a day"), "{notes}");
+        assert!(page(&s, Device::Android).switches[0].note.ends_with("up to 250 MB a day, on Wi-Fi only."));
     }
 
     #[test]

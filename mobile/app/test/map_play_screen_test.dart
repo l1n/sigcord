@@ -19,8 +19,8 @@ import 'map_play_test.dart' as play;
 
 Map<String, dynamic> ada({Map<String, dynamic> more = const {}}) => {
       'aci': 'ada', 'name': 'Ada', 'mode': 'precise', 'lat': 37.8040, 'lon': -122.4460, 'acc': 8, 'at': 0, 'live': false, 'stale': false, //
-      'facts': [], 'look': {'near': '1 km away', 'line': '1 km away'},
-      'status': {'icon': 'walking', 'line': 'Walking', 'lasting': 'for 12 min'},
+      'facts': [], 'look': {'doing': play.forLong('Walking', ' for 12 min'), 'near': '1 km away', 'line': '1 km away'},
+      'status': {'icon': 'walking', 'line': 'Walking', 'full': play.forLong('Walking', ' for 12 min')},
       'story': {'count': 2, 'unseen': 1},
       'play': {'buzz': true, 'burst': true, 'ask_hang': true, 'ask_location': false, 'muted': false},
       ...more,

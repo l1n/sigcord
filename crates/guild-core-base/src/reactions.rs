@@ -157,6 +157,18 @@ impl ReactionState {
         v.into_iter().map(|(_, s)| s).collect()
     }
 
+    /// These and `other`'s, a person's own here first: of two messages that
+    /// show as one (docs/design/card-videos.md).
+    pub fn with(&self, other: &ReactionState) -> ReactionState {
+        let mut all = self.clone();
+        let new = |who: &Aci| !(self.signal.contains_key(who) || self.overlay_seen.contains_key(who) || self.burst.contains_key(who));
+        all.signal.extend(other.signal.iter().filter(|(w, _)| new(w)).map(|(w, x)| (w.clone(), x.clone())));
+        all.overlay.extend(other.overlay.iter().filter(|(w, _)| new(w)).map(|(w, x)| (w.clone(), x.clone())));
+        all.overlay_seen.extend(other.overlay_seen.iter().filter(|(w, _)| new(w)).map(|(w, x)| (w.clone(), *x)));
+        all.burst.extend(other.burst.iter().filter(|(w, _)| new(w)).map(|(w, x)| (w.clone(), x.clone())));
+        all
+    }
+
     pub fn is_empty(&self) -> bool {
         self.signal.is_empty() && self.overlay.values().all(|s| s.is_empty()) && self.burst.is_empty()
     }

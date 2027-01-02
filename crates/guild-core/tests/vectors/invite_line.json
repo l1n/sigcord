@@ -1,0 +1,10 @@
+{
+ "about": "An invite link's state, with when it ends: how often it was used (core's line), then the time.",
+ "core": "guild_core::admin_view::invite_line",
+ "pure": "invite_line",
+ "dart": null,
+ "cases": [
+  {"in": {"line": "Used once", "expires": {"ms": 1797343500000, "offset": 0}, "now": {"ms": 1797350000000, "offset": 0}, "clock24": false}, "out": "Used once · Expires Today at 2:05 PM"},
+  {"in": {"line": "Used 3 times · Never expires", "expires": null, "now": {"ms": 1797350000000, "offset": 0}, "clock24": false}, "out": "Used 3 times · Never expires"}
+ ]
+}

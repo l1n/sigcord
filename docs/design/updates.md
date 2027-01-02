@@ -511,8 +511,8 @@ Desktop and Discord update themselves: no server of our own.
   what we unpacked (there shouldn't be one) comes off what we unpacked
   only. The highest build wins, the later post of a build posted twice;
   a post that fails is skipped for the next best.
-* **Then** a card at the bottom of the sidebar, "sigcord 0.1.1 is
-  available" with Restart to update and Later, and one system
+* **Then** a card at the bottom of the sidebar, "Update
+  available: 0.1.1" with Restart to update and Later, and one system
   notification per build (not on Do Not Disturb). The swap moves the
   unpacked app next to the running one, renames the running
   `sigcord.app` to `sigcord.app.backup`, renames the new one into place,

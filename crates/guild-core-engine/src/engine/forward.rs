@@ -46,7 +46,10 @@ impl Engine {
         // A webhook's or a followed channel's post starts with who and
         // where it's from: that's the message's head, not its text.
         let headed = manifest.is_some_and(|m| self.crosspost_of(m, &r.group, &msg).is_some() || self.webhook_of(m, &r.group, &msg).is_some());
+        let discord = manifest.and_then(|m| Self::discord_post(m, &r.group, &msg.author, &msg.body, &msg.ranges));
         let (body, ranges) = match headed {
+            // Discord's as Signal shows it: whoever gets it has no bridge.
+            _ if discord.is_some() => discord.map(|d| crate::discord::shown(&d)).unwrap_or_default(),
             true => (msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(), vec![]),
             false => crate::forward::named(&msg.body, &msg.ranges, &|a| self.forwarded_name(a)),
         };

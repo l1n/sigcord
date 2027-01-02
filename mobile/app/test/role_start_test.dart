@@ -46,6 +46,12 @@ class _Store extends Fake implements GuildStore {
   }
 
   @override
+  Future<String?> tried(Future<dynamic> Function() f) async {
+    await f();
+    return null;
+  }
+
+  @override
   Future<void> reload() async {}
   @override
   List<Json>? segmentsOf(String text) => [
@@ -77,6 +83,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(CircleAvatar), findsNWidgets(2));
     await tester.enterText(find.widgetWithText(TextField, 'Role name'), 'Mods');
+    await tester.pump();
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
     final sent = guild.sent('create_role');

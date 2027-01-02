@@ -9,7 +9,9 @@
 //!   out `open`, what's on screen now; limit defaults to switcher::SHOWN)
 //! ```
 
+use crate::refusal::{bad_request, err_json, no};
 use super::Session;
+use guild_core::word;
 use guild_core::switcher;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -28,10 +30,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !matches!(head.get("method")?.as_str()?, "note_visit" | "quick_switch") {
         return None;
     }
-    let out = serde_json::from_value::<SwitchReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<SwitchReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -39,12 +41,13 @@ fn handle(s: &Arc<Session>, r: SwitchReq) -> anyhow::Result<Value> {
     let c = s.client()?;
     Ok(match r {
         SwitchReq::NoteVisit { key } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(key.len() <= 200, "not a chat or thread");
             c.note_visit(&key);
             Value::Null
         }
         SwitchReq::QuickSwitch { query, open, limit } => {
-            anyhow::ensure!(query.len() <= 200, "search for something shorter");
+            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
             let open: Vec<&str> = open.iter().map(String::as_str).collect();
             serde_json::to_value(c.quick_switch(&query, &open, limit.unwrap_or(switcher::SHOWN).clamp(1, 100)))?
         }

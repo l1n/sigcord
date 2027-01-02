@@ -225,7 +225,7 @@ class _ChatStylePageState extends State<ChatStylePage> {
     String? own(Json s) => (s['pick'] as Json)['kind'] == 'custom' ? (s['pick'] as Json)['id'] as String : null;
     final about = colors.where((s) => own(s) != null && (_about == null ? s['on'] == true : own(s) == _about)).firstOrNull;
     final [edit, duplicate, delete] = (p['custom_menu'] as List).cast<String>();
-    String whose(String does) => '$does, ${about?['name']}';
+    final says = (about?['menu_says'] as List? ?? const ['', '', '']).cast<String>();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _Swatches(children: [
         for (final (i, s) in colors.indexed)
@@ -281,16 +281,16 @@ class _ChatStylePageState extends State<ChatStylePage> {
           child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
             Text(about['name'] as String, style: TextStyle(color: Palette.text)),
             const SizedBox(width: 6),
-            TextButton(key: const ValueKey('color-edit'), onPressed: () => _edit(own(about)), child: Text(edit, semanticsLabel: whose(edit))),
+            TextButton(key: const ValueKey('color-edit'), onPressed: () => _edit(own(about)), child: Text(edit, semanticsLabel: says[0])),
             TextButton(
               key: const ValueKey('color-duplicate'),
               onPressed: p['add'] == null ? null : () => _set('duplicate_color', {'id': own(about)}),
-              child: Text(duplicate, semanticsLabel: whose(duplicate)),
+              child: Text(duplicate, semanticsLabel: says[1]),
             ),
             TextButton(
               key: const ValueKey('color-delete'),
               onPressed: () => _delete(own(about)!),
-              child: Text(delete, semanticsLabel: whose(delete), style: TextStyle(color: Palette.danger)),
+              child: Text(delete, semanticsLabel: says[2], style: TextStyle(color: Palette.danger)),
             ),
           ]),
         ),

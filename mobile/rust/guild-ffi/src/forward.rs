@@ -12,6 +12,7 @@
 //! While its files are fetched, changes come as `{"type": "forwarding",
 //! done, total, text}`.
 
+use crate::refusal::bad_request;
 use super::{refusal, Session};
 use guild_core::ids::{Aci, GroupId, MessageRef};
 use serde::Deserialize;
@@ -43,7 +44,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !matches!(head.get("method")?.as_str()?, "forward_message" | "cancel_forward") {
         return None;
     }
-    let out = serde_json::from_value::<ForwardReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<ForwardReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
         Err(e) => refusal::err_json(&e),
@@ -54,6 +55,7 @@ fn handle(s: &Arc<Session>, r: ForwardReq) -> anyhow::Result<Value> {
     let c = s.client()?;
     Ok(match r {
         ForwardReq::ForwardMessage { group, author, sent_at, to, note, key } => {
+            // Not translated: the app's own mistake.
             let gid = |g: &str| GroupId::from_base64(g).map_err(|e| anyhow::anyhow!("bad group id: {e}"));
             let r = MessageRef { group: gid(&group)?, author: Aci(author), sent_at };
             let to = to.iter().map(|g| gid(g)).collect::<anyhow::Result<Vec<_>>>()?;

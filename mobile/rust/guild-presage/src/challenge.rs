@@ -13,6 +13,7 @@
 
 use crate::group_send::{explain, Why};
 use crate::Mgr;
+use guild_core::tr;
 use guild_core::backend::{BResult, BackendError};
 use guild_core::challenge::Challenge;
 use presage::libsignal_service::push_service::ServiceError;
@@ -49,7 +50,8 @@ pub(crate) fn answer_why<E: std::error::Error>(e: &presage::Error<E>) -> Why {
     match e {
         presage::Error::ServiceError(ServiceError::ChallengeNotAccepted) => Why {
             kind: "not_accepted",
-            text: "Signal didn't accept the check (it may have expired). Try it again.".into(),
+            text: tr!("Signal didn't accept the check (it may have expired). Try it again.").into(),
+            // Not translated: for the log.
             detail: "challenge not accepted".into(),
         },
         _ => explain(e),

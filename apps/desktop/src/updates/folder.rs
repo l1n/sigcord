@@ -12,8 +12,12 @@
 //! (Windows wouldn't rename it anyway while the .exe inside runs, though it
 //! renames the .exe), and removes only what it listed in the folders it
 //! made beside the app ([`MADE`]). Anything else stays where it is.
+//!
+//! Not translated: what's wrong with a package, and with going back, is for
+//! the log. What the card says is [`InstallError`]'s.
 
 use super::bundle::{self, BundleInfo, InstallError};
+use guild_core::tr;
 use super::listing;
 use super::Build;
 use std::collections::BTreeMap;
@@ -387,7 +391,13 @@ fn in_the_way(app: &Path, new: &Tree, old: &Tree) -> Option<PathBuf> {
 
 /// The card's words for something not ours where the update would go.
 fn in_its_way(p: &Path) -> InstallError {
-    InstallError::Failed(format!("{} is in its way, and isn't sigcord's. Nothing was moved: move that, then try again.", p.display()))
+    InstallError::failed(|| tr!("{file} is in its way, and isn't sigcord's. Nothing was moved: move that, then try again.", in "why an update didn't install", file = p.display()))
+}
+
+/// A package whose list is bad: one that passed its checks has a good one,
+/// so the card says it as the log does.
+fn bad_list(why: String) -> InstallError {
+    InstallError::Failed(why.into())
 }
 
 /// The update beside the app as `incoming`, listing `new`, so the swap is
@@ -419,17 +429,17 @@ fn stage(staged: &Path, incoming: &Path, new: &[String], tree: &Tree) -> std::io
 /// nothing moves at all if something not ours is where the new build would
 /// go. On failure, `app` and `staged` are as they were.
 pub(super) fn install(staged: &Path, app: &Path, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<(), InstallError> {
-    let dir = app.parent().ok_or_else(|| InstallError::Failed("the app has no folder".into()))?;
-    let old = read_list(app).map_err(|e| InstallError::Failed(format!("this copy's files can't be told from what's beside them: {e}")))?;
-    let new = read_list(staged).map_err(InstallError::Failed)?;
-    let (old_tree, new_tree) = (Tree::of(&old).map_err(InstallError::Failed)?, Tree::of(&new).map_err(InstallError::Failed)?);
+    let dir = app.parent().ok_or_else(|| InstallError::Failed(bundle::NO_FOLDER.into()))?;
+    let old = read_list(app).map_err(|e| InstallError::failed(|| tr!("this copy's files can't be told from what's beside them: {why}", in "why an update didn't install", why = e)))?;
+    let new = read_list(staged).map_err(bad_list)?;
+    let (old_tree, new_tree) = (Tree::of(&old).map_err(bad_list)?, Tree::of(&new).map_err(bad_list)?);
     let (incoming, backup) = (bundle::incoming_of(app), bundle::backup_of(app));
     // What an earlier update left (a crash, a backup not yet cleared) goes;
     // anything else by those names stops it.
     for p in [&incoming, &backup] {
         match clear(p) {
             Ok(()) => {}
-            Err(Left::Stuck(why)) => return Err(InstallError::Failed(format!("the last update's {} won't go: {why}", p.display()))),
+            Err(Left::Stuck(why)) => return Err(InstallError::failed(|| tr!("the last update's {folder} won't go: {why}", in "why an update didn't install", folder = p.display()))),
             Err(left) => {
                 tracing::warn!("updates: {} isn't ours to clear: {left:?}", p.display());
                 return Err(in_its_way(p));
@@ -439,7 +449,7 @@ pub(super) fn install(staged: &Path, app: &Path, rename: &mut dyn FnMut(&Path, &
     if let Some(p) = in_the_way(app, &new_tree, &old_tree) {
         return Err(in_its_way(&p));
     }
-    let moved = stage(staged, &incoming, &new, &new_tree).map_err(|e| InstallError::Failed(format!("couldn't copy the update to {}: {e}", dir.display())))?;
+    let moved = stage(staged, &incoming, &new, &new_tree).map_err(|e| InstallError::failed(|| tr!("couldn't copy the update to {folder}: {why}", in "why an update didn't install", folder = dir.display(), why = e)))?;
     // On failure the update goes back where it was, for another try.
     let unstage = || {
         if moved && std::fs::rename(&incoming, staged).is_ok() {
@@ -452,7 +462,7 @@ pub(super) fn install(staged: &Path, app: &Path, rename: &mut dyn FnMut(&Path, &
         unstage();
         return Err(match e.kind() {
             std::io::ErrorKind::PermissionDenied => InstallError::NotWritable(dir.to_path_buf()),
-            _ => InstallError::Failed(format!("couldn't make {}: {e}", backup.display())),
+            _ => InstallError::failed(|| tr!("couldn't make {folder}: {why}", in "why an update didn't install", folder = backup.display(), why = e)),
         });
     }
     let mut out = vec![];
@@ -465,8 +475,8 @@ pub(super) fn install(staged: &Path, app: &Path, rename: &mut dyn FnMut(&Path, &
         let none_moved = !out.iter().any(|s| matches!(s, Step::Moved(..)));
         return Err(match (e, back) {
             (Stop::Io(e), Ok(())) if e.kind() == std::io::ErrorKind::PermissionDenied && none_moved => InstallError::NotWritable(app.to_path_buf()),
-            (e, Ok(())) => InstallError::Failed(format!("couldn't move the old app aside: {e}")),
-            (e, Err(stuck)) => InstallError::Failed(format!("couldn't move the old app aside ({e}), nor all of it back ({stuck}): the rest is in {}", backup.display())),
+            (e, Ok(())) => InstallError::failed(|| tr!("couldn't move the old app aside: {why}", in "why an update didn't install", why = e)),
+            (e, Err(stuck)) => InstallError::failed(|| tr!("couldn't move the old app aside ({why}), nor all of it back ({stuck}): the rest is in {folder}", in "why an update didn't install", why = e, folder = backup.display())),
         });
     }
     let mut into = vec![];
@@ -478,8 +488,8 @@ pub(super) fn install(staged: &Path, app: &Path, rename: &mut dyn FnMut(&Path, &
         }
         return Err(match (e, back) {
             (Stop::InTheWay(p), Ok(())) => in_its_way(&p),
-            (e, Ok(())) => InstallError::Failed(format!("couldn't move the new app into place: {e}")),
-            (e, Err(stuck)) => InstallError::Failed(format!("couldn't move the new app into place ({e}), nor all of the old one back ({stuck}): it's in {}", backup.display())),
+            (e, Ok(())) => InstallError::failed(|| tr!("couldn't move the new app into place: {why}", in "why an update didn't install", why = e)),
+            (e, Err(stuck)) => InstallError::failed(|| tr!("couldn't move the new app into place ({why}), nor all of the old one back ({stuck}): it's in {folder}", in "why an update didn't install", why = e, folder = backup.display())),
         });
     }
     if let Err(left) = clear(&incoming) {

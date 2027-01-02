@@ -15,8 +15,9 @@
 //! `{"type":"update", ...}`.
 
 use super::*;
+use crate::lang::Word;
 use crate::views::{NotifyLevel, NotifySetting};
-use crate::{Change, Client, GroupId};
+use crate::{tr, word, Change, Client, GroupId};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -199,9 +200,9 @@ impl Watcher {
         let mut rx = sh.tx.subscribe();
         {
             let mut st = sh.state.lock().unwrap();
-            let Some(o) = st.current.clone().filter(|o| o.key() == key) else { return Err(GONE.into()) };
+            let Some(o) = st.current.clone().filter(|o| o.key() == key) else { return Err(GONE.text().into()) };
             if o.file.is_none() || sh.watch.dir.is_none() {
-                return Err("there's nothing to download".into());
+                return Err(tr!("there's nothing to download", in "why an update of sigcord couldn't be downloaded").into());
             }
             st.refused.remove(key);
             match (st.phase, st.path.clone()) {
@@ -218,10 +219,10 @@ impl Watcher {
             {
                 let v = rx.borrow_and_update();
                 if v.offer.as_ref().map(|o| o.key.as_str()) != Some(key) {
-                    return Err(GONE.into());
+                    return Err(GONE.text().into());
                 }
                 match v.phase {
-                    Phase::Downloaded => return v.path.clone().map(PathBuf::from).ok_or_else(|| GONE.to_string()),
+                    Phase::Downloaded => return v.path.clone().map(PathBuf::from).ok_or_else(|| GONE.text().into()),
                     Phase::Failed | Phase::Refused => return Err(v.error.clone().unwrap_or_default()),
                     Phase::Idle | Phase::Downloading => {}
                 }
@@ -273,7 +274,7 @@ impl Watcher {
     }
 }
 
-const GONE: &str = "that update isn't offered any more";
+const GONE: Word = word!("that update isn't offered any more", in "why an update of sigcord couldn't be downloaded");
 
 async fn run(sh: Arc<Shared>) {
     let mut changes = sh.client.subscribe();
@@ -478,8 +479,8 @@ impl Shared {
         // every release.
         let bytes = tokio::time::timeout(limit, self.client.attachment_unkept(&file.id))
             .await
-            .map_err(|_| format!("the download took over {}", crate::fmt::long_duration(limit.as_secs())))?
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| tr!("the download took over {time}", in "why an update of sigcord couldn't be downloaded", time = crate::fmt::long_duration(limit.as_secs())))?
+            .map_err(|e| e.user_text(crate::now_ms()))?;
         let (dir, p) = (dir.to_path_buf(), path.clone());
         tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&dir)?;

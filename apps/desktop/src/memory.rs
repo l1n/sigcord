@@ -145,6 +145,7 @@ mod system {
     pub fn listen(tell: Tell) {
         let _ = std::thread::Builder::new().name("memory".into()).spawn(move || {
             let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).open("/proc/pressure/memory") else { return };
+            // Not translated: the kernel's own form.
             if f.write_all(b"some 200000 2000000\0").is_err() {
                 return;
             }

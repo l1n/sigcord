@@ -59,6 +59,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "files_again"
+path = "fuzz_targets/files_again.rs"
+test = false
+doc = false
+bench = false
+
 # Not a fuzz target: writes starting corpora (valid control messages,
 # manifests, envelopes) so the fuzzers begin from realistic inputs.
 [[bin]]

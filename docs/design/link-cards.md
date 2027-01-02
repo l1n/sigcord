@@ -22,6 +22,9 @@ card the sender left out is missing for everyone, for good.
   (YouTube's are 1.5 MB, their tags in the first 6 KB). A picture must be
   under 2 MB (Signal's limit) and a kind Signal's apps draw; without one,
   the card goes without.
+* **A post on X** shared through a site that shows those in full has its
+  card made from that site's answer about it, and its video follows
+  ([Videos in link cards](card-videos.md)).
 * **Once.** presage used to try again inside the send if we had no card.
   That had no limit but the send's own, held every other send up, could fail
   the message, and a card it got wasn't on our own copy. It makes none now

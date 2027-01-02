@@ -58,7 +58,7 @@ pub struct CallLinks {
 impl CallLinks {
     /// Made while the app is mid-update (opened from it): don't read it here.
     fn new(app: Entity<GuildApp>, client: Client, engine: Arc<dyn CallControl>, rt: Rt, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(WORDS.name));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(WORDS.name.text()));
         let link = cx.new(|cx| InputState::new(window, cx).placeholder("https://signal.link/call/#key=…"));
         let subs = vec![
             cx.subscribe_in(&name, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
@@ -204,7 +204,7 @@ impl CallLinks {
 
     pub(super) fn rename(&mut self, link: &LinkView, window: &mut Window, cx: &mut Context<Self>) {
         let (name, room) = (link.name.clone(), link.room);
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(WORDS.name).default_value(name));
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(WORDS.name.text()).default_value(name));
         self._subs.truncate(2);
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
@@ -240,7 +240,7 @@ impl CallLinks {
                     (Err(why), _) => me.said = Some((room, why, true)),
                     (Ok(()), LinkChange::Delete) => {
                         me.open = None;
-                        me.app.update(cx, |a, cx| a.show_call_note(WORDS.deleted, cx));
+                        me.app.update(cx, |a, cx| a.show_call_note(WORDS.deleted.text(), cx));
                     }
                     // Theirs may be another link's by now.
                     (Ok(()), LinkChange::Rename { .. }) if me.open == Some(room) => me.renaming = None,
@@ -345,10 +345,10 @@ impl CallLinks {
         let (copied, join) = (v.link.clone(), v.clone());
         let mut act = div().flex().flex_wrap().gap_2();
         if v.can_join {
-            act = act.child(Button::new("call-link-start").small().primary().label(WORDS.join).on_click(cx.listener(move |me, _, w, cx| me.join_link(join.link.clone(), Some(bare(&join)), w, cx))));
-            act = act.child(Button::new("call-link-copy").small().label(WORDS.copy).on_click(cx.listener(move |me, _, _, cx| {
+            act = act.child(Button::new("call-link-start").small().primary().label(WORDS.join.text()).on_click(cx.listener(move |me, _, w, cx| me.join_link(join.link.clone(), Some(bare(&join)), w, cx))));
+            act = act.child(Button::new("call-link-copy").small().label(WORDS.copy.text()).on_click(cx.listener(move |me, _, _, cx| {
                 crate::copied::copy(copied.clone(), crate::copied::What::Link, cx);
-                me.said = Some((room, WORDS.copied.into(), false));
+                me.said = Some((room, WORDS.copied.text().into(), false));
                 cx.notify();
             })));
         }
@@ -356,20 +356,20 @@ impl CallLinks {
             let field = self.renaming.as_ref();
             if field.is_none() {
                 let of = v.clone();
-                act = act.child(Button::new("call-link-rename").small().label(WORDS.rename).disabled(busy).on_click(cx.listener(move |me, _, w, cx| me.rename(&of, w, cx))));
+                act = act.child(Button::new("call-link-rename").small().label(WORDS.rename.text()).disabled(busy).on_click(cx.listener(move |me, _, w, cx| me.rename(&of, w, cx))));
             }
             body = body.children(field.map(|f| {
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(WORDS.rename_label))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(WORDS.rename_label.text()))
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(f).aria_label(WORDS.rename_label)))
-                            .child(Button::new("call-link-save").primary().label(WORDS.save).disabled(busy).on_click(cx.listener(move |me, _, _, cx| me.save_name(room, cx)))),
+                            .child(div().flex_1().child(Input::new(f).aria_label(WORDS.rename_label.text())))
+                            .child(Button::new("call-link-save").primary().label(WORDS.save.text()).disabled(busy).on_click(cx.listener(move |me, _, _, cx| me.save_name(room, cx)))),
                     )
             }));
             body = body.child(
@@ -381,18 +381,18 @@ impl CallLinks {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .child(div().text_sm().text_color(t::text()).words(WORDS.approval))
-                            .child(div().text_xs().text_color(t::muted()).words(WORDS.approval_about)),
+                            .child(div().text_sm().text_color(t::text()).words(WORDS.approval.text()))
+                            .child(div().text_xs().text_color(t::muted()).words(WORDS.approval_about.text())),
                     )
-                    .child(Switch::new("call-link-approval").accessibility_label(WORDS.approval).flex_none().checked(v.approval).disabled(busy).on_click(cx.listener(move |me, on: &bool, _, cx| me.change(room, LinkChange::Approval { on: *on }, cx)))),
+                    .child(Switch::new("call-link-approval").accessibility_label(WORDS.approval.text()).flex_none().checked(v.approval).disabled(busy).on_click(cx.listener(move |me, on: &bool, _, cx| me.change(room, LinkChange::Approval { on: *on }, cx)))),
             );
         }
         if v.can_delete {
             let of = v.clone();
-            act = act.child(Button::new("call-link-delete").small().danger().label(WORDS.delete).disabled(busy).on_click(cx.listener(move |me, _, w, cx| me.delete(&of, w, cx))));
+            act = act.child(Button::new("call-link-delete").small().danger().label(WORDS.delete.text()).disabled(busy).on_click(cx.listener(move |me, _, w, cx| me.delete(&of, w, cx))));
         }
         if v.can_remove {
-            act = act.child(Button::new("call-link-remove").small().label(WORDS.remove).on_click(cx.listener(move |me, _, _, cx| me.remove(room, cx))));
+            act = act.child(Button::new("call-link-remove").small().label(WORDS.remove.text()).on_click(cx.listener(move |me, _, _, cx| me.remove(room, cx))));
         }
         let said = self.said.as_ref().filter(|(r, ..)| *r == room).map(|(_, text, bad)| {
             div().text_sm().text_color(if *bad { t::danger_text() } else { t::green() }).words(text.clone())
@@ -409,7 +409,7 @@ impl Render for CallLinks {
         let mut can_join = good;
         let looked = match &self.looked {
             Some((t, r)) if *t == typed => Some(match r {
-                None => div().text_sm().text_color(t::muted()).words(WORDS.looking),
+                None => div().text_sm().text_color(t::muted()).words(WORDS.looking.text()),
                 Some(Ok(v)) => {
                     can_join = v.can_join;
                     div()
@@ -422,7 +422,7 @@ impl Render for CallLinks {
                 }
                 Some(Err(e)) => div().text_sm().text_color(t::danger_text()).words(e.clone()),
             }),
-            _ if !typed.is_empty() && !good => Some(div().text_sm().text_color(t::danger_text()).words(WORDS.not_a_link)),
+            _ if !typed.is_empty() && !good => Some(div().text_sm().text_color(t::danger_text()).words(WORDS.not_a_link.text())),
             _ => None,
         };
         let ours = self.links.iter().map(|v| self.render_ours(v, cx)).collect::<Vec<_>>();
@@ -430,8 +430,8 @@ impl Render for CallLinks {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().text_color(t::muted()).words(WORDS.about))
-            .child(div().pt_2().child(label(WORDS.create)))
+            .child(div().text_sm().text_color(t::muted()).words(WORDS.about.text()))
+            .child(div().pt_2().child(label(WORDS.create.text())))
             .child(
                 div()
                     .flex()
@@ -440,17 +440,17 @@ impl Render for CallLinks {
                     .child(Button::new("call-link-create").primary().label(if self.making { "Creating…" } else { "Create" }).disabled(self.making).on_click(cx.listener(|me, _, w, cx| me.create(w, cx)))),
             )
             .children(self.made_error.clone().map(|e| div().text_sm().text_color(t::danger_text()).words(e)))
-            .child(div().pt_2().child(label(WORDS.join_with)))
+            .child(div().pt_2().child(label(WORDS.join_with.text())))
             .child(
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.link).aria_label(WORDS.join_with)))
+                    .child(div().flex_1().child(Input::new(&self.link).aria_label(WORDS.join_with.text())))
                     .child(Button::new("call-link-join").primary().label("Join").disabled(!can_join).on_click(cx.listener(|me, _, w, cx| me.join(w, cx)))),
             )
             .children(looked.map(|d| div().pt_1().child(d)))
-            .child(div().mt_3().pt_3().border_t_1().border_color(t::border()).child(label(WORDS.yours)))
-            .when(ours.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).words(WORDS.none)))
+            .child(div().mt_3().pt_3().border_t_1().border_color(t::border()).child(label(WORDS.yours.text())))
+            .when(ours.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).words(WORDS.none.text())))
             .child(div().id("call-links-ours").pt_1().max_h(px(360.)).overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_1p5().children(ours))
     }
 }
@@ -479,7 +479,7 @@ impl GuildApp {
         let view = cx.new(|cx| CallLinks::new(app, client, engine, rt, window, cx));
         self.call.links_open = Some(view.downgrade());
         let v2 = view.clone();
-        window.open_dialog(cx, move |d, _, _| d.title(WORDS.title).w(px(480.)).child(v2.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(WORDS.title.text()).w(px(480.)).child(v2.clone()));
         Some(view)
     }
 

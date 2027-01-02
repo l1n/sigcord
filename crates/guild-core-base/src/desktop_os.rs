@@ -5,6 +5,8 @@
 //! a build that fills one changes a line here rather than a sentence in
 //! each place.
 
+use crate::tr;
+
 /// Which desktop build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesktopOs {
@@ -61,6 +63,7 @@ impl DesktopOs {
     }
 
     /// What people call it: "macOS", "Linux", "Windows", "browser".
+    // Not translated: names, and "browser" isn't shown.
     pub const fn name(self) -> &'static str {
         match self {
             DesktopOs::Mac => "macOS",
@@ -71,10 +74,10 @@ impl DesktopOs {
     }
 
     /// The machine, as a sentence names it: "this Mac", "this computer".
-    pub const fn this_one(self) -> &'static str {
+    pub fn this_one(self) -> &'static str {
         match self {
-            DesktopOs::Mac => "this Mac",
-            _ => "this computer",
+            DesktopOs::Mac => tr!("this Mac", in "a part of a sentence: The picture stays on this Mac."),
+            _ => tr!("this computer", in "a part of a sentence: The picture stays on this computer."),
         }
     }
 
@@ -93,10 +96,12 @@ impl DesktopOs {
         if self.has(f) {
             return None;
         }
-        let os = self.name();
         if self == DesktopOs::Web {
             return Some(in_a_browser(f).into());
         }
+        let os = self.name();
+        // Not translated: nobody reads these while those builds have
+        // everything (`has`).
         Some(match f {
             Feature::Camera => format!("Camera isn't in the {os} build yet."),
             Feature::ScreenShare => format!("Screen sharing isn't in the {os} build yet."),
@@ -111,15 +116,15 @@ impl DesktopOs {
 
 /// A browser's sentences: some name a thing it can't do, not one that's
 /// only not there yet.
-const fn in_a_browser(f: Feature) -> &'static str {
+fn in_a_browser(f: Feature) -> &'static str {
     match f {
-        Feature::Camera => "sigcord doesn't use the camera in a browser yet. The desktop and phone apps do.",
-        Feature::ScreenShare => "sigcord doesn't share the screen in a browser yet. The desktop app does.",
-        Feature::VideoPlayback => "Videos don't play in the browser yet.",
-        Feature::Calls => "Calls don't work in the browser yet. Use the desktop or phone app.",
-        Feature::Location => "sigcord doesn't share your location from a browser yet. The desktop and phone apps do.",
-        Feature::SelfUpdate => "In a browser sigcord is always the newest the site has: reload the page to get it.",
-        Feature::VoiceRecording => "sigcord doesn't record in a browser yet. Voice messages you get still play.",
+        Feature::Camera => tr!("sigcord doesn't use the camera in a browser yet. The desktop and phone apps do."),
+        Feature::ScreenShare => tr!("sigcord doesn't share the screen in a browser yet. The desktop app does."),
+        Feature::VideoPlayback => tr!("Videos don't play in the browser yet."),
+        Feature::Calls => tr!("Calls don't work in the browser yet. Use the desktop or phone app."),
+        Feature::Location => tr!("sigcord doesn't share your location from a browser yet. The desktop and phone apps do."),
+        Feature::SelfUpdate => tr!("In a browser sigcord is always the newest the site has: reload the page to get it."),
+        Feature::VoiceRecording => tr!("sigcord doesn't record in a browser yet. Voice messages you get still play."),
     }
 }
 

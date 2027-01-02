@@ -183,7 +183,7 @@ fn a_muted_channels_menu_unmutes_in_discords_words(cx: &mut TestAppContext) {
 fn a_members_menu_says_cores_words(cx: &mut TestAppContext) {
     let (w, cx) = open(cx);
     open_menu(&w, cx);
-    for label in [guild_core::menu_words::PROFILE, guild_core::menu_words::MESSAGE, guild_core::report_words::REPORT] {
+    for label in [guild_core::menu_words::PROFILE.text(), guild_core::menu_words::MESSAGE.text(), guild_core::report_words::REPORT.text()] {
         assert!(drawn(cx, label), "{label}");
     }
     let app = w.app.clone();
@@ -243,10 +243,10 @@ fn the_nickname_form_is_cores(cx: &mut TestAppContext) {
     let app = w.app.clone();
     let grace = cx.update(|_, cx| app.read(cx).debug_member_aci("Grace")).unwrap();
     let form = cx.update(|_, cx| app.read(cx).client.member_actions(&w.demo.server, &grace).nickname_form).expect("the owner may");
-    assert_eq!((form.title.as_str(), form.current.as_str()), (guild_core::menu_words::CHANGE_NICKNAME, ""));
+    assert_eq!((form.title.as_str(), form.current.as_str()), (guild_core::menu_words::CHANGE_NICKNAME.text(), ""));
     cx.update(|window, cx| app.update(cx, |a, cx| crate::forms::open_nickname(cx.entity(), a, grace.clone(), window, cx)));
     draw(cx);
     assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "core's form opens");
     let mine = w.demo.you.member_actions(&w.demo.server, &w.demo.you.me()).nickname_form.expect("our own");
-    assert_eq!(mine.title, guild_core::menu_words::EDIT_SERVER_PROFILE);
+    assert_eq!(mine.title, guild_core::menu_words::EDIT_SERVER_PROFILE.text());
 }

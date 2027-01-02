@@ -53,7 +53,7 @@ void main() {
     expect(find.text('Ada'), findsOneWidget);
     expect(find.text('Engines'), findsOneWidget);
     expect(calls.map((c) => c.$1), ['my_profile', 'own_username', 'avatar']);
-    expect(find.text('Change photo'), findsOneWidget);
+    expect(find.text('Change Photo'), findsOneWidget);
 
     // Signal's rule comes back from core and shows; nothing closes.
     // The last name is the second field.
@@ -66,10 +66,10 @@ void main() {
 
     // Remove the photo and save.
     refuse = null;
-    await tester.tap(find.text('Remove photo'));
+    await tester.tap(find.text('Remove Photo'));
     await tester.pump();
     expect(find.text('The photo will be removed when you save.'), findsOneWidget);
-    expect(find.text('Add photo'), findsOneWidget);
+    expect(find.text('Add Photo'), findsOneWidget);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(calls.last.$1, 'set_my_profile');
@@ -116,7 +116,7 @@ void main() {
 
     await tester.pumpWidget(MaterialApp(home: MyProfileScreen(call: core, me: 'a' * 36, pickPhoto: () async => '/picked/wide.png')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add photo'));
+    await tester.tap(find.text('Add Photo'));
     await tester.pumpAndSettle();
     expect(find.text('Move and scale'), findsOneWidget);
     await tester.tap(find.text('Use photo'));
@@ -129,7 +129,7 @@ void main() {
     expect(crop['size'], 1.0);
     expect(crop['x'], closeTo(0.25, 1e-6));
     expect(crop['y'], 0.0);
-    expect(find.text('Change photo'), findsOneWidget);
+    expect(find.text('Change Photo'), findsOneWidget);
 
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -142,7 +142,7 @@ void main() {
         m == 'my_profile' ? {'given_name': 'Ada', 'family_name': '', 'about': '', 'about_emoji': '', 'has_avatar': false} : null;
     await tester.pumpWidget(MaterialApp(home: MyProfileScreen(call: core, me: 'a' * 36, pickPhoto: () async => throw 'No room for the copy')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add photo'));
+    await tester.tap(find.text('Add Photo'));
     await tester.pumpAndSettle();
     expect(find.text('No room for the copy'), findsOneWidget);
   });

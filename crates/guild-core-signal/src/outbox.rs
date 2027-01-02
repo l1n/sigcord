@@ -11,6 +11,8 @@ pub use crate::files::remove_files;
 use crate::at_rest::Vault;
 use crate::backend::{Attachment, BResult, BackendError, OutgoingMessage};
 use crate::ids::GroupId;
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -67,6 +69,10 @@ pub struct SendingView {
     /// everyone (see DESIGN.md, New forum posts).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub posted: bool,
+    /// The video of a card that has gone ([`crate::card_video`]): its state
+    /// is the card's, not a message's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
 }
 
 impl Serialize for SendingView {
@@ -86,13 +92,15 @@ impl Serialize for SendingView {
             file_gone: bool,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             posted: bool,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            video: bool,
             percent: Option<u8>,
             label: String,
             bytes_label: Option<String>,
             offers: Vec<crate::send_offers::Offer>,
         }
         // Every field, so a new one can't be left out of the JSON.
-        let SendingView { stage, done, total, measured, can_cancel, error, verify, file_gone, posted } = self;
+        let SendingView { stage, done, total, measured, can_cancel, error, verify, file_gone, posted, video } = self;
         Wire {
             stage: *stage,
             done: *done,
@@ -103,6 +111,7 @@ impl Serialize for SendingView {
             verify: *verify,
             file_gone: *file_gone,
             posted: *posted,
+            video: *video,
             percent: self.percent(),
             label: self.label(),
             bytes_label: self.bytes_label(),
@@ -128,20 +137,24 @@ impl SendingView {
 
     /// The line under the message: "Preparing…" (its files being copied
     /// and read), "Sending…", "Sending… 42%", "Couldn't send" ("Couldn't
-    /// make the thread" for a post that went without it).
+    /// make the thread" for a post that went without it; "Adding the
+    /// video…" for a card's).
     pub fn label(&self) -> String {
         match (self.stage, self.percent()) {
-            (SendStage::Failed, _) if self.posted => "Couldn't make the thread".into(),
-            (SendStage::Failed, _) => "Couldn't send".into(),
-            (SendStage::Preparing, _) => "Preparing…".into(),
-            (_, Some(p)) => format!("Sending… {p}%"),
-            _ => "Sending…".into(),
+            (SendStage::Failed, _) if self.video => tr!("Couldn't add the video", in "under the card of a link in a message of yours").into(),
+            (_, Some(p)) if self.video => tr!("Adding the video… {percent}%", in "under the card of a link in a message of yours", percent = p),
+            _ if self.video => tr!("Adding the video…", in "under the card of a link in a message of yours").into(),
+            (SendStage::Failed, _) if self.posted => tr!("Couldn't make the thread").into(),
+            (SendStage::Failed, _) => tr!("Couldn't send", in "under a message of yours").into(),
+            (SendStage::Preparing, _) => tr!("Preparing…", in "under a message of yours, while its files are read").into(),
+            (_, Some(p)) => tr!("Sending… {percent}%", percent = p),
+            _ => tr!("Sending…").into(),
         }
     }
 
     /// "1.2 MB of 3.4 MB" while there's a real figure.
     pub fn bytes_label(&self) -> Option<String> {
-        self.percent().map(|_| format!("{} of {}", size_text(self.done.min(self.total)), size_text(self.total)))
+        self.percent().map(|_| tr!("{done} of {size}", in "how much of a file has gone: 1.2 MB of 3.4 MB", done = size_text(self.done.min(self.total)), size = size_text(self.total)))
     }
 
     pub fn failed(&self) -> bool {
@@ -356,6 +369,8 @@ pub struct Pending {
     pub post: Option<NewPost>,
     /// It was scheduled (client/scheduled.rs).
     pub scheduled: Option<Was>,
+    /// It's the video of a card that has gone (client/card_video.rs).
+    pub video: Option<CardVideo>,
 }
 
 impl Pending {
@@ -374,6 +389,7 @@ impl Pending {
             copying: self.copying,
             post: self.post.clone(),
             scheduled: self.scheduled,
+            video: self.video.clone(),
         }
     }
 
@@ -389,17 +405,17 @@ impl Pending {
         let posted = s.post.as_ref().is_some_and(|p| p.posted);
         let file_gone = !posted && !s.msg.attachments.iter().all(|p| readable(p));
         let error = match s.error.filter(|e| !e.is_empty()) {
-            _ if file_gone => FILE_GONE.into(),
+            _ if file_gone => FILE_GONE.text().into(),
             Some(e) => e,
-            None if posted => format!("{NO_THREAD}: the app closed first"),
-            None => INTERRUPTED.into(),
+            None if posted => tr!("Posted, but the thread couldn't be made: the app closed first").into(),
+            None => INTERRUPTED.text().into(),
         };
         // Held up by the spam check: still Verify (see DESIGN.md, Spam checks).
         let verify = !file_gone && s.challenge.as_ref().is_some_and(|c| c.captcha());
         Pending {
             group: s.group,
             sent_at: s.sent_at,
-            view: SendingView { stage: SendStage::Failed, total: files_size(&s.msg.attachments), error: Some(error), verify, file_gone, posted, ..Default::default() },
+            view: SendingView { stage: SendStage::Failed, total: files_size(&s.msg.attachments), error: Some(error), verify, file_gone, posted, video: s.video.is_some(), ..Default::default() },
             msg: s.msg,
             queued_at: s.queued_at,
             seen: s.seen,
@@ -412,6 +428,7 @@ impl Pending {
             moving: None,
             post: s.post,
             scheduled: s.scheduled,
+            video: s.video,
         }
     }
 
@@ -426,6 +443,10 @@ impl Pending {
 
     /// Its files as tiles show them before they're uploaded.
     pub fn attachments(&self) -> Vec<Attachment> {
+        // Not fetched yet: it shows all the same.
+        if let Some(v) = self.video.as_ref().filter(|_| self.msg.attachments.is_empty()) {
+            return vec![Attachment { id: local_id(self.sent_at, 0), content_type: "video/mp4".into(), file_name: Some(v.name.clone()), gif: self.msg.gif, ..Default::default() }];
+        }
         self.msg
             .attachments
             .iter()
@@ -449,15 +470,21 @@ impl Pending {
 }
 
 /// Why one that was still going when the app closed shows as failed.
-pub const INTERRUPTED: &str = "Not sent before the app closed";
+pub const INTERRUPTED: Word = word!("Not sent before the app closed");
 
 /// Why one can't go: a file it was to send went before our copy of it was
 /// made (a picker's temporary file, cleared).
-pub const FILE_GONE: &str = "The file is no longer available";
+pub const FILE_GONE: Word = word!("The file is no longer available");
 
 /// Why a new post that went is still here: its thread wasn't made (the
 /// reason follows).
-pub const NO_THREAD: &str = "Posted, but the thread couldn't be made";
+pub fn no_thread(why: &str) -> String {
+    tr!("Posted, but the thread couldn't be made: {why}")
+}
+
+pub fn no_thread_nor_deleted(why: &str) -> String {
+    tr!("Posted, but the thread couldn't be made, and deleting it failed: {why}")
+}
 
 /// A new forum post's thread, made once its message has gone: the thread
 /// names that message, and nobody should see a thread whose message never
@@ -513,6 +540,27 @@ pub struct Saved {
     /// It was scheduled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled: Option<Was>,
+    /// It's the video of a card that has gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<CardVideo>,
+}
+
+/// The video of a link's card, still to fetch or send.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardVideo {
+    /// The card's link.
+    pub link: String,
+    /// Its name as a file ([`crate::card_video::file_name`]).
+    pub name: String,
+    /// Where it is, the best first.
+    pub files: Vec<String>,
+    /// They pressed Retry: it's asked for now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// Its card was deleted while this hung: it's taken back, or dropped,
+    /// whichever way it ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// What's left to know of a message that was scheduled.
@@ -538,7 +586,7 @@ pub enum Halt {
 }
 
 /// Where [`take_files`] puts a message's file `i`, picked at `src`.
-fn place_in(dir: &Path, sent_at: u64, i: usize, src: &Path) -> PathBuf {
+pub fn place_in(dir: &Path, sent_at: u64, i: usize, src: &Path) -> PathBuf {
     let name = src.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "file".into());
     dir.join(format!("{sent_at}-{i}")).join(name)
 }
@@ -742,7 +790,7 @@ pub fn keep_for_later(dir: &Path, id: u64, i: usize, src: &str, vault: &Vault) -
             copy_one(src, &to, false, &|| None, vault).map_err(|h| {
                 Trouble::Io(match h {
                     Some(_) => std::io::ErrorKind::NotFound.into(),
-                    None => std::io::Error::other("no room to keep a copy of it"),
+                    None => std::io::Error::other(tr!("no room to keep a copy of it", in "why a file couldn't be kept to send later")),
                 })
             })?;
             to
@@ -857,11 +905,13 @@ impl Outbox {
     }
 
     /// A timestamp for a new message: now, but after `floor` (our newest
-    /// message there) and after the last one we handed out.
+    /// message there) and after the last one we handed out. Never right
+    /// after: that's where the video of a card in it goes
+    /// ([`crate::card_video::video_at`]).
     pub fn fresh_ts(&mut self, now: u64, floor: u64) -> u64 {
         // A linked device with its clock far ahead mustn't drag ours along.
         let floor = if floor > now + 10 * 60_000 { 0 } else { floor };
-        let ts = now.max(floor + 1).max(self.last_ts + 1);
+        let ts = now.max(floor + 2).max(self.last_ts + 2);
         self.last_ts = ts;
         ts
     }
@@ -987,6 +1037,25 @@ mod tests {
 
     /// The phone reads the strip's words from the JSON, so they're core's;
     /// and the JSON still reads back.
+    /// A card's video: the words have gone, so it's the video that's said
+    /// to be on its way, in the app and after a restart.
+    #[test]
+    fn a_cards_video_says_what_it_is() {
+        let of = CardVideo { link: "https://fixupx.com/owls/status/21".into(), name: "x-owls-1a2b3c4d.mp4".into(), files: vec!["https://video.twimg.com/a.mp4".into()], again: true, gone: false };
+        let msg = OutgoingMessage { gif: true, ..Default::default() };
+        let saved = Saved { group: GroupId([1; 32]), sent_at: 5001, msg, queued_at: 1, seen: 0, temp: vec![], error: None, place: String::new(), challenge: None, copying: false, post: None, scheduled: None, video: Some(of) };
+        let back: Saved = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert_eq!(back, saved);
+        let p = Pending::restored(back);
+        assert_eq!((p.view.label().as_str(), p.view.file_gone), ("Couldn't add the video", false), "it's fetched when it's tried again");
+        let shown = p.attachments();
+        assert_eq!((shown.len(), shown[0].file_name.as_deref(), shown[0].gif), (1, Some("x-owls-1a2b3c4d.mp4"), true));
+        let going = |done| SendingView { stage: SendStage::Uploading, done, total: 200, measured: true, video: true, ..Default::default() };
+        assert_eq!(SendingView { video: true, ..Default::default() }.label(), "Adding the video…");
+        assert_eq!(going(84).label(), "Adding the video… 42%");
+        assert_eq!(serde_json::to_value(going(84)).unwrap()["video"], true);
+    }
+
     #[test]
     fn json_carries_the_words() {
         let v = SendingView { stage: SendStage::Uploading, done: 500, total: 800, measured: true, can_cancel: true, ..Default::default() };
@@ -1013,9 +1082,9 @@ mod tests {
         let a = o.fresh_ts(1000, 0);
         let b = o.fresh_ts(1000, 0);
         assert!(b > a);
-        assert_eq!(o.fresh_ts(1000, 5000), 5001, "after our newest message there");
+        assert_eq!(o.fresh_ts(1000, 5000), 5002, "after our newest message there");
         assert_eq!(o.fresh_ts(2_000_000, 0), 2_000_000);
-        assert_eq!(o.fresh_ts(2_000_000, 2_000_000 + 3_600_000), 2_000_001, "a clock an hour ahead is ignored");
+        assert_eq!(o.fresh_ts(2_000_000, 2_000_000 + 3_600_000), 2_000_002, "a clock an hour ahead is ignored");
     }
 
     #[tokio::test]
@@ -1083,6 +1152,7 @@ mod tests {
             copying: false,
             post: None,
             scheduled: None,
+            video: None,
         };
         let lost = Saved { sent_at: 4000, error: Some("connection lost".into()), ..going.clone() };
         let mut o = Outbox::default();
@@ -1090,14 +1160,14 @@ mod tests {
         assert_eq!(o.items.iter().map(|p| p.sent_at).collect::<Vec<_>>(), [4000, 5000], "in time order");
         let p = o.get(&g, 5000).unwrap();
         assert!(p.view.failed() && p.progress.is_none() && p.turn.is_none());
-        assert_eq!(p.view.error.as_deref(), Some(INTERRUPTED));
+        assert_eq!(p.view.error.as_deref(), Some(INTERRUPTED.text()));
         assert_eq!(o.get(&g, 4000).unwrap().view.error.as_deref(), Some("connection lost"));
         assert_eq!(o.newest_going(&g), None, "failed ones don't hold slowmode");
         // Saved again as it is now: failed, with its reason.
-        assert_eq!(p.saved(), Saved { error: Some(INTERRUPTED.into()), ..going.clone() });
+        assert_eq!(p.saved(), Saved { error: Some(INTERRUPTED.text().into()), ..going.clone() });
         o.restore(vec![going]);
         assert_eq!(o.items.len(), 2, "not twice");
-        assert_eq!(o.fresh_ts(1000, 0), 5001);
+        assert_eq!(o.fresh_ts(1000, 0), 5002);
     }
 
     /// Picked files are copied under their own names, and files made for
@@ -1154,6 +1224,7 @@ mod tests {
                 copying: true,
                 post: None,
                 scheduled: None,
+                video: None,
             });
             let before = p.attachments();
             assert!(before[0].size > 0 && before[0].width == 64, "{before:?}");
@@ -1228,6 +1299,7 @@ mod tests {
             copying: false,
             post: None,
             scheduled: None,
+            video: None,
         };
         follow_the_folder(&now, &mut s);
         let mut want = named.clone();
@@ -1285,6 +1357,7 @@ mod tests {
             copying: true,
             post: None,
             scheduled: None,
+            video: None,
         };
         settle(&outbox, &mut s);
         let copy = |i: usize, n: &str| outbox.join(format!("9-{i}")).join(n).to_string_lossy().into_owned();
@@ -1293,13 +1366,13 @@ mod tests {
         assert!(!outbox.join("9-1").exists(), "half-made copy gone");
         assert_eq!(s.temp, [PathBuf::from(copy(0, "done.png")), PathBuf::from(copy(2, "made.gif"))]);
         let p = Pending::restored(s.clone());
-        assert!(!p.view.file_gone && p.view.error.as_deref() == Some(INTERRUPTED), "{:?}", p.view);
+        assert!(!p.view.file_gone && p.view.error.as_deref() == Some(INTERRUPTED.text()), "{:?}", p.view);
 
         // The picked file went meanwhile: Delete only.
         std::fs::remove_file(&half).unwrap();
         let p = Pending::restored(s);
         assert!(p.view.file_gone && p.view.failed());
-        assert_eq!(p.view.error.as_deref(), Some(FILE_GONE));
+        assert_eq!(p.view.error.as_deref(), Some(FILE_GONE.text()));
         let _ = std::fs::remove_dir_all(&root);
     }
 

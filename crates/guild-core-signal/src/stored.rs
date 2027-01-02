@@ -64,6 +64,11 @@ pub struct StoredMessage {
     /// DESIGN.md, Reporting).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_guid: Option<String>,
+    /// Deleted while it showed as the video of the card above it
+    /// ([`crate::card_video`]): it had no row, so no line says it's gone.
+    /// Any other deleted message leaves one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_in_card: bool,
 }
 
 impl StoredMessage {

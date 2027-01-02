@@ -30,7 +30,7 @@ const OWEN: &str = "00000000-0000-4000-8000-00000000000e";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 
 fn opts() -> SignalCliOptions {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_signal_cli.py");
+    let script = format!("{}/tests/fake_signal_cli.py", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     SignalCliOptions { binary: "python3".into(), prefix_args: vec!["-I".into(), script.into()], timeout: WAIT, ..Default::default() }
 }
 

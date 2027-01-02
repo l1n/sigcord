@@ -85,8 +85,9 @@ impl Bridge {
         let finished = finished.map_err(e2s)?;
         let mut st = self.state();
         let forgot: Vec<u64> = st.guilds.iter().filter(|(_, g)| g.server == sid).map(|(k, _)| *k).collect();
-        if !forgot.is_empty() {
+        if !forgot.is_empty() || st.left.values().any(|g| g.server == sid) {
             st.guilds.retain(|_, g| g.server != sid);
+            st.left.retain(|_, g| g.server != sid);
             self.save(st)?;
         }
         {
@@ -97,7 +98,7 @@ impl Bridge {
                 self.store.save_attach_ok(&ok)?;
             }
         }
-        tracing::info!("deleted {name} ({}), finished: {finished}", sid.0);
+        tracing::info!("deleted {}, finished: {finished}", sid.0);
         Ok(json!({"deleted": sid.0, "name": name, "finished": finished, "forgot": forgot.iter().map(|k| id_str(*k)).collect::<Vec<_>>()}))
     }
 }

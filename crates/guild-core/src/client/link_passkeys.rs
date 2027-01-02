@@ -6,6 +6,7 @@
 
 use super::{CResult, Client, ClientError};
 use crate::ids::GroupId;
+use crate::tr;
 
 impl Client {
     /// Keep a new link's passkey, on the disk when this returns. Call it
@@ -14,7 +15,7 @@ impl Client {
     pub fn keep_link_passkey(&self, room: &GroupId, passkey: &[u8]) -> CResult<()> {
         let kept = self.keep_link_passkeys(&[(room.clone(), passkey.to_vec())])?;
         if kept != [true] {
-            return Err(ClientError::Io("the call link's key couldn't be saved".into()));
+            return Err(ClientError::Io(tr!("the call link's key couldn't be saved").into()));
         }
         Ok(())
     }
@@ -25,7 +26,7 @@ impl Client {
         let store = self.inner.store.lock().unwrap().clone();
         let Some(store) = store else {
             if self.inner.opts.data_dir.is_some() {
-                return Err(ClientError::Io("the message store isn't open".into()));
+                return Err(ClientError::Io(tr!("the message store isn't open", in "the file messages are kept in on this device").into()));
             }
             // Nothing of this client's is on disk: for this run only.
             let mut held = self.inner.link_passkeys.lock().unwrap();

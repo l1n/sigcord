@@ -10,11 +10,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'emoji.dart';
+import 'fit_title.dart';
 import 'mod_reason.dart';
 import 'native.dart' show NativeError;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
+
+/// A word of these screens, asked of core (guild_core::server_words::reports).
+String _w(String key) => Pure.serverWords('reports')[key] as String;
 
 /// The message sheet's tile.
 Widget reportMessageTile(BuildContext context, BuildContext sheet, GuildStore store, Json msg) => ListTile(
@@ -34,7 +38,7 @@ Widget reportMemberTile(BuildContext context, BuildContext sheet, GuildStore sto
       key: const ValueKey('report-member'),
       leading: Icon(Icons.flag_outlined, color: Palette.danger),
       title: Text(Pure.reportWords['report'] as String, style: TextStyle(color: Palette.danger)),
-      subtitle: const Text('To this server’s moderators'),
+      subtitle: Text(_w('to_moderators')),
       onTap: () {
         Navigator.pop(sheet);
         showReportMember(context, store, aci);
@@ -71,7 +75,7 @@ Future<void> _report(BuildContext context, GuildStore store, String ask, Json as
   if (choice == null) return;
   await store.run(() async {
     final sent = await store.guild.call(send, {...sendParams, 'reason': choice.reason, 'note': choice.note}) as Json;
-    store.showNotice(sent['text'] as String? ?? 'Report sent.');
+    store.showNotice(sent['text'] as String);
   });
 }
 
@@ -184,9 +188,8 @@ class _ReportFormState extends State<ReportForm> {
                 ),
               ]),
               const SizedBox(height: 10),
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-                const SizedBox(width: 8),
+              OverflowBar(alignment: MainAxisAlignment.end, overflowAlignment: OverflowBarAlignment.end, spacing: 8, overflowSpacing: 4, children: [
+                TextButton(onPressed: () => Navigator.pop(context), child: Text(Pure.button('cancel'))),
                 FilledButton(
                   key: const ValueKey('report-send'),
                   style: FilledButton.styleFrom(backgroundColor: Palette.dangerFill),
@@ -224,8 +227,8 @@ class _ReportsTileState extends State<ReportsTile> {
           return ListTile(
             key: const ValueKey('menu-reports'),
             leading: Badge(isLabelVisible: open > 0, label: Text('$open'), child: const Icon(Icons.flag_outlined)),
-            title: const Text('Reports'),
-            subtitle: const Text('What members reported to the moderators'),
+            title: Text(_w('title')),
+            subtitle: Text(_w('title_note')),
             onTap: widget.onTap,
           );
         },
@@ -305,7 +308,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final files = (v['files'] as int?) ?? 0;
     final note = v['note'] as String? ?? '';
     final help = v['help'] as String? ?? '';
-    final what = v['channel'] != null ? 'Message by ${v['member_name']} in ${v['channel']}' : 'About ${v['member_name']}';
+    final what = Pure.serverLine('report_what', {'name': v['member_name'] as String? ?? '', 'channel': v['channel'] as String?});
     return Opacity(
       key: ValueKey('report-${v['id']}'),
       opacity: open ? 1 : 0.7,
@@ -317,12 +320,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
           Row(children: [
             Icon(Icons.flag_outlined, size: 18, color: open ? Palette.danger : Palette.muted),
             const SizedBox(width: 8),
-            Expanded(child: Text(v['reason_label'] as String? ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header))),
-            Text(Pure.whenLabel(v['at'] as int), style: TextStyle(fontSize: 12, color: Palette.muted)),
+            // When goes under what for, where both don't fit: large text.
+            Expanded(
+              child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                Text(v['reason_label'] as String? ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+                Text(Pure.whenLabel(v['at'] as int), style: TextStyle(fontSize: 12, color: Palette.muted)),
+              ]),
+            ),
           ]),
           const SizedBox(height: 4),
-          EmojiText(what, store: store),
-          Text('Reported by ${v['reporter_name']}', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          EmojiText(what, store: store, ours: true),
+          EmojiText(Pure.serverLine('reported_by', {'name': v['reporter_name'] as String? ?? ''}), store: store, ours: true, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
           if (quote.isNotEmpty || files > 0)
             Container(
               margin: const EdgeInsets.only(top: 8),
@@ -332,12 +340,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 if (quote.isNotEmpty) EmojiText(quote, store: store, maxLines: 6),
                 if (files > 0)
-                  Text('$files file${files == 1 ? '' : 's'} (not sent with the report)', style: TextStyle(fontSize: 12, color: Palette.muted)),
+                  Text(Pure.serverLine('reported_files', {'n': files}), style: TextStyle(fontSize: 12, color: Palette.muted)),
               ]),
             ),
           if (note.isNotEmpty) ...[
             const SizedBox(height: 6),
-            EmojiText('“$note”', store: store, style: const TextStyle(fontStyle: FontStyle.italic)),
+            EmojiText(Pure.serverLine('report_note', {'text': note}), store: store, style: const TextStyle(fontStyle: FontStyle.italic)),
           ],
           if (open && help.isNotEmpty)
             Container(
@@ -353,10 +361,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
           else
             Wrap(spacing: 6, runSpacing: 4, children: [
               if (v['message_here'] == true && v['group'] is String)
-                OutlinedButton(key: ValueKey('jump-${v['id']}'), onPressed: () => _jump(v), child: const Text('Jump')),
+                OutlinedButton(key: ValueKey('jump-${v['id']}'), onPressed: () => _jump(v), child: Text(_w('jump'))),
               for (final a in ((v['actions'] as List?) ?? []).cast<Json>())
                 a['id'] == 'dismissed'
-                    ? TextButton(key: ValueKey('${a['id']}-${v['id']}'), onPressed: () => _act(v, a), child: Text(a['label'] as String))
+                    ? TextButton(key: ValueKey('${a['id']}-${v['id']}'), onPressed: () => _act(v, a), child: Text(a['label'] as String, semanticsLabel: a['spoken'] as String?))
                     : FilledButton(
                         key: ValueKey('${a['id']}-${v['id']}'),
                         // Red where its question is (Delete, Kick, Ban): Confirm.danger.
@@ -364,7 +372,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             visualDensity: VisualDensity.compact,
                             backgroundColor: (a['confirm'] as Map?)?['danger'] == true ? Palette.dangerFill : Palette.accent),
                         onPressed: () => _act(v, a),
-                        child: Text(a['label'] as String)),
+                        child: Text(a['label'] as String, semanticsLabel: a['spoken'] as String?)),
             ]),
         ]),
       ),
@@ -375,9 +383,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Widget build(BuildContext context) {
     final d = data;
     final reports = ((d?['reports'] as List?) ?? []).cast<Json>();
-    final name = widget.store.tree?['name'] as String? ?? 'this server';
+    final name = widget.store.tree?['name'] as String? ?? '';
     return Scaffold(
-      appBar: AppBar(title: const Text('Reports')),
+      appBar: AppBar(title: FitTitle(_w('title'))),
       body: d == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(children: [
@@ -392,7 +400,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               if (reports.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(32),
-                  child: Text('No reports. You’re all caught up.', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                  child: Text(_w('none'), textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                 ),
               for (final v in reports) _card(v),
             ]),
@@ -403,8 +411,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
 Widget reportSpamTile(BuildContext context, BuildContext sheet, GuildStore store, Json ch) => ListTile(
       key: const ValueKey('report-spam'),
       leading: Icon(Icons.report_outlined, color: Palette.danger),
-      title: Text('Report spam', style: TextStyle(color: Palette.danger)),
-      subtitle: const Text('Tell Signal, as Signal’s apps do'),
+      title: Text(_w('spam'), style: TextStyle(color: Palette.danger)),
+      subtitle: Text(_w('spam_note')),
       onTap: () {
         Navigator.pop(sheet);
         showReportSpam(context, store, ch['group'] as String);
@@ -423,7 +431,7 @@ Future<void> showReportSpam(BuildContext context, GuildStore store, String group
     return;
   }
   if (t == null) {
-    store.showNotice('There’s no one to report here: Signal doesn’t say who added you to this group.');
+    store.showNotice(_w('nobody'));
     return;
   }
   if (!context.mounted) return;
@@ -435,7 +443,7 @@ Future<void> showReportSpam(BuildContext context, GuildStore store, String group
       title: EmojiText(ask['title'] as String, store: store, ours: true),
       content: EmojiText(ask['body'] as String, store: store, ours: true),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(d), child: Text(Pure.button('cancel'))),
         TextButton(key: const ValueKey('spam-report'), onPressed: () => Navigator.pop(d, false), child: Text(ask['report'] as String)),
         FilledButton(
             key: const ValueKey('spam-block'),
@@ -448,6 +456,6 @@ Future<void> showReportSpam(BuildContext context, GuildStore store, String group
   if (block == null) return;
   await store.run(() async {
     final done = await store.guild.call('report_spam', {'group': group, 'block': block}) as Json;
-    store.showNotice(done['text'] as String? ?? 'Reported as spam');
+    store.showNotice(done['text'] as String);
   });
 }

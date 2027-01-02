@@ -3,6 +3,7 @@
 //! unit that's damaged is silence, so the rest stays in time.
 
 use super::mp4::{read_at, Bytes, Sound};
+use super::Format;
 use crate::voice_m4a::Resampler;
 
 /// Units decoded before the one a seek lands in, whose first half is made
@@ -32,8 +33,8 @@ pub struct Voice {
 impl Voice {
     /// The sound of `index` for an output of `rate` samples a second; the
     /// format's name if it's an AAC we don't decode.
-    pub fn new(index: Sound, rate: u32) -> Result<Self, String> {
-        let bad = || "an uncommon kind of AAC".to_string();
+    pub fn new(index: Sound, rate: u32) -> Result<Self, Format> {
+        let bad = || Format::Uncommon("AAC", String::new());
         let config = ruaac::AudioSpecificConfig::parse(&index.asc).map_err(|_| bad())?;
         let dec = ruaac::AacDecoder::new(&config).map_err(|_| bad())?;
         if dec.channels() == 0 || dec.sample_rate() == 0 || rate == 0 {

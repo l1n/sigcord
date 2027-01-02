@@ -1,0 +1,11 @@
+{
+ "about": "Under a picture that's open large: its size in pixels, its file's (0: not known), and which it is of several.",
+ "core": "guild_core::chat_media::picture_line",
+ "pure": "picture_line",
+ "dart": null,
+ "cases": [
+  {"in": {"size": [1280, 720], "bytes": 1258291, "at": 1, "of": 5}, "out": "1280×720 · 1.3 MB · 2 of 5"},
+  {"in": {"size": null, "bytes": 0, "at": 0, "of": 1}, "out": ""},
+  {"in": {"size": null, "bytes": 820, "at": 0, "of": 1}, "out": "820 B"}
+ ]
+}

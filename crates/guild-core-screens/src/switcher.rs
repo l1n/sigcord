@@ -151,8 +151,8 @@ impl Recent {
 /// What an empty list says.
 pub fn empty_words(query: &str) -> &'static str {
     match parse(query) {
-        (Scope::All, "") => "Nothing recent or unread yet. Type a name to search.",
-        _ => "Nothing by that name. Try another, or a different prefix.",
+        (Scope::All, "") => crate::tr!("Nothing recent or unread yet. Type a name to search."),
+        _ => crate::tr!("Nothing by that name. Try another, or a different prefix."),
     }
 }
 

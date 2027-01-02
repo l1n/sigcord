@@ -11,6 +11,7 @@ use crate::manifest::*;
 use crate::planner::{self, Plan};
 use crate::unfinished::LeftGroup;
 use crate::views::*;
+use crate::{lang, tr, tr_n, word};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,9 @@ mod acted;
 mod admin_view;
 mod app_groups;
 mod bridge;
+mod bridge_cards;
+mod bridge_roles;
+mod card_video;
 mod call_links;
 mod challenge;
 mod chat_media;
@@ -35,6 +39,8 @@ mod edits;
 mod emoji_use;
 mod backup_import;
 mod fetch_later;
+mod fetch_new;
+pub mod files_again;
 mod forward;
 mod group_failed;
 mod in_common;
@@ -81,7 +87,9 @@ pub use view_once::OpenedOnce;
 pub use slash_builtin::{SlashOpen, SlashOutcome};
 pub use typed_shortcut::{Seen, TypedIn};
 pub use call_links::{LinkAsk, LinkJob};
-pub use bridge::{LayoutCategory, LayoutChannel, LayoutThread};
+pub use bridge::{BridgeFile, LayoutCategory, LayoutChannel, LayoutThread};
+pub use bridge_cards::BridgeCard;
+pub use bridge_roles::{BridgeRole, BridgeRoles, BridgeRolesDone};
 pub use stickers::{sticker_matches, ShelfPack, ShelfSource, RECENT_STICKERS};
 pub use crate::app_invite::{app_answer_text, app_invite_text, find_invite_url, parse_app_invite};
 pub use crate::client_error::{Attempt, CResult, ClientError};
@@ -131,11 +139,26 @@ pub struct ClientOptions {
     /// The first wait before trying a server's failed Signal group changes
     /// again; it doubles each time (see `client/reconciling.rs`).
     pub group_retry: Duration,
+    /// The first wait before asking again for a channel's history that
+    /// hasn't come; it doubles each time (see `engine/history_again.rs`).
+    pub history_retry: Duration,
+    /// Told that there's history, as everyone is at once, we ask for it at
+    /// some time within this.
+    pub history_spread: Duration,
     /// Whether this device sends our location on the friend map until told
     /// otherwise: a phone does, a computer waits to be chosen.
     pub map_source: bool,
     /// The clock where this device is (`local_clock.rs`).
     pub zone: crate::local_clock::Zone,
+    /// Waits and amounts for files that Signal has deleted, and for
+    /// fetching new ones ahead (docs/design/files-again.md).
+    pub files_again: crate::files_again::Limits,
+    /// Bytes this device uploads for others a day, at most.
+    pub share_a_day: u64,
+    /// A computer's app fetches new files as they arrive, unless the person
+    /// turned it off (client/fetch_new.rs), while this says there's room on
+    /// the disk. None: it doesn't (a phone, the bridge).
+    pub fetch_new: Option<crate::backup_import::FreeSpace>,
 }
 
 impl Default for ClientOptions {
@@ -157,8 +180,13 @@ impl Default for ClientOptions {
             files_pause: Duration::from_secs(60),
             files_retry: Duration::from_secs(10),
             group_retry: Duration::from_secs(10),
+            history_retry: Duration::from_secs(600),
+            history_spread: Duration::from_secs(60),
             map_source: true,
             zone: Default::default(),
+            files_again: Default::default(),
+            share_a_day: crate::files_again::SHARE_A_DAY,
+            fetch_new: None,
         }
     }
 }
@@ -210,7 +238,7 @@ impl EventSpec {
         // The form's rule, both apps' (event_rules): a name, an end after
         // the start, a channel or a place, Discord's caps.
         if let Some(why) = crate::event_rules::problem(&self.name, &self.description, self.start, self.end, self.channel.as_ref().map(|c| c.0.as_str()), self.location.as_deref().unwrap_or("")) {
-            return Err(ClientError::Invalid(why));
+            return Err(ClientError::Invalid(why.into()));
         }
         let name = self.name.trim().to_string();
         Ok(Event {
@@ -297,6 +325,8 @@ struct Inner {
     profile_changes: std::sync::atomic::AtomicU64,
     /// Recent posts per webhook we host (for its rate limit).
     webhook_posts: Mutex<HashMap<String, std::collections::VecDeque<std::time::Instant>>>,
+    /// See `history_lost` (client/bridge.rs).
+    history_lost: Mutex<BTreeSet<GroupId>>,
     last_plan: Mutex<HashMap<ServerId, Plan>>,
     shutdown: tokio::sync::Notify,
     /// Forwards whose picker closed (client/forward.rs), and the word of it.
@@ -331,6 +361,9 @@ struct Inner {
     groups_unread: std::sync::atomic::AtomicBool,
     /// client/data_settings.rs
     data: data_settings::State,
+    /// client/files_again.rs
+    again: files_again::State,
+    ahead: fetch_new::Ahead,
 }
 
 #[path = "friend_map/client.rs"]
@@ -359,6 +392,15 @@ const MAX_GIF_BYTES: u64 = crate::media::MAX_GIF_BYTES;
 
 /// Most events handled per lock and per UI notification.
 const MAX_BATCH: usize = 1024;
+
+/// A control message that its file goes with. One that doesn't fit is a bug
+/// of ours, which says so rather than sending a part that nobody can read.
+fn one_message(ev: &ControlEvent) -> CResult<String> {
+    control::encode_one(ev).map_err(|e| {
+        tracing::error!("{e}: not sent");
+        ClientError::Io(e)
+    })
+}
 
 fn snapshot_path(dir: &PathBuf) -> PathBuf {
     dir.join("guild-state.json")
@@ -437,7 +479,9 @@ impl Client {
         let mut engine = Engine::new(backend.me());
         engine.set_device(device_id(opts.data_dir.as_deref()));
         engine.set_zone(opts.zone.clone());
+        engine.set_history_waits(opts.history_retry, opts.history_spread);
         engine.set_made_up(backend.made_up());
+        engine.set_file_limits(opts.files_again.clone());
         let mut store = None;
         if let Some(dir) = &opts.data_dir {
             match load_snapshot(dir, &opts.vault) {
@@ -449,6 +493,7 @@ impl Client {
             // A view-once video left open when the app last died.
             view_once::sweep(&dir.join("view-once"));
             view_once::sweep(&clean_files::copies_dir(dir));
+            clean_files::sweep_control_files(dir);
             // Last session's copies for the video player.
             play::sweep(dir);
             match crate::store::Store::open_in(&dir.join("messages.redb"), &opts.vault) {
@@ -497,6 +542,7 @@ impl Client {
                 profile_misses: Mutex::new(HashMap::new()),
                 profile_changes: Default::default(),
                 webhook_posts: Mutex::new(HashMap::new()),
+                history_lost: Default::default(),
                 last_plan: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
                 forwards_stopped: Default::default(),
@@ -516,11 +562,16 @@ impl Client {
                 call_links: Mutex::default(),
                 groups_unread: Default::default(),
                 data: Default::default(),
+                again: Default::default(),
+                ahead: Default::default(),
             }),
         };
         // What was on its way out when the app last closed (client/sending.rs).
         client.restore_sends();
         client.restore_scheduled();
+        if client.inner.opts.fetch_new.is_some() {
+            client.inner.engine.lock().unwrap().fetches_ahead();
+        }
         client.refresh().await;
         if let Ok(acis) = client.inner.backend.blocked().await {
             client.apply(BackendEvent::BlockedList { acis }).await;
@@ -536,6 +587,12 @@ impl Client {
         tokio::spawn(async move { c.save_loop().await });
         let c = client.clone();
         tokio::spawn(async move { c.chats_loop().await });
+        let c = client.clone();
+        tokio::spawn(async move { c.files_loop().await });
+        let c = client.clone();
+        tokio::spawn(async move { c.seals_loop().await });
+        let c = client.clone();
+        tokio::spawn(async move { c.fetch_new_loop().await });
         friend_map_glue::spawn(&client);
         // A server we were deleting when the app closed.
         client.resume_deleting(true);
@@ -698,6 +755,7 @@ impl Client {
             self.tell_notes(&mut e);
             (changes, cmds)
         };
+        self.look_for_new_files();
         self.emit(changes);
         if settle {
             self.settle_history().await;
@@ -747,6 +805,9 @@ impl Client {
                 cmds.extend(e.ask_unknown_servers());
                 cmds.extend(e.greet_servers());
                 cmds.extend(e.take_deferred());
+                cmds.extend(e.ask_history_due());
+                cmds.extend(e.early_asks_due());
+                e.pieces_lost();
                 cmds
             };
             self.emit(news.into_iter().flatten().collect());
@@ -764,6 +825,7 @@ impl Client {
             // Off the async threads: a flush is disk I/O.
             let _ = tokio::task::spawn_blocking(move || {
                 c.flush(false);
+                c.note_early_seals();
                 c.trim_chats();
             })
             .await;
@@ -873,7 +935,7 @@ impl Client {
                 if let Err(e) = store.write(&ops, true) {
                     kept = false;
                     tracing::error!("{e}");
-                    self.notice(format!("Couldn't save messages: {e}"));
+                    self.notice(lang::because(tr!("Couldn't save messages"), &e.to_string()));
                 }
             }
             tracing::trace!(kept, ops = ops.len(), "wrote messages");
@@ -889,7 +951,7 @@ impl Client {
             save_snapshot(dir, &snap, self.vault()).unwrap_or_else(|e| {
                 kept = false;
                 tracing::error!("could not save state: {e}");
-                self.notice(format!("Couldn't save local state: {e}"));
+                self.notice(lang::because(tr!("Couldn't save local state", in "what's kept on this device beside the messages"), &e.to_string()));
             });
         }
         tracing::trace!(kept, up_to, "saved");
@@ -1062,6 +1124,7 @@ impl Client {
             // in another comes this way (`calls::log_busy`).
             self.tell_notes(&mut e);
         }
+        self.look_for_new_files();
         self.emit(changes);
         self.run(cmds).await;
     }
@@ -1205,13 +1268,13 @@ impl Client {
                     let (sid, version, id) = (manifest.server_id.clone(), manifest.version, manifest.id.clone());
                     let packed = control::deflate_event(&event);
                     let sha256 = control::sha256_hex(&packed);
+                    let json_size = serde_json::to_vec(&event).map(|v| v.len() as u64).unwrap_or(0);
+                    let body = one_message(&ControlEvent::SnapshotRef { server_id: sid, version, id: id.clone(), size: json_size, sha256 })?;
                     let dir = self.inner.opts.data_dir.clone().unwrap_or_else(std::env::temp_dir).join("outgoing");
                     std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
+                    // Not translated: a file's name.
                     let path = dir.join(format!("snapshot-{id}.sgz"));
                     self.vault().write(&path, &packed).map_err(|e| ClientError::Io(e.to_string()))?;
-                    let json_size = serde_json::to_vec(&event).map(|v| v.len() as u64).unwrap_or(0);
-                    let head = ControlEvent::SnapshotRef { server_id: sid, version, id, size: json_size, sha256 };
-                    let body = control::encode(&head).remove(0);
                     let r = b.send(&group, OutgoingMessage { body, attachments: vec![path.to_string_lossy().into_owned()], ..Default::default() }).await;
                     let _ = std::fs::remove_file(&path);
                     r?;
@@ -1227,7 +1290,7 @@ impl Client {
                     if !now && !c.inner.opts.admin_reconcile_delay.is_zero() {
                         tokio::time::sleep(c.inner.opts.admin_reconcile_delay).await;
                     }
-                    let chans: Vec<crate::history::ChannelHistory> = {
+                    let mut chans: Vec<crate::history::ChannelHistory> = {
                         let mut e = c.inner.engine.lock().unwrap();
                         let groups = e.claim_history(&id, groups);
                         let per = crate::history::per_channel(groups.len());
@@ -1240,6 +1303,7 @@ impl Client {
                     if chans.is_empty() {
                         return;
                     }
+                    crate::history::fit(&mut chans);
                     let count = chans.iter().map(|h| h.items.len() as u32).sum();
                     let groups: Vec<GroupId> = chans.iter().map(|h| h.group).collect();
                     let items = chans;
@@ -1255,23 +1319,38 @@ impl Client {
                     if let Err(e) = std::fs::create_dir_all(&dir) {
                         return tracing::warn!("history: {e}");
                     }
+                    // Not translated: a file's name.
                     let path = dir.join(format!("history-{id}.bin"));
                     if let Err(e) = c.vault().write(&path, &data) {
                         return tracing::warn!("history: {e}");
                     }
+                    let lost = groups.clone();
+                    tracing::info!("sending the history of {} channels, {count} messages", groups.len());
                     let head = ControlEvent::HistoryRef { groups, id, key: mine, count, sha256 };
-                    let body = control::encode(&head).remove(0);
-                    let r = c
-                        .inner
-                        .backend
-                        .send(&control, OutgoingMessage { body, attachments: vec![path.to_string_lossy().into_owned()], ..Default::default() })
-                        .await;
+                    // From 27 channels on it takes several messages. The
+                    // file goes with the last, which makes it whole.
+                    let mut bodies = control::encode(&head);
+                    let last = bodies.pop().unwrap_or_default();
+                    let mut r = Ok(0);
+                    for body in bodies {
+                        if r.is_ok() {
+                            r = c.inner.backend.send(&control, OutgoingMessage { body, ..Default::default() }).await;
+                        }
+                    }
+                    if r.is_ok() {
+                        let file = OutgoingMessage { body: last, attachments: vec![path.to_string_lossy().into_owned()], turn: FilesTurn::History, ..Default::default() };
+                        r = c.inner.backend.send(&control, file).await;
+                    }
                     let _ = std::fs::remove_file(&path);
                     if let Err(e) = r {
                         tracing::warn!("sending history failed: {e}");
+                        c.inner.history_lost.lock().unwrap().extend(lost);
                     }
                 });
             }
+            Command::AnswerFiles { server, control, who, id, key, files, first, members } => self.answer_files(server, control, who, id, key, files, first, members),
+            Command::TakeFiles { server, from, id, key, secret, data, files } => self.take_files(server, from, id, key, secret, data, files),
+            Command::TakePhoneFiles { files } => self.take_phone_files(files),
             Command::Interaction(i) => {
                 // Per person, at most `commands_per_minute` (5) a minute.
                 let ok = {
@@ -1319,6 +1398,7 @@ impl Client {
                         }
                     }
                     if let Some(g) = alert {
+                        // Not translated: it goes to the moderators' channel.
                         let text = format!("🛡️ AutoMod flagged a message from {name} in #{channel} ({why}): “{excerpt}”");
                         let msg = OutgoingMessage { body: text, ..Default::default() };
                         match c.inner.backend.send_full(&g, msg.clone()).await {
@@ -1342,9 +1422,13 @@ impl Client {
                         tokio::time::sleep(p).await;
                     }
                     // The post as it is now: edited or deleted meanwhile.
-                    match c.inner.engine.lock().unwrap().lookup(&source) {
-                        Some(m) if m.deleted => return,
-                        Some(m) => body = m.body,
+                    let now = || {
+                        let e = c.inner.engine.lock().unwrap();
+                        e.lookup(&source).map(|m| (e.passed_on_text(&source.group, &m.author, &m.body), m.deleted))
+                    };
+                    match now() {
+                        Some((_, true)) => return,
+                        Some((text, _)) => body = text,
                         None => {}
                     }
                     if paused.is_some() {
@@ -1387,10 +1471,9 @@ impl Client {
                     };
                     // Edited or deleted while we sent it: the change found
                     // no copy then, so make it now.
-                    let now = c.inner.engine.lock().unwrap().lookup(&source);
-                    match now {
-                        Some(m) if m.deleted => c.change_crosspost(target, copy_sent_at, header, None).await,
-                        Some(m) if m.body != body && attachments.is_empty() => c.change_crosspost(target, copy_sent_at, header, Some(m.body)).await,
+                    match now() {
+                        Some((_, true)) => c.change_crosspost(target, copy_sent_at, header, None).await,
+                        Some((text, _)) if text != body && attachments.is_empty() => c.change_crosspost(target, copy_sent_at, header, Some(text)).await,
                         _ => {}
                     }
                 });
@@ -1473,12 +1556,23 @@ impl Client {
         if e.age_gated(group) {
             return vec![];
         }
-        // Threads take some messages out of the channel: load more.
+        // Threads take some messages out of the channel, and cards their
+        // videos: load more.
         let load = if e.has_threads(group) { limit.saturating_mul(3) } else { limit };
-        e.prepare_view(group, load, before);
+        let mut videos = 0;
+        loop {
+            e.prepare_view(group, load.saturating_add(videos), before);
+            match e.card_videos(group) {
+                n if n > videos => videos = n,
+                _ => break,
+            }
+        }
         let mut out = e.messages_view(group, limit, before);
         self.add_sending(&e, group, limit, before, &mut out);
         crate::views::message::mark_grouped(&mut out);
+        let news = e.bridge_news();
+        drop(e);
+        self.emit(news);
         out
     }
 
@@ -1501,6 +1595,7 @@ impl Client {
         let (server, channel) = {
             let e = self.inner.engine.lock().unwrap();
             let (s, ch) = e.locate(&root.group).ok_or(ClientError::NoServer)?;
+            // Not translated: a caller's mistake.
             let ch = ch.ok_or_else(|| ClientError::Invalid("threads are for server channels".into()))?;
             (s.manifest.server_id.clone(), ch.id.clone())
         };
@@ -1517,7 +1612,7 @@ impl Client {
         };
         self.edit(&server, move |m| {
             if m.threads.values().any(|x| x.channel == t.channel && x.root_author == t.root_author && x.root_sent_at == t.root_sent_at) {
-                return Err(ClientError::Invalid("that message already has a thread".into()));
+                return Err(ClientError::Invalid(word!("that message already has a thread").into()));
             }
             m.threads.insert(t.id.clone(), t);
             Ok(())
@@ -1541,10 +1636,10 @@ impl Client {
     fn post_text(&self, group: &GroupId, title: &str, body: &str) -> CResult<(String, String)> {
         let title = title.trim();
         if title.is_empty() {
-            return Err(ClientError::Invalid("a post needs a title".into()));
+            return Err(ClientError::Invalid(word!("a post needs a title").into()));
         }
         if self.inner.engine.lock().unwrap().is_media(group) {
-            return Err(ClientError::Invalid("a media channel's posts need an image or video (create_media_post)".into()));
+            return Err(ClientError::Invalid(word!("a media channel's posts need an image or video").into()));
         }
         let text = prepare_text::post_source(title, body);
         Ok((title.to_string(), text))
@@ -1564,13 +1659,13 @@ impl Client {
     fn media_post_text(&self, group: &GroupId, title: &str, body: &str, path: &str) -> CResult<(String, String)> {
         let title = title.trim();
         if title.is_empty() {
-            return Err(ClientError::Invalid("a post needs a title".into()));
+            return Err(ClientError::Invalid(word!("a post needs a title").into()));
         }
         if !self.inner.engine.lock().unwrap().is_forum(group) {
-            return Err(ClientError::Invalid("not a forum or media channel".into()));
+            return Err(ClientError::Invalid(word!("not a forum or media channel").into()));
         }
         if !crate::file_types::media_post_ok(path) {
-            return Err(ClientError::Invalid("a media post is an image or video".into()));
+            return Err(ClientError::Invalid(word!("a media post is an image or video").into()));
         }
         let text = prepare_text::post_source(title, body);
         Ok((title.to_string(), text))
@@ -1591,6 +1686,7 @@ impl Client {
 
     /// [`Client::register_commands`] with their kinds: typed, or used on a
     /// message or a member from an Apps menu.
+    // Not translated: for whoever runs a bot.
     pub async fn register_command_list(&self, server: &ServerId, bot: &Aci, commands: Vec<SlashCommand>) -> CResult<()> {
         let mine: Vec<SlashCommand> = commands
             .into_iter()
@@ -1605,11 +1701,11 @@ impl Client {
             })
             .collect();
         if let Some(c) = mine.iter().find(|c| !valid_command_name(&c.name)) {
-            return Err(ClientError::Invalid(format!("/{} isn't a command name (a-z, 0-9, - and _)", c.name)));
+            return Err(ClientError::Invalid(format!("/{} isn't a command name (a-z, 0-9, - and _)", c.name).into()));
         }
         self.edit(server, |m| {
             if let Some(c) = mine.iter().find(|c| m.commands.iter().any(|o| o.name == c.name && &o.bot != bot)) {
-                return Err(ClientError::Invalid(format!("another bot answers /{}", c.name)));
+                return Err(ClientError::Invalid(format!("another bot answers /{}", c.name).into()));
             }
             // Registering again keeps who may use each command, and where.
             let mut mine = mine;
@@ -1711,10 +1807,11 @@ impl Client {
                 q.pop_front();
             }
             if q.len() >= 5 {
-                return Err(ClientError::Invalid("apps answer 5 commands a minute: wait a moment".into()));
+                return Err(ClientError::Invalid(word!("apps answer 5 commands a minute: wait a moment").into()));
             }
             q.push_back(now);
         }
+        // Not translated: a caller's mistake.
         let dm = crate::ids::dm_group(app).ok_or_else(|| ClientError::Invalid("not an account".into()))?;
         let text = text.trim();
         let used: String = text.lines().next().unwrap_or("").chars().take(200).collect();
@@ -1758,9 +1855,9 @@ impl Client {
     pub async fn set_command_access(&self, server: &ServerId, name: &str, roles: BTreeSet<RoleId>, channels: BTreeSet<ChannelId>) -> CResult<()> {
         self.edit(server, |m| {
             if roles.iter().any(|r| m.role(r).is_none()) || channels.iter().any(|c| m.channel(c).is_none()) {
-                return Err(ClientError::Invalid("no such role or channel".into()));
+                return Err(ClientError::Invalid(word!("no such role or channel").into()));
             }
-            let c = m.commands.iter_mut().find(|c| c.name == name).ok_or_else(|| ClientError::Invalid(format!("no /{name} here")))?;
+            let c = m.commands.iter_mut().find(|c| c.name == name).ok_or_else(|| ClientError::said(|| tr!("no /{name} here", in "why a command's limits couldn't be set: the server has no such command")))?;
             c.roles = roles;
             c.channels = channels;
             Ok(())
@@ -1777,6 +1874,7 @@ impl Client {
 
     /// Answer an interaction, quoting it (for a button press, the bot's
     /// message the button was under).
+    // Not translated: for whoever runs a bot.
     pub async fn reply_to(&self, i: &crate::views::Interaction, text: &str) -> CResult<u64> {
         let group = GroupId::from_base64(&i.group).map_err(|_| ClientError::Invalid("bad group".into()))?;
         let quoted = if i.message_author.is_empty() { &i.author } else { &i.message_author };
@@ -1798,6 +1896,7 @@ impl Client {
     /// Answer with buttons and select menus under the answer. A pick from
     /// a menu comes back as an interaction with `button` (the menu's id)
     /// and `selected` set.
+    // Not translated: for whoever runs a bot.
     pub async fn reply_with_components(&self, i: &crate::views::Interaction, text: &str, buttons: Vec<crate::control::Button>) -> CResult<u64> {
         // Buttons travel in a server's control group: used 1:1, the text.
         if i.private {
@@ -1823,7 +1922,7 @@ impl Client {
         }
         let at = self.reply_to(i, text).await?;
         let r = self.inner.engine.lock().unwrap().set_buttons(MessageRef { group, author: self.me(), sent_at: at }, buttons);
-        let (changes, cmds) = r.map_err(ClientError::Invalid)?;
+        let (changes, cmds) = r.map_err(|e| ClientError::Invalid(e.into()))?;
         self.emit(changes);
         self.run(cmds).await;
         Ok(at)
@@ -1833,6 +1932,7 @@ impl Client {
     /// (Discord's ephemeral reply). It goes to them 1:1, headed with the
     /// channel, and their app shows it there; Signal's own apps show it as
     /// a 1:1 message.
+    // Not translated: for whoever runs a bot.
     pub async fn reply_privately(&self, i: &crate::views::Interaction, text: &str) -> CResult<u64> {
         let to = Aci(i.author.clone());
         let g = crate::ids::dm_group(&to).ok_or_else(|| ClientError::Invalid("no one to answer".into()))?;
@@ -1859,13 +1959,14 @@ impl Client {
     /// Answer an interaction with a form for whoever it came from: a title
     /// and one to five boxes. Their answers come back as an interaction with
     /// `modal` set to the returned id (within 15 minutes, or never).
+    // Not translated: for whoever runs a bot.
     pub async fn open_modal(&self, i: &crate::views::Interaction, title: &str, fields: Vec<crate::modal::ModalField>) -> CResult<String> {
         if i.private {
             return Err(ClientError::Invalid("forms need a server: answer with text".into()));
         }
         let group = GroupId::from_base64(&i.group).map_err(|_| ClientError::Invalid("bad group".into()))?;
         let r = self.inner.engine.lock().unwrap().open_modal(&Aci(i.author.clone()), group, title, fields);
-        let (id, cmd) = r.map_err(ClientError::Invalid)?;
+        let (id, cmd) = r.map_err(|e| ClientError::Invalid(e.into()))?;
         self.run(vec![cmd]).await;
         Ok(id)
     }
@@ -1884,7 +1985,7 @@ impl Client {
     /// them; or, with `None`, put the form away.
     pub async fn submit_modal(&self, id: &str, values: Option<BTreeMap<String, String>>) -> CResult<()> {
         let r = self.inner.engine.lock().unwrap().submit_modal(id, values);
-        if let Some(cmd) = r.map_err(ClientError::Invalid)? {
+        if let Some(cmd) = r.map_err(|e| ClientError::Invalid(e.into()))? {
             self.run(vec![cmd]).await;
         }
         Ok(())
@@ -1898,7 +1999,7 @@ impl Client {
     /// Pick from a select menu under a bot's message (the choices' values).
     pub async fn pick(&self, group: &GroupId, bot: &Aci, sent_at: u64, id: &str, values: Vec<String>) -> CResult<()> {
         let target = MessageRef { group: *group, author: bot.clone(), sent_at };
-        let cmd = self.inner.engine.lock().unwrap().press_button(&target, id, values).map_err(ClientError::Invalid)?;
+        let cmd = self.inner.engine.lock().unwrap().press_button(&target, id, values).map_err(|e| ClientError::Invalid(e.into()))?;
         self.run(vec![cmd]).await;
         Ok(())
     }
@@ -1916,7 +2017,7 @@ impl Client {
     pub async fn host_webhooks(&self, base_url: &str) -> CResult<()> {
         let url = base_url.trim();
         if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 300 || url.chars().any(char::is_whitespace) {
-            return Err(ClientError::Invalid("the base URL must be http(s)://…".into()));
+            return Err(ClientError::Invalid(word!("the base URL must be http(s)://…").into()));
         }
         let cmds = self.inner.engine.lock().unwrap().host_webhooks(url);
         self.run(cmds).await;
@@ -1940,13 +2041,13 @@ impl Client {
     pub async fn create_webhook(&self, server: &ServerId, channel: &ChannelId, name: &str, host: &Aci) -> CResult<(String, String)> {
         let name: String = name.trim().chars().filter(|c| !c.is_control()).collect();
         if name.is_empty() || name.chars().count() > crate::webhook::MAX_NAME {
-            return Err(ClientError::Invalid("a webhook needs a name (up to 80 characters)".into()));
+            return Err(ClientError::Invalid(word!("a webhook needs a name (up to 80 characters)").into()));
         }
         // A webhook's message isn't a post (channel_editor::webhook_channels).
         if self.manifest(server).and_then(|m| m.channel(channel).map(|c| c.forum || c.media)).unwrap_or(false) {
-            return Err(ClientError::Invalid("a webhook posts into a channel with a chat, not a forum".into()));
+            return Err(ClientError::Invalid(word!("a webhook posts into a channel with a chat, not a forum").into()));
         }
-        let (_, token) = crate::history::new_key().map_err(ClientError::Invalid)?;
+        let (_, token) = crate::history::new_key().map_err(|e| ClientError::Invalid(e.into()))?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         let me = self.me();
         let w = Webhook {
@@ -1959,7 +2060,7 @@ impl Client {
         };
         self.edit(server, |m| {
             if m.channel(channel).is_none() {
-                return Err(ClientError::Invalid("no such channel".into()));
+                return Err(ClientError::Invalid(word!("no such channel").into()));
             }
             m.webhooks.push(w);
             Ok(())
@@ -1973,7 +2074,7 @@ impl Client {
             let n = m.webhooks.len();
             m.webhooks.retain(|w| w.id != id);
             if m.webhooks.len() == n {
-                return Err(ClientError::Invalid("no such webhook".into()));
+                return Err(ClientError::Invalid(word!("no such webhook").into()));
             }
             Ok(())
         })
@@ -1997,8 +2098,15 @@ impl Client {
                     channel: w.channel.0.clone(),
                     channel_name: ch.map(|c| c.name.clone()).unwrap_or_default(),
                     host: w.host.0.clone(),
-                    line: format!("Posts in {place} · Hosted by {host_name}{}", if base_url.is_none() { " (offline)" } else { "" }),
-                    made_by: format!("Made by {created_by_name}"),
+                    line: lang::facts([
+                        tr!("Posts in {channel}", in "a webhook, in the server's settings", channel = place),
+                        if base_url.is_none() {
+                            tr!("Hosted by {name} (offline)", in "a webhook: whose sigcord passes its messages on", name = host_name)
+                        } else {
+                            tr!("Hosted by {name}", in "a webhook: whose sigcord passes its messages on", name = host_name)
+                        },
+                    ]),
+                    made_by: tr!("Made by {name}", in "a webhook, and who made it", name = created_by_name),
                     host_name,
                     base_url,
                     created_by_name,
@@ -2026,6 +2134,7 @@ impl Client {
     /// host the webhook and it's under its rate limit: checked before
     /// anything is done for a post (its picture is fetched only for one
     /// that will go, so pictures are held to the posts' limit too).
+    // Not translated: the answer to the program that posts.
     pub fn webhook_target(&self, id: &str, token: &str, username: Option<&str>) -> CResult<(ServerId, GroupId, String)> {
         let me = self.me();
         let target = {
@@ -2076,8 +2185,9 @@ impl Client {
         let label = {
             let e = self.inner.engine.lock().unwrap();
             if !e.follow_targets(source).iter().any(|(s, c, _)| s == server && c == target) {
-                return Err(ClientError::Invalid("can't follow that channel into that one".into()));
+                return Err(ClientError::Invalid(word!("can't follow that channel into that one").into()));
             }
+            // Not translated: a caller's mistake.
             let Some((s, Some(ch))) = e.locate(source) else { return Err(ClientError::Invalid("not a channel".into())) };
             format!("{} #{}", s.manifest.name, ch.name)
         };
@@ -2087,7 +2197,7 @@ impl Client {
         let f = ChannelFollow { id: id.clone(), source_group: *source, source: label, target: target.clone(), by: me, since: now_ms(), device };
         self.edit(server, |m| {
             if m.channel_follows.iter().any(|x| x.source_group == f.source_group && x.target == f.target) {
-                return Err(ClientError::Invalid("already followed there".into()));
+                return Err(ClientError::Invalid(word!("already followed there").into()));
             }
             m.channel_follows.push(f);
             Ok(())
@@ -2102,7 +2212,7 @@ impl Client {
             let before = m.channel_follows.len();
             m.channel_follows.retain(|f| f.id != id);
             if m.channel_follows.len() == before {
-                return Err(ClientError::Invalid("no such follow".into()));
+                return Err(ClientError::Invalid(word!("no such follow").into()));
             }
             Ok(())
         })
@@ -2161,7 +2271,7 @@ impl Client {
                 && digits.chars().all(|c| c.is_ascii_digit())
         });
         if !ok {
-            return Err(ClientError::Invalid("a Signal username looks like name.42".into()));
+            return Err(ClientError::Invalid(word!("a Signal username looks like name.42").into()));
         }
         Ok(self.inner.backend.lookup_username(&u).await?)
     }
@@ -2211,7 +2321,7 @@ impl Client {
     fn write_backup(&self, dest: &std::path::Path, moving: bool) -> CResult<String> {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
         let Some(dir) = self.inner.opts.data_dir.clone() else {
-            return Err(ClientError::Invalid("this app keeps nothing on disk to back up".into()));
+            return Err(ClientError::Invalid(word!("this app keeps nothing on disk to back up").into()));
         };
         self.flush(true);
         let tmp = dir.join(format!("backup-{}", uuid::Uuid::new_v4().simple()));
@@ -2239,7 +2349,7 @@ impl Client {
             if moving {
                 // The rest is saved as it changes.
                 if !friend_map_glue::save(self) {
-                    return Err(ClientError::Io("the friend map couldn't be saved".into()));
+                    return Err(ClientError::Io(tr!("the friend map couldn't be saved").into()));
                 }
                 use crate::linking::along;
                 for name in along::names(&dir).map_err(io)? {
@@ -2265,10 +2375,10 @@ impl Client {
     /// app may end at any point of it (linking/restore.rs).
     pub fn restore_backup(src: &std::path::Path, recovery_key: &str, data_dir: &std::path::Path, me: &Aci, vault: &Vault) -> CResult<()> {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
-        let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid("that isn't a recovery key (13 groups of 4 letters and digits)".into()))?;
+        let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid(word!("that isn't a recovery key (13 groups of 4 letters and digits)").into()))?;
         crate::linking::restore::finish(data_dir).map_err(io)?;
         if crate::linking::restore::has_data(data_dir) {
-            return Err(ClientError::Invalid("this install already has data: restore into a fresh one".into()));
+            return Err(ClientError::Invalid(word!("this install already has data: restore into a fresh one").into()));
         }
         let tmp = crate::linking::restore::begin(data_dir).map_err(io)?;
         let result = (|| {
@@ -2284,11 +2394,11 @@ impl Client {
                     None => Ok(()),
                 },
             })
-            .map_err(|e| ClientError::Invalid(crate::backup::why(&e)))?;
+            .map_err(|e| ClientError::Invalid(crate::backup::why(&e).into()))?;
             let about: serde_json::Value =
-                serde_json::from_slice(&vault.read(tmp.join("about.json")).map_err(io)?).map_err(|e| ClientError::Invalid(e.to_string()))?;
+                serde_json::from_slice(&vault.read(tmp.join("about.json")).map_err(io)?).map_err(|e| ClientError::Invalid(e.to_string().into()))?;
             if about.get("me").and_then(|v| v.as_str()) != Some(me.0.as_str()) {
-                return Err(ClientError::Invalid("this backup is of another Signal account".into()));
+                return Err(ClientError::Invalid(word!("this backup is of another Signal account").into()));
             }
             // Backups made before `moment` said so: another install's count.
             if let Some(mut snap) = load_snapshot(&tmp, vault).filter(|s| s.saved > 0) {
@@ -2313,7 +2423,7 @@ impl Client {
     /// A post's tags (a forum's own).
     pub async fn set_thread_tags(&self, server: &ServerId, id: &str, tags: &[String]) -> CResult<()> {
         self.edit(server, |m| {
-            let mut t = m.threads.get(id).cloned().ok_or_else(|| ClientError::Invalid("no such thread".into()))?;
+            let mut t = m.threads.get(id).cloned().ok_or_else(|| ClientError::Invalid(word!("no such thread").into()))?;
             t.tags = tags.iter().cloned().collect();
             m.threads.insert(id.to_string(), t);
             Ok(())
@@ -2333,8 +2443,9 @@ impl Client {
     /// A thread's root, then its messages, oldest first.
     pub fn thread_messages(&self, server: &ServerId, id: &str) -> Vec<MessageView> {
         let mut e = self.inner.engine.lock().unwrap();
-        if let Some((g, root)) = e.thread_place(server, id) {
-            e.prepare_since(&g, root.sent_at);
+        let since = e.manifest(server).and_then(|m| m.threads.get(id)).map(|t| t.since());
+        if let (Some((g, _)), Some(since)) = (e.thread_place(server, id), since) {
+            e.prepare_since(&g, since);
         }
         let mut out = e.thread_messages_view(server, id);
         self.add_sending_in_thread(&e, server, id, &mut out);
@@ -2364,7 +2475,7 @@ impl Client {
     pub async fn edit_thread(&self, server: &ServerId, id: &str, name: Option<String>, archived: Option<bool>) -> CResult<()> {
         let name = name.map(|n| crate::thread_words::name_of(&n)).transpose().map_err(|e| ClientError::Invalid(e.into()))?;
         self.edit(server, |m| {
-            let mut t = m.threads.get(id).cloned().ok_or_else(|| ClientError::Invalid("no such thread".into()))?;
+            let mut t = m.threads.get(id).cloned().ok_or_else(|| ClientError::Invalid(word!("no such thread").into()))?;
             if let Some(n) = &name {
                 t.name = n.clone();
             }
@@ -2381,7 +2492,7 @@ impl Client {
     /// Delete a thread. Its messages stay in the chat, as plain replies.
     pub async fn delete_thread(&self, server: &ServerId, id: &str) -> CResult<()> {
         self.edit(server, |m| {
-            m.threads.remove(id).ok_or_else(|| ClientError::Invalid("no such thread".into()))?;
+            m.threads.remove(id).ok_or_else(|| ClientError::Invalid(word!("no such thread").into()))?;
             Ok(())
         })
         .await
@@ -2402,8 +2513,9 @@ impl Client {
 
     /// Start (or go to) a 1:1 chat. It's listed under Signal; its id is
     /// what to send to.
+    // Not translated: a caller's mistake.
     pub fn open_dm(&self, peer: &Aci) -> CResult<GroupId> {
-        let g = crate::ids::dm_group(peer).ok_or_else(|| ClientError::Invalid("not a Signal account id".into()))?;
+        let g = crate::ids::dm_group(peer).ok_or_else(|| ClientError::Invalid(word!("not a Signal account id").into()))?;
         if self.inner.engine.lock().unwrap().ensure_dm(&g) {
             self.emit(vec![Change::Servers, Change::Channels { server: crate::HOME.into() }]);
         }
@@ -2413,6 +2525,7 @@ impl Client {
     /// Answer a message request: accept it, or delete the chat, block its
     /// sender, or both. Our other devices are told.
     pub async fn answer_request(&self, group: &GroupId, answer: RequestAnswer) -> CResult<()> {
+        // Not translated: a caller's mistake.
         let peer = crate::ids::dm_peer(group).ok_or_else(|| ClientError::Invalid("not a 1:1 chat".into()))?;
         self.inner.backend.answer_request(&peer, answer).await?;
         let ch = self.inner.engine.lock().unwrap().answer_request(&peer, answer);
@@ -2454,6 +2567,7 @@ impl Client {
     /// Turn a 1:1 chat's disappearing messages on (seconds) or off.
     pub async fn set_dm_timer(&self, group: &GroupId, timer: Option<u32>) -> CResult<()> {
         if crate::ids::dm_peer(group).is_none() {
+            // Not translated: a caller's mistake.
             return Err(ClientError::Invalid("not a 1:1 chat".into()));
         }
         let timer = timer.filter(|t| *t > 0);
@@ -2626,8 +2740,8 @@ impl Client {
     pub async fn set_my_profile(&self, edit: crate::my_profile::ProfileEdit) -> CResult<()> {
         let update = tokio::task::spawn_blocking(move || crate::my_profile::check(&edit))
             .await
-            .map_err(|e| ClientError::Invalid(e.to_string()))?
-            .map_err(|e| ClientError::Invalid(e.to_string()))?;
+            .map_err(|e| ClientError::Invalid(e.to_string().into()))?
+            .map_err(|e| ClientError::said(|| e.to_string()))?;
         self.inner.backend.set_profile(&update).await?;
         let me = self.me();
         let name = update.joined_name();
@@ -2712,6 +2826,7 @@ impl Client {
         if let Some(info) = self.cached_blob(&blob_key).and_then(|b| serde_json::from_slice(&b).ok()) {
             return Ok(info);
         }
+        // Not translated: for the log.
         let info = self.inner.cdn.fetch("sticker pack", self.inner.backend.sticker_pack(pack)).await?;
         if let Ok(b) = serde_json::to_vec(&info) {
             self.keep_blob(&blob_key, &b);
@@ -2734,22 +2849,6 @@ impl Client {
     /// Add a pack to our Signal's stickers (or take it out), on all our devices.
     pub async fn install_sticker_pack(&self, pack: &PackRef, install: bool) -> CResult<()> {
         Ok(self.inner.backend.install_sticker_pack(pack, install).await?)
-    }
-
-    pub async fn attachment(&self, id: &str) -> CResult<Vec<u8>> {
-        if let Some(b) = self.sending_file(id).or_else(|| self.scheduled_file(id)) {
-            return b;
-        }
-        let blob_key = format!("a:{id}");
-        if let Some(b) = self.cached_blob(&blob_key) {
-            return Ok(b);
-        }
-        if let Some(b) = self.kept_file(id) {
-            return Ok(b);
-        }
-        let b = self.inner.cdn.fetch("attachment", self.inner.backend.attachment(id)).await?;
-        self.keep_blob(&blob_key, &b);
-        Ok(b)
     }
 
     fn cached_blob(&self, key: &str) -> Option<Vec<u8>> {
@@ -2806,7 +2905,7 @@ impl Client {
             q.pop_front();
         }
         if q.len() >= 5 {
-            return Err(ClientError::Invalid("Slow down: bots answer at most 5 commands a minute".into()));
+            return Err(ClientError::Invalid(word!("Slow down: bots answer at most 5 commands a minute").into()));
         }
         q.push_back(now);
         Ok(())
@@ -2816,8 +2915,9 @@ impl Client {
         let msg = self.text_message(group, text, reply_to)?;
         let seen = self.acting(group);
         let sent = self.inner.backend.send_full(group, msg.clone()).await.map_err(|e| self.send_refusal(group, e))?;
-        let at = sent.sent_at;
+        let (at, cards) = (sent.sent_at, sent.previews.clone());
         let ch = self.inner.engine.lock().unwrap().record_sent_with(*group, &msg, sent);
+        self.follow_with_video(group, at, &msg, &cards);
         self.emit(ch);
         self.acted(group, seen);
         self.run_deferred().await;
@@ -2927,13 +3027,13 @@ impl Client {
     /// Save a message's GIF (its `index`th attachment) to send again.
     /// Saving one we have moves it to the front.
     pub async fn save_gif(&self, r: &MessageRef, index: usize) -> CResult<crate::views::GifView> {
-        let msg = self.inner.engine.lock().unwrap().message_copy(r).ok_or_else(|| ClientError::Invalid("no such message".into()))?;
-        let a = msg.attachments.get(index).ok_or_else(|| ClientError::Invalid("no such attachment".into()))?.clone();
+        let msg = self.inner.engine.lock().unwrap().message_copy(r).ok_or_else(|| ClientError::Invalid(word!("no such message").into()))?;
+        let a = msg.attachments.get(index).ok_or_else(|| ClientError::Invalid(word!("no such attachment").into()))?.clone();
         let Some(ext) = crate::media::gif_ext(&a) else {
-            return Err(ClientError::Invalid("that isn't a GIF".into()));
+            return Err(ClientError::Invalid(word!("that isn't a GIF").into()));
         };
         if a.size > MAX_GIF_BYTES {
-            return Err(ClientError::Invalid("that GIF is too big to save".into()));
+            return Err(ClientError::Invalid(word!("that GIF is too big to save").into()));
         }
         let bytes = self.attachment(&a.id).await?;
         self.store_gif(&bytes, ext, &a.content_type, a.width, a.height)
@@ -2942,7 +3042,7 @@ impl Client {
     /// Keep a GIF's bytes as a favourite.
     fn store_gif(&self, bytes: &[u8], ext: &str, content_type: &str, width: u32, height: u32) -> CResult<crate::views::GifView> {
         if bytes.len() as u64 > MAX_GIF_BYTES {
-            return Err(ClientError::Invalid("that GIF is too big to save".into()));
+            return Err(ClientError::Invalid(word!("that GIF is too big to save").into()));
         }
         let id = crate::control::sha256_hex(bytes)[..32].to_string();
         let dir = self.gif_dir();
@@ -2980,7 +3080,7 @@ impl Client {
             (l.clone(), gone)
         });
         if gone.is_empty() {
-            return Err(ClientError::Invalid("no such GIF".into()));
+            return Err(ClientError::Invalid(word!("no such GIF").into()));
         }
         for g in gone {
             let _ = std::fs::remove_file(&g.path);
@@ -3015,7 +3115,7 @@ impl Client {
         let key = key.map(str::trim).filter(|k| !k.is_empty());
         if let Some(k) = key {
             if !crate::gifsearch::valid_key(k) {
-                return Err(ClientError::Invalid("that doesn't look like a GIPHY API key".into()));
+                return Err(ClientError::Invalid(word!("that doesn't look like a GIPHY API key").into()));
             }
         }
         if let Some(f) = self.gif_key_file() {
@@ -3037,15 +3137,16 @@ impl Client {
 
     /// Search GIPHY (trending GIFs for an empty query), a page at a time.
     pub async fn search_gifs(&self, query: &str, offset: u32) -> CResult<Vec<crate::gifsearch::FoundGif>> {
-        let key = self.gif_key().ok_or_else(|| ClientError::Invalid("GIF search needs a GIPHY API key: add yours in settings".into()))?;
+        let key = self.gif_key().ok_or_else(|| ClientError::Invalid(word!("GIF search needs a GIPHY API key: add yours in settings").into()))?;
         let body = self.inner.backend.http_get(&crate::gifsearch::search_url(&key, query, offset), 2 * 1024 * 1024).await?;
-        crate::gifsearch::parse(&body).map_err(ClientError::Invalid)
+        crate::gifsearch::parse(&body).map_err(|e| ClientError::Invalid(e.into()))
     }
 
     /// A found GIF's bytes (its preview or the GIF itself), kept so it
     /// shows again without asking GIPHY.
     pub async fn gif_bytes(&self, url: &str) -> CResult<Vec<u8>> {
         if !crate::gifsearch::allowed(url) {
+            // Not translated: a caller's mistake.
             return Err(ClientError::Invalid("not a GIPHY address".into()));
         }
         let key = format!("g:{url}");
@@ -3102,7 +3203,7 @@ impl Client {
         self.in_chat(group)?;
         // As the view's can_edit says: an edit carries text alone.
         if !self.inner.engine.lock().unwrap().may_edit(&r) {
-            return Err(ClientError::Invalid("only the text of your own messages can be edited".into()));
+            return Err(ClientError::Invalid(word!("only the text of your own messages can be edited").into()));
         }
         // An archived thread's are read-only (its view's can_edit).
         if self.inner.engine.lock().unwrap().in_archived_thread(&r) {
@@ -3117,10 +3218,7 @@ impl Client {
     }
 
     pub async fn delete_message(&self, group: &GroupId, sent_at: u64) -> CResult<()> {
-        self.in_chat(group)?;
-        self.inner.backend.delete(group, sent_at).await.map_err(|e| self.refusal(group, Attempt::Delete, e))?;
-        self.apply(BackendEvent::Delete { group: *group, author: self.me(), target_sent_at: sent_at }).await;
-        Ok(())
+        self.delete_for_everyone(&MessageRef { group: *group, author: self.me(), sent_at }).await
     }
 
     /// Start a poll: a question and 2 to 10 options (Signal's limits).
@@ -3133,11 +3231,11 @@ impl Client {
         let question = question.trim();
         let options: Vec<String> = options.iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
         if question.is_empty() || !(crate::limits::POLL_MIN_OPTIONS..=crate::limits::POLL_MAX_OPTIONS).contains(&options.len()) {
-            return Err(ClientError::Invalid("a poll needs a question and 2 to 10 options".into()));
+            return Err(ClientError::Invalid(word!("a poll needs a question and 2 to 10 options").into()));
         }
         // Signal's lengths, as the apps' boxes stop at (crate::poll_words).
         if question.chars().count() > crate::poll_words::QUESTION_MAX || options.iter().any(|o| o.chars().count() > crate::poll_words::OPTION_MAX) {
-            return Err(ClientError::Invalid("a poll's question and answers are 100 characters at most".into()));
+            return Err(ClientError::Invalid(word!("a poll's question and answers are 100 characters at most").into()));
         }
         let poll = PollSpec { question: question.into(), options, allow_multiple };
         let msg = self.with_timer(group, OutgoingMessage { poll: Some(poll), ..Default::default() });
@@ -3154,11 +3252,13 @@ impl Client {
         let me = self.me();
         let count = {
             let e = self.inner.engine.lock().unwrap();
+            // Not translated: a caller's mistake.
             let p = e.lookup(poll).and_then(|m| m.poll).ok_or_else(|| ClientError::Invalid("not a poll".into()))?;
             if p.ended {
-                return Err(ClientError::Invalid("the poll has ended".into()));
+                return Err(ClientError::Invalid(word!("the poll has ended").into()));
             }
             if options.iter().any(|o| *o as usize >= p.options.len()) || (!p.allow_multiple && options.len() > 1) {
+                // Not translated: a caller's mistake.
                 return Err(ClientError::Invalid("not an option of this poll".into()));
             }
             p.votes.iter().find(|v| v.voter == me).map(|v| v.count).unwrap_or(0) + 1
@@ -3198,14 +3298,22 @@ impl Client {
     }
 
     /// Delete a message for everyone: ours, or (as a group admin) anyone's.
+    /// The video in its card first (client/card_video.rs).
     pub async fn delete_for_everyone(&self, target: &MessageRef) -> CResult<()> {
-        let me = self.me();
-        if target.author == me {
-            return self.delete_message(&target.group, target.sent_at).await;
-        }
         self.in_chat(&target.group)?;
+        self.video_goes_first(target).await?;
+        self.delete_one(target).await
+    }
+
+    async fn delete_one(&self, target: &MessageRef) -> CResult<()> {
+        let (me, group) = (self.me(), &target.group);
+        if target.author == me {
+            self.inner.backend.delete(group, target.sent_at).await.map_err(|e| self.refusal(group, Attempt::Delete, e))?;
+            self.apply(BackendEvent::Delete { group: *group, author: me, target_sent_at: target.sent_at }).await;
+            return Ok(());
+        }
         if !self.can_delete(target) {
-            return Err(ClientError::Invalid("only the group's admins can delete others' messages".into()));
+            return Err(ClientError::Invalid(word!("only the group's admins can delete others' messages").into()));
         }
         self.inner.backend.admin_delete(&target.group, target).await.map_err(|e| self.refusal(&target.group, Attempt::Delete, e))?;
         self.apply(BackendEvent::AdminDelete { group: target.group, author: me, target: target.clone() }).await;
@@ -3218,7 +3326,7 @@ impl Client {
         self.may_react(target, add)?;
         let seen = self.acting(&target.group);
         let used = add.then(|| emoji.clone());
-        let (ch, cmds) = self.inner.engine.lock().unwrap().react(target, emoji, add).map_err(ClientError::Invalid)?;
+        let (ch, cmds) = self.inner.engine.lock().unwrap().react(target, emoji, add).map_err(|e| ClientError::Invalid(e.into()))?;
         self.emit(ch);
         for cmd in cmds {
             self.run_one(cmd).await.map_err(|e| self.refusal(&target.group, Attempt::React, e))?;
@@ -3235,7 +3343,7 @@ impl Client {
         self.may_react(target, add)?;
         let seen = self.acting(&target.group);
         let used = add.then(|| emoji.clone());
-        let (ch, cmds) = self.inner.engine.lock().unwrap().super_react(target, emoji, add).map_err(ClientError::Invalid)?;
+        let (ch, cmds) = self.inner.engine.lock().unwrap().super_react(target, emoji, add).map_err(|e| ClientError::Invalid(e.into()))?;
         self.emit(ch);
         for cmd in cmds {
             self.run_one(cmd).await.map_err(|e| self.refusal(&target.group, Attempt::React, e))?;
@@ -3267,6 +3375,12 @@ impl Client {
     /// it (gone, in a thread, or too far back).
     pub fn message_depth(&self, target: &MessageRef) -> Option<usize> {
         self.inner.engine.lock().unwrap().message_depth(target)
+    }
+
+    /// Where a message shows: itself, or the one whose card it's the video
+    /// of. Jumps go there.
+    pub fn row_of(&self, target: &MessageRef) -> MessageRef {
+        self.inner.engine.lock().unwrap().row_of(target)
     }
 
     /// The page after `sent_at` in a chat, for a list that has let go of its
@@ -3397,18 +3511,20 @@ impl Client {
 
     /// Create a server: a control group, a #general channel and a manifest.
     pub async fn create_server(&self, name: &str, icon_emoji: Option<&str>) -> CResult<ServerId> {
+        // Not translated: only bots have another.
         self.require_admin_backend("creating servers needs a backend that can create Signal groups")?;
         let name = name.trim();
         if name.is_empty() {
-            return Err(ClientError::Invalid("server needs a name".into()));
+            return Err(ClientError::Invalid(word!("server needs a name").into()));
         }
         let me = self.me();
         let b = &self.inner.backend;
         let mut draft = Manifest::new(name, me.clone(), GroupRef { id: GroupId([0; 32]), master_key: None });
         draft.icon_emoji = icon_emoji.map(String::from);
-        let made = |e| self.group_failed("make the server's Signal groups", e);
+        let made = |e| self.group_failed(|| tr!("Couldn't make the server's Signal groups"), e);
         let control = b.create_group(&planner::control_title(&draft), &planner::control_description(&draft), &[]).await.map_err(made)?;
         draft.control_group = control;
+        // Not translated: it's the new server's, for all its members.
         let cat = Category { id: CategoryId::random(), name: "Text Channels".into(), position: 0 };
         let mut general = Channel {
             id: ChannelId::random(),
@@ -3447,17 +3563,18 @@ impl Client {
         if !m.permissions_of(&self.me()).contains(Permissions::MANAGE_SERVER) {
             return Err(Rejection::MissingPermission("manage_server").into());
         }
-        serde_json::to_string_pretty(&crate::template::Template::of(&m)).map_err(|e| ClientError::Invalid(e.to_string()))
+        serde_json::to_string_pretty(&crate::template::Template::of(&m)).map_err(|e| ClientError::Invalid(e.to_string().into()))
     }
 
     /// A new server, ours, built from a template: its roles, categories
     /// and channels, each channel with its own new Signal group.
     pub async fn create_server_from_template(&self, json: &str, name: Option<&str>) -> CResult<ServerId> {
+        // Not translated: only bots have another.
         self.require_admin_backend("creating servers needs a backend that can create Signal groups")?;
-        let t = crate::template::Template::parse(json).map_err(ClientError::Invalid)?;
+        let t = crate::template::Template::parse(json).map_err(|e| ClientError::Invalid(e.into()))?;
         let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(t.name.trim()).to_string();
         if name.is_empty() {
-            return Err(ClientError::Invalid("server needs a name".into()));
+            return Err(ClientError::Invalid(word!("server needs a name").into()));
         }
         let me = self.me();
         let b = &self.inner.backend;
@@ -3472,7 +3589,7 @@ impl Client {
             draft.rules = t.rules;
             draft.rules_rev = 1;
         }
-        let made = |e| self.group_failed("make the server's Signal groups", e);
+        let made = |e| self.group_failed(|| tr!("Couldn't make the server's Signal groups"), e);
         draft.control_group = b.create_group(&planner::control_title(&draft), &planner::control_description(&draft), &[]).await.map_err(made)?;
         let mut channels = t.channels;
         if channels.is_empty() {
@@ -3546,10 +3663,10 @@ impl Client {
     pub async fn move_channel(&self, server: &ServerId, channel: &ChannelId, category: Option<CategoryId>, index: usize) -> CResult<()> {
         self.edit(server, |m| {
             if m.channel(channel).is_none() {
-                return Err(ClientError::Invalid("no such channel".into()));
+                return Err(ClientError::Invalid(word!("no such channel").into()));
             }
             if category.as_ref().is_some_and(|c| !m.categories.iter().any(|k| &k.id == c)) {
-                return Err(ClientError::Invalid("no such category".into()));
+                return Err(ClientError::Invalid(word!("no such category").into()));
             }
             let order: Vec<ChannelId> = {
                 let siblings = m.channel_tree().into_iter().find(|(c, _)| c.map(|c| &c.id) == category.as_ref()).map(|(_, chans)| chans).unwrap_or_default();
@@ -3577,7 +3694,7 @@ impl Client {
             let mut cats: Vec<(i32, String, CategoryId)> = m.categories.iter().map(|c| (c.position, c.name.clone(), c.id.clone())).collect();
             cats.sort();
             let Some(from) = cats.iter().position(|c| &c.2 == category) else {
-                return Err(ClientError::Invalid("no such category".into()));
+                return Err(ClientError::Invalid(word!("no such category").into()));
             };
             let moved = cats.remove(from);
             cats.insert(index.min(cats.len()), moved);
@@ -3596,11 +3713,11 @@ impl Client {
     pub async fn rename_category(&self, server: &ServerId, category: &CategoryId, name: &str) -> CResult<()> {
         let name = name.trim().to_string();
         if name.is_empty() {
-            return Err(ClientError::Invalid("a category needs a name".into()));
+            return Err(ClientError::Invalid(word!("a category needs a name").into()));
         }
         self.edit(server, |m| {
             let Some(c) = m.categories.iter_mut().find(|c| &c.id == category) else {
-                return Err(ClientError::Invalid("no such category".into()));
+                return Err(ClientError::Invalid(word!("no such category").into()));
             };
             c.name = name;
             Ok(())
@@ -3615,7 +3732,7 @@ impl Client {
     pub async fn delete_category(&self, server: &ServerId, category: &CategoryId) -> CResult<()> {
         self.edit(server, |m| {
             if !m.categories.iter().any(|c| &c.id == category) {
-                return Err(ClientError::Invalid("no such category".into()));
+                return Err(ClientError::Invalid(word!("no such category").into()));
             }
             let known = |c: &Option<CategoryId>| c.as_ref().is_some_and(|id| m.categories.iter().any(|k| &k.id == id));
             let next = m.channels.iter().filter(|c| !known(&c.category)).map(|c| c.position).max().unwrap_or(-1) + 1;
@@ -3669,10 +3786,11 @@ impl Client {
         visibility: Visibility,
         opt_in: bool,
     ) -> CResult<ChannelId> {
+        // Not translated: only bots have another.
         self.require_admin_backend("creating channels needs a backend that can create Signal groups")?;
         let name = channel_name(name, kind);
         if name.is_empty() {
-            return Err(ClientError::Invalid("channel needs a name".into()));
+            return Err(ClientError::Invalid(word!("channel needs a name").into()));
         }
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !m.permissions_of(&self.me()).contains(Permissions::MANAGE_CHANNELS) {
@@ -3700,7 +3818,7 @@ impl Client {
             .backend
             .create_group(&planner::channel_title(&m, &ch), &planner::channel_description(&m, &ch), &[])
             .await
-            .map_err(|e| self.group_failed("make the channel's Signal group", e))?;
+            .map_err(|e| self.group_failed(|| tr!("Couldn't make the channel's Signal group"), e))?;
         let id = ch.id.clone();
         self.refresh_group(&ch.group.id).await;
         self.edit(server, move |m| {
@@ -3722,10 +3840,13 @@ impl Client {
 
     pub async fn edit_channel(&self, server: &ServerId, channel: &ChannelId, edit: ChannelEdit) -> CResult<()> {
         self.edit(server, |m| {
-            let ch = m.channels.iter_mut().find(|c| &c.id == channel).ok_or_else(|| ClientError::Invalid("no such channel".into()))?;
+            let ch = m.channels.iter_mut().find(|c| &c.id == channel).ok_or_else(|| ClientError::Invalid(word!("no such channel").into()))?;
             let kind = edit.kind.unwrap_or(ch.kind);
             if let Some(n) = &edit.name {
                 ch.name = channel_name(n, kind);
+                if ch.name.is_empty() {
+                    return Err(ClientError::Invalid(word!("channel needs a name").into()));
+                }
             } else if kind != ch.kind {
                 // Text channels' names are slugs: "Study Hall" -> "study-hall".
                 ch.name = channel_name(&ch.name, kind);
@@ -3792,7 +3913,7 @@ impl Client {
     pub async fn set_speaker(&self, server: &ServerId, channel: &ChannelId, who: &Aci, on: bool) -> CResult<()> {
         self.edit(server, |m| {
             if m.channel(channel).map(|c| c.kind) != Some(ChannelKind::Stage) {
-                return Err(ClientError::Invalid("that isn't a stage channel".into()));
+                return Err(ClientError::Invalid(word!("that isn't a stage channel").into()));
             }
             let speakers = m.stages.entry(channel.clone()).or_default();
             if on {
@@ -3823,7 +3944,7 @@ impl Client {
     /// What Signal doesn't take of that is done later (client/unfinished.rs).
     pub async fn delete_channel(&self, server: &ServerId, channel: &ChannelId) -> CResult<()> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
-        let ch = m.channel(channel).cloned().ok_or_else(|| ClientError::Invalid("no such channel".into()))?;
+        let ch = m.channel(channel).cloned().ok_or_else(|| ClientError::Invalid(word!("no such channel").into()))?;
         let admin = self.capabilities().group_admin;
         let left = vec![LeftGroup { group: ch.group.id, deleted: Some(ch.name.clone()) }];
         let change = |m: &mut Manifest| {
@@ -3866,7 +3987,7 @@ impl Client {
 
     pub async fn edit_role(&self, server: &ServerId, role: &RoleId, edit: RoleEdit) -> CResult<()> {
         self.edit(server, |m| {
-            let r = m.roles.iter_mut().find(|r| &r.id == role).ok_or_else(|| ClientError::Invalid("no such role".into()))?;
+            let r = m.roles.iter_mut().find(|r| &r.id == role).ok_or_else(|| ClientError::Invalid(word!("no such role").into()))?;
             if let Some(v) = edit.name {
                 r.name = v;
             }
@@ -3896,17 +4017,7 @@ impl Client {
 
     pub async fn delete_role(&self, server: &ServerId, role: &RoleId) -> CResult<()> {
         self.edit(server, |m| {
-            m.roles.retain(|r| &r.id != role);
-            m.members = m.members.iter().map(|(a, mm)| {
-                let mut mm = mm.clone();
-                mm.roles.remove(role);
-                (a.clone(), mm)
-            }).collect();
-            for ch in m.channels.iter_mut() {
-                if let Visibility::Roles(rs) = &mut ch.visibility {
-                    rs.remove(role);
-                }
-            }
+            m.drop_roles(&[role.clone()].into());
             Ok(())
         })
         .await
@@ -3915,7 +4026,7 @@ impl Client {
 
     pub async fn set_role(&self, server: &ServerId, who: &Aci, role: &RoleId, on: bool) -> CResult<()> {
         self.edit(server, |m| {
-            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             if on {
                 mm.roles.insert(role.clone());
             } else {
@@ -3930,10 +4041,10 @@ impl Client {
     pub async fn invite(&self, server: &ServerId, who: &Aci, sync: bool) -> CResult<()> {
         self.edit(server, |m| {
             if m.bans.contains(who) {
-                return Err(ClientError::Invalid("that person is banned".into()));
+                return Err(ClientError::Invalid(word!("that person is banned").into()));
             }
             if m.members.contains_key(who) {
-                return Err(ClientError::Invalid("already a member".into()));
+                return Err(ClientError::Invalid(word!("already a member", in "why somebody can't be invited to a server").into()));
             }
             m.removed.remove(who);
             m.members.insert(who.clone(), Member { sync, joined_at: now_ms(), ..Default::default() });
@@ -3966,7 +4077,7 @@ impl Client {
         let me = self.me();
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if m.owner == me {
-            return Err(ClientError::Invalid("the owner can't leave; transfer ownership first".into()));
+            return Err(ClientError::Invalid(word!("the owner can't leave; transfer ownership first").into()));
         }
         // The control group last: the edit goes out there.
         let groups = m.channels.iter().map(|c| c.group.id).chain([m.control_group.id]).map(|group| LeftGroup { group, deleted: None }).collect();
@@ -4012,7 +4123,7 @@ impl Client {
 
     pub async fn edit_event(&self, server: &ServerId, id: &str, spec: EventSpec) -> CResult<()> {
         self.edit(server, |m| {
-            let e = m.events.iter_mut().find(|e| e.id == id).ok_or_else(|| ClientError::Invalid("no such event".into()))?;
+            let e = m.events.iter_mut().find(|e| e.id == id).ok_or_else(|| ClientError::Invalid(word!("no such event").into()))?;
             let next = spec.into_event(e.id.clone(), e.created_by.clone())?;
             *e = Event { cancelled: e.cancelled, ..next };
             Ok(())
@@ -4024,7 +4135,7 @@ impl Client {
     /// Cancel (it stays listed, marked) or, with `delete`, remove it.
     pub async fn cancel_event(&self, server: &ServerId, id: &str, delete: bool) -> CResult<()> {
         self.edit(server, |m| {
-            let i = m.events.iter().position(|e| e.id == id).ok_or_else(|| ClientError::Invalid("no such event".into()))?;
+            let i = m.events.iter().position(|e| e.id == id).ok_or_else(|| ClientError::Invalid(word!("no such event").into()))?;
             if delete {
                 m.events.remove(i);
             } else {
@@ -4041,9 +4152,9 @@ impl Client {
         let me = self.me();
         self.edit(server, |m| {
             if !m.events.iter().any(|e| e.id == id) {
-                return Err(ClientError::Invalid("no such event".into()));
+                return Err(ClientError::Invalid(word!("no such event").into()));
             }
-            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             // Drop interest in events that are gone, while we're here.
             let live: BTreeSet<String> = m.events.iter().map(|e| e.id.clone()).collect();
             mm.interested.retain(|x| live.contains(x));
@@ -4088,7 +4199,8 @@ impl Client {
     /// they shouldn't catch, and the spam rule.
     pub async fn set_automod_filters(&self, server: &ServerId, presets: BTreeSet<String>, allow: Vec<String>, spam: bool) -> CResult<()> {
         if let Some(p) = presets.iter().find(|p| crate::automod::preset(p).is_none()) {
-            return Err(ClientError::Invalid(format!("no preset called {p}")));
+            // Not translated: a caller's mistake.
+            return Err(ClientError::Invalid(format!("no preset called {p}").into()));
         }
         let allow: Vec<String> = allow.iter().map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect();
         self.edit(server, |m| {
@@ -4117,20 +4229,20 @@ impl Client {
         responder: Option<Aci>,
     ) -> CResult<()> {
         if mention_limit == Some(0) {
-            return Err(ClientError::Invalid("allow at least one mention".into()));
+            return Err(ClientError::Invalid(word!("allow at least one mention").into()));
         }
         if mention_limit.is_some_and(|n| n > crate::automod_mentions::MAX) {
-            return Err(ClientError::Invalid("the mention limit is 50 at most".into()));
+            return Err(ClientError::Invalid(word!("the mention limit is 50 at most").into()));
         }
         if timeout_secs.is_some_and(|s| s == 0 || s > 28 * 86_400) {
-            return Err(ClientError::Invalid("timeouts run from a second to 28 days".into()));
+            return Err(ClientError::Invalid(word!("timeouts run from a second to 28 days").into()));
         }
         self.edit(server, |m| {
             if alert_channel.as_ref().is_some_and(|c| m.channel(c).is_none()) {
-                return Err(ClientError::Invalid("no such channel".into()));
+                return Err(ClientError::Invalid(word!("no such channel").into()));
             }
             if responder.as_ref().is_some_and(|a| !m.is_member(a)) {
-                return Err(ClientError::Invalid("the responder must be a member".into()));
+                return Err(ClientError::Invalid(word!("the responder must be a member", in "the responder is the member whose app acts for AutoMod").into()));
             }
             m.automod.mention_limit = mention_limit;
             m.automod.alert_channel = alert_channel;
@@ -4158,11 +4270,11 @@ impl Client {
     pub async fn set_rules(&self, server: &ServerId, rules: Vec<String>) -> CResult<()> {
         let rules: Vec<String> = rules.into_iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
         if rules.len() > crate::limits::MAX_RULES {
-            return Err(ClientError::Invalid(format!("a server has at most {} rules", crate::limits::MAX_RULES)));
+            return Err(ClientError::said(|| tr_n!(n = crate::limits::MAX_RULES, "a server has at most {n} rules")));
         }
         // Only here, as we send: rules that come to us longer still show.
         if rules.iter().any(|r| r.chars().count() > crate::limits::MAX_RULE_CHARS) {
-            return Err(ClientError::Invalid(format!("a rule is at most {} characters", crate::limits::MAX_RULE_CHARS)));
+            return Err(ClientError::said(|| tr_n!(n = crate::limits::MAX_RULE_CHARS, "a rule is at most {n} characters")));
         }
         self.edit(server, |m| {
             if m.rules != rules {
@@ -4188,7 +4300,7 @@ impl Client {
         let (allow, deny) = (allow.intersection(Permissions::CHANNEL_SCOPED), deny.intersection(Permissions::CHANNEL_SCOPED));
         let allow = allow.difference(deny);
         self.edit(server, |m| {
-            let i = m.channels.iter().position(|c| &c.id == channel).ok_or_else(|| ClientError::Invalid("no such channel".into()))?;
+            let i = m.channels.iter().position(|c| &c.id == channel).ok_or_else(|| ClientError::Invalid(word!("no such channel").into()))?;
             let mut ch = m.channels[i].clone();
             ch.overrides.retain(|o| o.target != target);
             if allow != Permissions::NONE || deny != Permissions::NONE {
@@ -4255,11 +4367,11 @@ impl Client {
             None => None,
             Some(n) => {
                 if !crate::manifest::valid_username(&n) {
-                    return Err(ClientError::Invalid("a vanity name is a Signal username, like nightowls.01".into()));
+                    return Err(ClientError::Invalid(word!("a vanity name is a Signal username, like nightowls.01", in "a vanity name is what a server can be found by").into()));
                 }
-                let host = self.find_by_username(&n).await?.ok_or_else(|| ClientError::Invalid("no Signal account has that username".into()))?;
+                let host = self.find_by_username(&n).await?.ok_or_else(|| ClientError::Invalid(word!("no Signal account has that username").into()))?;
                 if !self.manifest(server).ok_or(ClientError::NoServer)?.is_member(&host) {
-                    return Err(ClientError::Invalid("that username's account isn't in this server: add it first".into()));
+                    return Err(ClientError::Invalid(word!("that username's account isn't in this server: add it first").into()));
                 }
                 Some(crate::manifest::Vanity { name: n, host })
             }
@@ -4278,10 +4390,10 @@ impl Client {
         let name = name.trim().trim_start_matches('@');
         let name = name.rsplit('/').next().unwrap_or(name);
         if !crate::manifest::valid_username(&name.to_lowercase()) {
-            return Err(ClientError::Invalid("that isn't a server's name (they look like nightowls.01)".into()));
+            return Err(ClientError::Invalid(word!("that isn't a server's name (they look like nightowls.01)").into()));
         }
-        let host = self.find_by_username(name).await?.ok_or_else(|| ClientError::Invalid("no server has that name".into()))?;
-        let g = crate::ids::dm_group(&host).ok_or_else(|| ClientError::Invalid("not a Signal account id".into()))?;
+        let host = self.find_by_username(name).await?.ok_or_else(|| ClientError::Invalid(word!("no server has that name").into()))?;
+        let g = crate::ids::dm_group(&host).ok_or_else(|| ClientError::Invalid(word!("not a Signal account id").into()))?;
         let theirs = |c: &Client| -> Vec<MessageView> { c.messages(&g, 20, None).into_iter().filter(|m| m.author == host.0).collect() };
         let before: BTreeSet<u64> = theirs(self).iter().map(|m| m.sent_at).collect();
         self.send_text(&g, "join", None).await?;
@@ -4290,11 +4402,11 @@ impl Client {
             if let Some(m) = theirs(self).into_iter().find(|m| !before.contains(&m.sent_at)) {
                 return match find_invite_url(&m.body) {
                     Some(url) => Ok(url),
-                    None => Err(ClientError::Invalid(m.body.lines().next().unwrap_or("no invite link came back").to_string())),
+                    None => Err(ClientError::Invalid(m.body.lines().next().map_or_else(|| word!("no invite link came back").into(), Into::into))),
                 };
             }
             if tokio::time::Instant::now() >= deadline {
-                return Err(ClientError::Invalid("no answer from that name: its host may be offline".into()));
+                return Err(ClientError::Invalid(word!("no answer from that name: its host may be offline", in "why a server wasn't found by its name: its host is the member whose app answers").into()));
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
@@ -4320,12 +4432,12 @@ impl Client {
     pub async fn set_directory(&self, server: &ServerId, channel: &ChannelId, on: bool) -> CResult<()> {
         self.edit(server, |m| {
             let Some(c) = m.channel(channel) else {
-                return Err(ClientError::Invalid("no such channel".into()));
+                return Err(ClientError::Invalid(word!("no such channel").into()));
             };
             // Listings are messages: a chat, not a call's or a forum's
             // (channel_editor::directory_ok, where both apps show the switch).
             if on && !crate::channel_editor::directory_ok(&crate::channel_editor::key_of(c)) {
-                return Err(ClientError::Invalid("only a text or announcement channel can be a directory".into()));
+                return Err(ClientError::Invalid(word!("only a text or announcement channel can be a directory").into()));
             }
             if on {
                 m.directories.insert(channel.clone());
@@ -4343,13 +4455,13 @@ impl Client {
     pub async fn post_listing(&self, server: &ServerId, directory: &GroupId) -> CResult<u64> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !m.permissions_of(&self.me()).contains(Permissions::MANAGE_SERVER) {
-            return Err(ClientError::Invalid("listing a server needs manage_server".into()));
+            return Err(Rejection::MissingPermission("manage_server").into());
         }
-        let listing = m.listing.clone().ok_or_else(|| ClientError::Invalid("write the server's listing first".into()))?;
+        let listing = m.listing.clone().ok_or_else(|| ClientError::Invalid(word!("write the server's listing first").into()))?;
         let url = self.inner.engine.lock().unwrap().invite_url(server).filter(|_| m.invite_live(crate::now_ms()));
-        let url = url.ok_or_else(|| ClientError::Invalid("turn on the server's invite link first".into()))?;
+        let url = url.ok_or_else(|| ClientError::Invalid(word!("turn on the server's invite link first").into()))?;
         if !self.inner.engine.lock().unwrap().directory_groups().iter().any(|(g, _, _)| g == directory) {
-            return Err(ClientError::Invalid("that channel isn't a directory".into()));
+            return Err(ClientError::Invalid(word!("that channel isn't a directory").into()));
         }
         let me = self.me();
         let head = format!("🧭 {}", m.name);
@@ -4358,10 +4470,13 @@ impl Client {
         }
         let mut text = format!("{head}\n{}", listing.description);
         if !listing.tags.is_empty() {
+            // Not translated: it goes into the directory's channel, and is read back there.
             text.push_str(&format!("\nTags: {}", listing.tags.join(", ")));
         }
+        // Not translated: it goes into the directory's channel, and is read back there.
         text.push_str(&format!("\nJoin: {url}"));
         if let Some(v) = &m.vanity {
+            // Not translated: it goes into the directory's channel, and is read back there.
             text.push_str(&format!("\nJoin by name: {}", v.name));
         }
         self.send_text(directory, &text, None).await
@@ -4370,6 +4485,7 @@ impl Client {
     /// Commands we (a bot) answer in any 1:1 chat, so people may install
     /// us for themselves (Discord's user-installed apps) and use them
     /// anywhere. Chat commands only. Empty: only in servers.
+    // Not translated: for whoever runs a bot.
     pub fn set_dm_commands(&self, commands: Vec<SlashCommand>) -> CResult<()> {
         if commands.len() > MAX_COMMANDS
             || commands.iter().any(|c| !valid_command_name(&c.name) || c.kind != crate::manifest::CommandKind::Chat || !crate::options::valid_options(&c.options))
@@ -4387,6 +4503,7 @@ impl Client {
 
     /// Our activities (we're a bot): web pages people start in a call
     /// (Discord's activities), named in our listing. See [`crate::activity`].
+    // Not translated: for whoever runs a bot.
     pub fn set_activities(&self, list: Vec<crate::activity::ActivityDef>) -> CResult<()> {
         if list.len() > crate::activity::MAX_ACTIVITIES || !list.iter().all(crate::activity::valid) {
             return Err(ClientError::Invalid("an activity is a name (up to 40 characters, no brackets) and an https address".into()));
@@ -4433,9 +4550,9 @@ impl Client {
     /// it 1:1, and its answer is posted there under our name, headed with
     /// its name and the use.
     pub fn install_app(&self, bot: &Aci) -> CResult<()> {
-        let l = self.app_directory("").into_iter().find(|l| l.bot == bot.0).ok_or_else(|| ClientError::Invalid("that app isn't listed in your directories".into()))?;
+        let l = self.app_directory("").into_iter().find(|l| l.bot == bot.0).ok_or_else(|| ClientError::Invalid(word!("that app isn't listed in your directories").into()))?;
         if !l.installable {
-            return Err(ClientError::Invalid(format!("{} works only in servers: add it to one", l.name)));
+            return Err(ClientError::said(|| tr!("{app} works only in servers: add it to one", app = l.name)));
         }
         let app = crate::views::InstalledAppView { bot: l.bot, name: l.name, description: l.description, commands: l.commands };
         let list = self.with_apps(|list| {
@@ -4461,6 +4578,7 @@ impl Client {
     /// channel: our name, what we do, our commands and activities,
     /// replacing our earlier listing there. The listing's author is the
     /// app, so no one can list someone else's account.
+    // Not translated: for whoever runs a bot.
     pub async fn post_app_listing(&self, directory: &GroupId, description: &str, commands: &[String]) -> CResult<u64> {
         let description = description.trim();
         if description.is_empty()
@@ -4474,7 +4592,7 @@ impl Client {
             return Err(ClientError::Invalid("list the app's commands or activities".into()));
         }
         if !self.inner.engine.lock().unwrap().directory_groups().iter().any(|(g, _, _)| g == directory) {
-            return Err(ClientError::Invalid("that channel isn't a directory".into()));
+            return Err(ClientError::Invalid(word!("that channel isn't a directory").into()));
         }
         let me = self.me();
         for old in self.messages(directory, 200, None).iter().filter(|x| x.author == me.0 && parse_app_listing(&x.body).is_some()) {
@@ -4523,10 +4641,13 @@ impl Client {
         let installed = self.installed_apps();
         let e = self.inner.engine.lock().unwrap();
         let me = e.me().clone();
+        // By name: the engine has them in no order.
+        let mut servers: Vec<_> = e.servers_list().filter(|s| s.is_member(&me)).collect();
+        servers.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.server_id.0.cmp(&b.server_id.0)));
         for l in out.iter_mut() {
             l.installed = installed.iter().any(|a| a.bot == l.bot);
             let bot = Aci(l.bot.clone());
-            for s in e.servers_list().filter(|s| s.is_member(&me)) {
+            for s in &servers {
                 if s.is_member(&bot) {
                     l.added.push(s.name.clone());
                 } else if s.permissions_of(&me).contains(Permissions(Permissions::MANAGE_SERVER.0 | Permissions::MANAGE_ROLES.0)) && bot != me {
@@ -4571,7 +4692,7 @@ impl Client {
             .activities_here(group)
             .into_iter()
             .find(|a| a.bot == bot.0 && a.name == name)
-            .ok_or_else(|| ClientError::Invalid("that activity isn't available here".into()))?;
+            .ok_or_else(|| ClientError::Invalid(word!("that activity isn't available here").into()))?;
         let session = crate::activity::session_url(&a.url);
         self.send_text(group, &crate::activity::start_text(&a.app, &a.name, &session), None).await?;
         Ok(session)
@@ -4602,16 +4723,17 @@ impl Client {
     pub async fn add_app(&self, server: &ServerId, bot: &Aci) -> CResult<()> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !m.permissions_of(&self.me()).contains(Permissions(Permissions::MANAGE_SERVER.0 | Permissions::MANAGE_ROLES.0)) {
-            return Err(ClientError::Invalid("adding an app needs manage_server and manage_roles".into()));
+            return Err(ClientError::said(|| tr!("You need the {permission} and {other} permissions for that.", permission = Permissions::label("manage_server").unwrap_or_default(), other = Permissions::label("manage_roles").unwrap_or_default())));
         }
         if m.bans.contains(bot) {
-            return Err(ClientError::Invalid("that app's account is banned here".into()));
+            return Err(ClientError::Invalid(word!("that app's account is banned here").into()));
         }
         if m.is_member(bot) {
             return self.grant_app_role(server, bot).await;
         }
         let url = self.inner.engine.lock().unwrap().invite_url(server).filter(|_| m.invite_live(crate::now_ms()));
-        let url = url.ok_or_else(|| ClientError::Invalid("turn on the server's invite link first".into()))?;
+        let url = url.ok_or_else(|| ClientError::Invalid(word!("turn on the server's invite link first").into()))?;
+        // Not translated: a caller's mistake.
         let dm = crate::ids::dm_group(bot).ok_or_else(|| ClientError::Invalid("not an account".into()))?;
         self.send_text(&dm, &app_invite_text(&m.name, &url), None).await?;
         let (c, server, bot) = (self.clone(), server.clone(), bot.clone());
@@ -4722,14 +4844,14 @@ impl Client {
             .backend
             .update_group(&control, GroupChange { reset_invite_link: true, ..Default::default() })
             .await
-            .map_err(|e| self.group_failed("reset the invite link", e))?;
+            .map_err(|e| self.group_failed(|| tr!("Couldn't reset the invite link"), e))?;
         Ok(())
     }
 
     fn may_invite(&self, server: &ServerId) -> CResult<GroupId> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !m.permissions_of(&self.me()).contains(Permissions::INVITE_MEMBERS) {
-            return Err(ClientError::Invalid("you may not invite people here".into()));
+            return Err(ClientError::Invalid(word!("you may not invite people here").into()));
         }
         Ok(m.control_group.id)
     }
@@ -4753,10 +4875,10 @@ impl Client {
     async fn admit(&self, server: &ServerId, who: &Aci, sync: bool) -> CResult<()> {
         self.edit(server, |m| {
             if m.bans.contains(who) {
-                return Err(ClientError::Invalid("that person is banned".into()));
+                return Err(ClientError::Invalid(word!("that person is banned").into()));
             }
             if m.members.contains_key(who) {
-                return Err(ClientError::Invalid("already a member".into()));
+                return Err(ClientError::Invalid(word!("already a member", in "why somebody can't be invited to a server").into()));
             }
             m.removed.remove(who);
             m.members.insert(who.clone(), Member { sync, joined_at: now_ms(), ..Default::default() });
@@ -4775,10 +4897,10 @@ impl Client {
     /// Setting them starts the count again.
     pub async fn set_invite_limits(&self, server: &ServerId, expires_at: Option<u64>, max_uses: Option<u32>) -> CResult<()> {
         if expires_at.is_some_and(|t| t <= now_ms()) {
-            return Err(ClientError::Invalid("that time has passed".into()));
+            return Err(ClientError::Invalid(word!("that time has passed", in "why an invite's end can't be set").into()));
         }
         if max_uses == Some(0) {
-            return Err(ClientError::Invalid("at least one use".into()));
+            return Err(ClientError::Invalid(word!("at least one use", in "why an invite's limit can't be set: how often it can be used").into()));
         }
         self.edit(server, |m| {
             m.invite_limits = InviteLimits { expires_at, max_uses, uses: 0 };
@@ -4795,14 +4917,19 @@ impl Client {
             .backend
             .update_group(&control, GroupChange { remove_members: vec![who.clone()], ..Default::default() })
             .await
-            .map_err(|e| self.group_failed("turn the request down", e))?;
+            .map_err(|e| self.group_failed(|| tr!("Couldn't turn the request down"), e))?;
         Ok(())
     }
 
     /// What an invite link leads to.
     pub async fn preview_invite(&self, url: &str) -> CResult<InvitePreview> {
         let (plain, _) = crate::invite_code::split(url.trim());
-        Ok(server_preview(self.inner.backend.invite_preview(&plain).await?))
+        // Signal says no more of a link that's wrong, off or reset.
+        let found = self.inner.backend.invite_preview(&plain).await.map_err(|e| match e {
+            BackendError::NotFound(_) => ClientError::Invalid(crate::server_words::invites::WORDS.not_working.into()),
+            e => e.into(),
+        })?;
+        Ok(server_preview(found))
     }
 
     /// Join a server through its invite link, or ask to. Once in its control
@@ -4814,7 +4941,7 @@ impl Client {
         // own words; what Signal said beyond that gets core's.
         let p = server_preview(self.inner.backend.join_by_link(&plain).await.map_err(|e| match e {
             BackendError::Forbidden(_) | BackendError::NotFound(_) | BackendError::Challenge(_) | BackendError::Unsupported(_) => ClientError::Backend(e),
-            e => self.group_failed("join through that link", e),
+            e => self.group_failed(|| tr!("Couldn't join through that link"), e),
         })?);
         if let Some(c) = carried.filter(|c| c.by != self.me() && (p.requested || p.joined)) {
             if let Some(dm) = crate::ids::dm_group(&c.by) {
@@ -4834,19 +4961,19 @@ impl Client {
     pub async fn create_invite_code(&self, server: &ServerId, expires_at: Option<u64>, max_uses: Option<u32>) -> CResult<String> {
         self.may_invite(server)?;
         if expires_at.is_some_and(|t| t <= now_ms()) {
-            return Err(ClientError::Invalid("that time has passed".into()));
+            return Err(ClientError::Invalid(word!("that time has passed", in "why an invite's end can't be set").into()));
         }
         if max_uses == Some(0) {
-            return Err(ClientError::Invalid("at least one use".into()));
+            return Err(ClientError::Invalid(word!("at least one use", in "why an invite's limit can't be set: how often it can be used").into()));
         }
         let link = {
             let e = self.inner.engine.lock().unwrap();
             e.invite_url(server).filter(|_| e.manifest(server).is_some_and(|m| m.invite_live(now_ms())))
         }
-        .ok_or_else(|| ClientError::Invalid("turn the server's invite link on first".into()))?;
+        .ok_or_else(|| ClientError::Invalid(word!("turn the server's invite link on first").into()))?;
         let me = self.me();
         let code = crate::invite_code::new_code();
-        let url = crate::invite_code::with_code(&link, &code, &me).ok_or_else(|| ClientError::Invalid("couldn't read the server's link".into()))?;
+        let url = crate::invite_code::with_code(&link, &code, &me).ok_or_else(|| ClientError::Invalid(word!("couldn't read the server's link").into()))?;
         let c = crate::manifest::InviteCode { code, by: me, created_at: now_ms(), limits: InviteLimits { expires_at, max_uses, uses: 0 } };
         self.edit(server, |m| {
             m.invite_codes.push(c);
@@ -4863,7 +4990,7 @@ impl Client {
             let before = m.invite_codes.len();
             m.invite_codes.retain(|c| c.code != code);
             if m.invite_codes.len() == before {
-                return Err(ClientError::Invalid("no such invite".into()));
+                return Err(ClientError::Invalid(word!("no such invite").into()));
             }
             Ok(())
         })
@@ -4873,12 +5000,13 @@ impl Client {
 
     /// Let in someone who came with our invite `code`, counting a use of it
     /// (and of the link, if that's limited).
+    // Not translated: for the log.
     async fn admit_by_code(&self, server: &ServerId, who: &Aci, code: &str) -> CResult<()> {
         let me = self.me();
         self.edit(server, |m| {
             let now = now_ms();
             let Some(c) = m.invite_codes.iter_mut().find(|c| c.code == code && c.by == me) else {
-                return Err(ClientError::Invalid("no such invite".into()));
+                return Err(ClientError::Invalid(word!("no such invite").into()));
             };
             if !c.live(now) {
                 return Err(ClientError::Invalid("that invite has run out".into()));
@@ -4922,7 +5050,7 @@ impl Client {
         }
         self.edit(server, |m| {
             m.onboarding = questions;
-            m.check_onboarding().map_err(|e| ClientError::Invalid(e.to_string()))
+            m.check_onboarding().map_err(|e| ClientError::from(e))
         })
         .await
         .map(|_| ())
@@ -4943,10 +5071,10 @@ impl Client {
                 let chosen: BTreeSet<String> =
                     answers.get(&q.id).into_iter().flatten().filter(|o| q.options.iter().any(|x| &x.id == *o)).cloned().collect();
                 if q.required && chosen.is_empty() {
-                    return Err(ClientError::Invalid(format!("“{}” needs an answer", q.title)));
+                    return Err(ClientError::said(|| tr!("“{question}” needs an answer", question = q.title)));
                 }
                 if !q.multiple && chosen.len() > 1 {
-                    return Err(ClientError::Invalid(format!("“{}” takes one answer", q.title)));
+                    return Err(ClientError::said(|| tr!("“{question}” takes one answer", question = q.title)));
                 }
                 if !chosen.is_empty() {
                     picked.insert(q.id.clone(), chosen);
@@ -4956,7 +5084,7 @@ impl Client {
             let all_roles: BTreeSet<RoleId> = m.onboarding_roles().into_iter().filter(|r| m.self_assignable(r)).cloned().collect();
             let all_chans: BTreeSet<ChannelId> = m.onboarding.iter().flat_map(|q| &q.options).flat_map(|o| o.channels.iter().cloned()).collect();
             let opt_in: BTreeSet<ChannelId> = m.channels.iter().filter(|c| c.opt_in).map(|c| c.id.clone()).collect();
-            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             for r in &all_roles {
                 if roles.contains(r) {
                     mm.roles.insert(r.clone());
@@ -4983,7 +5111,7 @@ impl Client {
         let me = self.me();
         self.edit(server, |m| {
             let rev = m.rules_rev;
-            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             mm.agreed_rules = rev;
             Ok(())
         })
@@ -5000,10 +5128,10 @@ impl Client {
 
     pub async fn set_member_nickname(&self, server: &ServerId, who: &Aci, nickname: Option<String>) -> CResult<()> {
         if nickname.as_ref().is_some_and(|n| n.trim().chars().count() > crate::limits::MAX_NICKNAME) {
-            return Err(ClientError::Invalid(format!("a nickname is at most {} characters", crate::limits::MAX_NICKNAME)));
+            return Err(ClientError::said(|| tr_n!(n = crate::limits::MAX_NICKNAME, "a nickname is at most {n} characters")));
         }
         self.edit(server, |m| {
-            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             mm.nickname = nickname.filter(|n| !n.trim().is_empty());
             Ok(())
         })
@@ -5016,12 +5144,12 @@ impl Client {
     pub async fn follow_channel(&self, server: &ServerId, channel: &ChannelId, follow: bool) -> CResult<()> {
         let me = self.me();
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
-        let ch = m.channel(channel).ok_or_else(|| ClientError::Invalid("no such channel".into()))?;
+        let ch = m.channel(channel).ok_or_else(|| ClientError::Invalid(word!("no such channel").into()))?;
         if follow && !m.can_view(&me, ch) {
-            return Err(Rejection::MissingPermission("view this channel").into());
+            return Err(Rejection::MissingPermission("view_channel").into());
         }
         self.edit(server, |m| {
-            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(&me).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             if follow {
                 mm.follows.insert(channel.clone());
             } else {
@@ -5035,7 +5163,7 @@ impl Client {
 
     pub async fn set_sync(&self, server: &ServerId, who: &Aci, sync: bool) -> CResult<()> {
         self.edit(server, |m| {
-            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
+            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
             mm.sync = sync;
             Ok(())
         })
@@ -5046,7 +5174,7 @@ impl Client {
     pub async fn transfer_ownership(&self, server: &ServerId, to: &Aci) -> CResult<()> {
         self.edit(server, |m| {
             if !m.members.contains_key(to) {
-                return Err(ClientError::Invalid("new owner must be a member".into()));
+                return Err(ClientError::Invalid(word!("new owner must be a member").into()));
             }
             m.owner = to.clone();
             Ok(())
@@ -5059,10 +5187,11 @@ impl Client {
     /// immutable, so each batch becomes its own pack).
     pub async fn upload_emoji(&self, server: &ServerId, emoji: Vec<NewEmoji>) -> CResult<PackRef> {
         if !self.capabilities().sticker_upload {
+            // Not translated: only bots can't.
             return Err(BackendError::Unsupported("sticker pack upload").into());
         }
         if emoji.is_empty() || emoji.len() > 200 {
-            return Err(ClientError::Invalid("a pack holds 1–200 emoji".into()));
+            return Err(ClientError::Invalid(word!("a pack holds 1–200 emoji").into()));
         }
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !m.permissions_of(&self.me()).contains(Permissions::MANAGE_EMOJI) {
@@ -5071,18 +5200,19 @@ impl Client {
         let mut names = BTreeSet::new();
         for e in &emoji {
             if !crate::emoji::is_valid_emoji_name(&e.name) || m.emoji_named(&e.name).is_some() || !names.insert(e.name.clone()) {
-                return Err(ClientError::Invalid(format!(":{}: is taken or not a valid name", e.name)));
+                return Err(ClientError::said(|| tr!(":{emoji}: is taken or not a valid name", emoji = e.name)));
             }
             if !crate::emoji::is_signal_reaction_emoji(&e.fallback) {
-                return Err(ClientError::Invalid(format!("fallback for :{}: must be a real emoji", e.name)));
+                return Err(ClientError::said(|| tr!("fallback for :{emoji}: must be a real emoji", in "one of a server's own emoji, and the usual one shown where it can't be", emoji = e.name)));
             }
             if e.image.len() > crate::sticker_maker::MAX_BYTES {
-                return Err(ClientError::Invalid(format!(":{}: is over Signal's 300 KB sticker limit", e.name)));
+                return Err(ClientError::said(|| tr!(":{emoji}: is over Signal's 300 KB sticker limit", emoji = e.name)));
             }
             if crate::emoji::image_format(&e.image).is_none() {
-                return Err(ClientError::Invalid(format!(":{}: must be a PNG, APNG or WebP image (GIFs need converting)", e.name)));
+                return Err(ClientError::said(|| tr!(":{emoji}: must be a PNG, APNG or WebP image (GIFs need converting)", emoji = e.name)));
             }
         }
+        // Not translated: the pack's title, which Signal keeps.
         let title = format!("{} emoji", m.name);
         let upload = StickerUpload {
             title: title.clone(),
@@ -5174,7 +5304,7 @@ pub fn normalize_channel_name(name: &str) -> String {
 
 /// Parse the base64 group ids the views hand out.
 pub fn group_id(s: &str) -> CResult<GroupId> {
-    GroupId::from_base64(s).map_err(|e| ClientError::Invalid(e.to_string()))
+    GroupId::from_base64(s).map_err(|e| ClientError::Invalid(e.to_string().into()))
 }
 
 /// A username link in Signal's form, `https://signal.me/#eu/` then 64
@@ -5200,10 +5330,12 @@ pub fn server_preview(mut p: InvitePreview) -> InvitePreview {
 }
 
 /// The role an added app gets: manage_webhooks, to register its commands.
+// Not translated: a server has one, found by its name.
 pub const APPS_ROLE: &str = "Apps";
 
 /// An app's directory listing: "🤖 Name", what it does, "Commands: /a,
 /// /b", and "Works anywhere" if people may install it for themselves.
+// Not translated: it goes into the directory's channel, and is read back there.
 pub fn app_listing_text(name: &str, description: &str, commands: &[String], anywhere: bool, activities: &[crate::activity::ActivityDef]) -> String {
     let mut t = format!("🤖 {name}\n{description}");
     if !commands.is_empty() {
@@ -5220,6 +5352,7 @@ pub fn app_listing_text(name: &str, description: &str, commands: &[String], anyw
     t
 }
 
+// Not translated: it goes into the directory's channel, and is read back there.
 const WORKS_ANYWHERE: &str = "Works anywhere: install it for yourself";
 
 /// An app's listing, read.
@@ -5286,7 +5419,7 @@ fn app_command_view(e: &Engine, a: &crate::views::InstalledAppView, name: &str) 
         bot_name: a.name.clone(),
         kind: "chat".into(),
         options: registered.map(|c| c.options.clone()).unwrap_or_default(),
-        access: format!("Your app · {}", a.name),
+        access: lang::facts([tr!("Your app", in "under a command: it's from an app you installed for yourself, whose name follows"), a.name.as_str()]),
         ..Default::default()
     }
 }
@@ -5327,8 +5460,14 @@ pub fn parse_listing(body: &str) -> Option<crate::views::ListingView> {
 fn command_view(e: &Engine, m: &Manifest, c: &SlashCommand) -> crate::views::CommandView {
     let roles: Vec<&crate::manifest::Role> = m.roles.iter().filter(|r| c.roles.contains(&r.id)).collect();
     let channels: Vec<&crate::manifest::Channel> = m.channels.iter().filter(|ch| c.channels.contains(&ch.id)).collect();
-    let who = if c.roles.is_empty() { "Everyone".to_string() } else if roles.is_empty() { "Only managers".to_string() } else { roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ") };
-    let access = if channels.is_empty() { who } else { format!("{who} · {}", channels.iter().map(|ch| format!("#{}", ch.name)).collect::<Vec<_>>().join(", ")) };
+    let who = if c.roles.is_empty() {
+        tr!("Everyone", in "who may use a command").to_string()
+    } else if roles.is_empty() {
+        tr!("Only managers", in "who may use a command").to_string()
+    } else {
+        lang::commas(&roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>())
+    };
+    let access = lang::facts([who, lang::commas(&channels.iter().map(|ch| format!("#{}", ch.name)).collect::<Vec<_>>())]);
     crate::views::CommandView {
         app: String::new(),
         name: c.name.clone(),

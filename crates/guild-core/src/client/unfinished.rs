@@ -9,6 +9,7 @@ use super::*;
 use crate::delete_server;
 use crate::removals::{self, Trouble};
 use crate::unfinished::{self, LeftGroup};
+use crate::tr;
 
 /// Rounds of emptying a group in one go, as for a server's deletion: it's
 /// planned again each time from who is there.
@@ -83,7 +84,7 @@ impl Client {
                     // Leaving a server we're out of already is no trouble.
                     if !gone || self.inner.engine.lock().unwrap().leaving_noted(server).is_none() {
                         let name = self.left_name(server);
-                        self.did_not_go(server, &e, &format!("send your change to “{name}”"));
+                        self.did_not_go(server, &e, || tr!("Couldn't send your change to “{server}”", server = name));
                     }
                     if gone {
                         self.finished(server);
@@ -156,8 +157,8 @@ impl Client {
         let name = self.left_name(server);
         match failed {
             None => self.finished(server),
-            Some((e, LeftGroup { deleted: Some(c), .. })) => self.did_not_go(server, &e, &format!("empty the Signal group of #{c}, which you deleted")),
-            Some((e, _)) => self.did_not_go(server, &e, &delete_server::leaving(&name)),
+            Some((e, LeftGroup { deleted: Some(c), .. })) => self.did_not_go(server, &e, || tr!("Couldn't empty the Signal group of #{channel}, which you deleted", channel = c)),
+            Some((e, _)) => self.did_not_go(server, &e, || delete_server::couldnt_leave(&name)),
         }
     }
 
@@ -172,6 +173,7 @@ impl Client {
     /// One group: everyone else out of a deleted channel's first, then us.
     async fn leave_one(&self, server: &ServerId, left: &LeftGroup) -> BResult<()> {
         let (g, me) = (left.group, self.me());
+        let mut refused = false;
         for _ in 0..ROUNDS {
             let all = self.inner.backend.groups().await?;
             let listed = all.into_iter().find(|i| i.group.id == g);
@@ -187,7 +189,12 @@ impl Client {
             };
             match ops.into_iter().next().filter(|_| left.deleted.is_some()) {
                 Some((_, change)) => self.inner.backend.update_group(&g, change).await?,
-                None => return self.inner.backend.leave_group(&g).await,
+                None => match self.inner.backend.leave_group(&g).await {
+                    // Maybe because we're out: an admin's app that sees us
+                    // gone from the server takes us out of its groups too.
+                    Err(e) if !refused && Trouble::of(&e) == Trouble::Refused => refused = true,
+                    r => return r,
+                },
             }
         }
         Err(BackendError::Conflict)
@@ -200,9 +207,9 @@ impl Client {
     }
 
     /// Something for the server didn't go: when to try again, and a notice
-    /// unless this trouble has had one. `doing` as in `group_change_words`.
-    fn did_not_go(&self, server: &ServerId, e: &BackendError, doing: &str) {
-        tracing::warn!("server {}: couldn't {doing}: {e}", server.0);
+    /// unless this trouble has had one. `couldnt` as in `group_change_words`.
+    fn did_not_go(&self, server: &ServerId, e: &BackendError, couldnt: impl Fn() -> String) {
+        tracing::warn!("server {}: {}: {e}", server.0, crate::lang::english(&couldnt));
         let trouble = Trouble::of(e);
         let again = {
             let mut u = self.inner.unfinished.lock().unwrap();
@@ -215,7 +222,7 @@ impl Client {
             again
         };
         if self.first_said(server, trouble, again) {
-            self.notice(group_change_words(doing, e, true));
+            self.notice(group_change_words(&couldnt(), e, true));
         }
         self.emit(vec![Change::Channels { server: crate::engine::HOME.into() }]);
     }

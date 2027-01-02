@@ -311,6 +311,7 @@ impl Client {
 
     /// One line per group change, so a debug log says what a pass did: a
     /// short group tag and counts, never who.
+    // Not translated: for the log.
     async fn log_change(&self, g: &GroupId, c: &GroupChange, r: &BResult<()>, took: Duration) {
         let rest = GroupChange { add_members: vec![], remove_members: vec![], ..c.clone() };
         let (add, remove, more) = (c.add_members.len(), c.remove_members.len(), if rest.is_empty() { "" } else { ", and settings" });

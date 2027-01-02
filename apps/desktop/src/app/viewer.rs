@@ -18,6 +18,7 @@
 //! (stickers.rs).
 
 use super::*;
+use guild_core::chat_pages::{emoji, media::{self as pages, WORDS as W}, with_key};
 
 mod waiting;
 pub(super) use waiting::{opens_post_file, Unsent};
@@ -119,12 +120,12 @@ impl Item {
 
     /// A view-once photo: nothing to go to, no size to show.
     pub(super) fn once(image: Held) -> Self {
-        Item { pic: Pic::Once(image), name: "View-once photo".into(), size: 0, at: None, link: None, forward: None }
+        Item { pic: Pic::Once(image), name: W.once_photo.to_string(), size: 0, at: None, link: None, forward: None }
     }
 
     /// A view-once video, from its private file.
     pub(super) fn once_video(path: PathBuf) -> Self {
-        Item { pic: Pic::OnceVideo(path), name: "View-once video".into(), size: 0, at: None, link: None, forward: None }
+        Item { pic: Pic::OnceVideo(path), name: W.once_video.to_string(), size: 0, at: None, link: None, forward: None }
     }
 }
 
@@ -226,25 +227,10 @@ pub(super) fn key(k: &Keystroke, mac: bool) -> Option<VKey> {
 /// "Fit", or how far past it: "2.5×".
 pub(super) fn zoom_label(z: f32) -> String {
     if z <= 1.001 {
-        "Fit".into()
+        W.fit.to_string()
     } else {
         format!("{}×", ((z * 10.).round() / 10.))
     }
-}
-
-/// "1280×720 · 1.2 MB · 2 of 5".
-pub(super) fn details(dims: Option<(u32, u32)>, size: u64, index: usize, n: usize) -> String {
-    let mut parts = vec![];
-    if let Some((w, h)) = dims {
-        parts.push(format!("{w}×{h}"));
-    }
-    if size > 0 {
-        parts.push(guild_core::fmt::size_text(size));
-    }
-    if n > 1 {
-        parts.push(format!("{} of {n}", index + 1));
-    }
-    parts.join(" · ")
 }
 
 impl GuildApp {
@@ -281,7 +267,7 @@ impl GuildApp {
     fn gallery(&self, msgs: &[MessageView], key: &str, jump: bool) -> Option<(Vec<Item>, usize)> {
         let mut items = vec![];
         let mut at = None;
-        for m in msgs.iter().filter(|m| !m.view_once && !m.deleted) {
+        for m in card_video::with_card_videos(msgs).filter(|m| !m.view_once && !m.deleted) {
             for a in &m.attachments {
                 let src = AttSrc::Remote(a.clone());
                 // Videos and GIFs among the pictures, as Signal's viewer has them.
@@ -548,7 +534,7 @@ impl GuildApp {
                     match std::fs::write(&path, &bytes) {
                         Ok(()) => crate::dialogs::saved(&path),
                         Err(e) => {
-                            let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't save {}: {e}", path.display()), cx));
+                            let _ = this.update(cx, |app, cx| app.notify_error(pages::not_saved(&path.display().to_string(), &e.to_string()), cx));
                         }
                     }
                 })
@@ -601,17 +587,18 @@ impl GuildApp {
                     }))
                     .into_any_element()
             }
-            Ok(None) => centred(ax, ay, aw, ah, div().flex().flex_col().items_center().gap_2().child(tw::icon("loader", px(32.)).text_color(rgba(0xffffffaa))).words("Loading…")),
-            Err(()) => centred(
-                ax,
-                ay,
-                aw,
-                ah,
-                div().flex().flex_col().items_center().gap_2().child(tw::icon("image-off", px(40.)).text_color(rgba(0xffffffaa))).words("Couldn't load this picture"),
-            ),
+            Ok(None) => centred(ax, ay, aw, ah, div().flex().flex_col().items_center().gap_2().child(tw::icon("loader", px(32.)).text_color(rgba(0xffffffaa))).words(W.loading.text())),
+            Err(()) => {
+                let gone = match &item.pic {
+                    Pic::File(src) | Pic::Video(src) => self.gone_in_viewer(src, cx),
+                    _ => None,
+                };
+                let failed = || div().flex().flex_col().items_center().gap_2().child(tw::icon("image-off", px(40.)).text_color(rgba(0xffffffaa))).words(W.not_loaded.text());
+                centred(ax, ay, aw, ah, gone.unwrap_or_else(failed))
+            }
         };
 
-        let btn = |id: &'static str, icon: &'static str, tip: &'static str| {
+        let btn = |id: &'static str, icon: &'static str, tip: SharedString| {
             div()
                 .id(id)
                 .size(px(36.))
@@ -630,20 +617,20 @@ impl GuildApp {
         let mac = cfg!(target_os = "macos");
         let mut actions = div().flex().items_center().gap_1();
         if let Some(r) = item.at.clone() {
-            actions = actions.child(btn("viewer-goto", "message-square-text", guild_core::chat_media::GO_TO).on_click(cx.listener(move |this, _, w, cx| this.viewer_goto(r.clone(), w, cx))));
+            actions = actions.child(btn("viewer-goto", "message-square-text", guild_core::chat_media::GO_TO.text().into()).on_click(cx.listener(move |this, _, w, cx| this.viewer_goto(r.clone(), w, cx))));
         }
         if let Some(r) = item.forward.clone() {
-            actions = actions.child(btn("viewer-forward", "forward", guild_core::forward::WORDS.action).debug_selector(|| "viewer-forward".into()).on_click(cx.listener(move |this, _, w, cx| {
+            actions = actions.child(btn("viewer-forward", "forward", guild_core::forward::WORDS.action.text().into()).debug_selector(|| "viewer-forward".into()).on_click(cx.listener(move |this, _, w, cx| {
                 this.close_viewer(cx);
                 this.open_forward(r.clone(), w, cx);
             })));
         }
         if let Some(url) = item.link.clone() {
-            actions = actions.child(btn("viewer-link", "external-link", "Open link").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))));
+            actions = actions.child(btn("viewer-link", "external-link", W.open_link.text().into()).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))));
         }
         if !video {
             actions = actions
-            .child(btn("viewer-zoom-out", "zoom-out", if mac { "Zoom out (⌘−)" } else { "Zoom out (Ctrl+−)" }).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1. / 1.5, None, w, cx))))
+            .child(btn("viewer-zoom-out", "zoom-out", with_key(W.zoom_out.text(), if mac { "⌘−" } else { "Ctrl+−" }).into()).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1. / 1.5, None, w, cx))))
             .child(
                 div()
                     .id("viewer-fit")
@@ -652,39 +639,39 @@ impl GuildApp {
                     .text_sm()
                     .cursor_pointer()
                     .child(SharedString::from(zoom_label(zoom)))
-                    .says_tip(if mac { "Fit (⌘0)" } else { "Fit (Ctrl+0)" })
+                    .says_tip(with_key(W.fit.text(), if mac { "⌘0" } else { "Ctrl+0" }))
                     .on_click(cx.listener(|this, _, _, cx| this.viewer_fit(cx))),
             )
-            .child(btn("viewer-zoom-in", "zoom-in", if mac { "Zoom in (⌘+)" } else { "Zoom in (Ctrl++)" }).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1.5, None, w, cx))));
+            .child(btn("viewer-zoom-in", "zoom-in", with_key(W.zoom_in.text(), if mac { "⌘+" } else { "Ctrl++" }).into()).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1.5, None, w, cx))));
         }
         if !locked {
             if !video {
                 actions = actions.child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgba(0xffffff33))).child(if copied {
-                    div().px_2().text_sm().words("Copied").into_any_element()
+                    div().px_2().text_sm().words(W.copied.text()).into_any_element()
                 } else {
-                    btn("viewer-copy", "copy", if mac { "Copy picture (⌘C)" } else { "Copy picture (Ctrl+C)" }).on_click(cx.listener(|this, _, _, cx| this.viewer_copy(cx))).into_any_element()
+                    btn("viewer-copy", "copy", with_key(W.copy_picture.text(), if mac { "⌘C" } else { "Ctrl+C" }).into()).on_click(cx.listener(|this, _, _, cx| this.viewer_copy(cx))).into_any_element()
                 });
             }
-            actions = actions.child(btn("viewer-save", "download", if mac { "Save… (⌘S)" } else { "Save… (Ctrl+S)" }).on_click(cx.listener(|this, _, _, cx| this.viewer_save(cx))));
+            actions = actions.child(btn("viewer-save", "download", with_key(W.save_as.text(), if mac { "⌘S" } else { "Ctrl+S" }).into()).on_click(cx.listener(|this, _, _, cx| this.viewer_save(cx))));
         }
         if let (true, Pic::File(src)) = (file, item.pic.clone()) {
-            actions = actions.child(btn("viewer-system", "square-arrow-out-up-right", "Open in your picture viewer").on_click(cx.listener(move |this, _, _, cx| this.open_image(src.clone(), cx))));
+            actions = actions.child(btn("viewer-system", "square-arrow-out-up-right", W.in_viewer.text().into()).on_click(cx.listener(move |this, _, _, cx| this.open_image(src.clone(), cx))));
         }
         // Only when asked, and only an ordinary video (not a GIF, never
         // view-once): the system's player, from our private copy.
         if let Pic::Video(AttSrc::Remote(a)) = item.pic.clone() {
             if guild_core::media::play_kind(&a) == Some(guild_core::media::Play::Video) {
-                actions = actions.child(btn("viewer-system", "square-arrow-out-up-right", "Open in your video player").on_click(cx.listener(move |this, _, _, cx| this.open_video_elsewhere(a.clone(), cx))));
+                actions = actions.child(btn("viewer-system", "square-arrow-out-up-right", guild_core::video_play::elsewhere_button(guild_core::desktop_os::DesktopOs::current()).into()).on_click(cx.listener(move |this, _, _, cx| this.open_video_elsewhere(a.clone(), cx))));
             }
         }
         if unsent {
             actions = actions.child(
-                btn("viewer-remove", "trash", guild_core::chat_words::REMOVE_ATTACHMENT)
+                btn("viewer-remove", "trash", guild_core::chat_words::REMOVE_ATTACHMENT.text().into())
                     .debug_selector(|| "viewer-remove".into())
                     .on_click(cx.listener(|this, _, _, cx| this.viewer_remove(cx))),
             );
         }
-        actions = actions.child(btn("viewer-close", "x", "Close (Esc)").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))));
+        actions = actions.child(btn("viewer-close", "x", pages::close_tip().into()).on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))));
         let bar = div()
             .absolute()
             .top_0()
@@ -704,7 +691,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xffffff)).words(item.name.clone()))
-                    .child(div().text_xs().text_color(rgba(0xffffffaa)).words(details(dims, item.size, index, n))),
+                    .child(div().text_xs().text_color(rgba(0xffffffaa)).words(guild_core::chat_media::picture_line(dims, item.size, index, n))),
             )
             .child(actions);
         let arrow = |id: &'static str, icon: &'static str, left: bool, by: isize| {
@@ -723,7 +710,7 @@ impl GuildApp {
                 .items_center()
                 .justify_center()
                 .child(tw::icon(icon, px(24.)).text_color(rgb(0xffffff)))
-                .says(if left { "Previous" } else { "Next" })
+                .says(if left { W.previous } else { W.next }.text())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.viewer_step(by, cx)
@@ -733,7 +720,7 @@ impl GuildApp {
             .id("viewer")
             .track_focus(&focus)
             .over()
-            .aria_label(guild_core::spoken::words().picture)
+            .aria_label(guild_core::spoken::words().picture.text())
             .absolute()
             .top_0()
             .left_0()
@@ -804,8 +791,8 @@ impl GuildApp {
         let (at, name, pack, id) = (c.at, c.name.clone(), c.pack.clone(), c.sticker_id);
         let ours = self.server_emoji.iter().any(|e| matches!(e, Segment::Custom { pack_id, sticker_id: s, .. } if *pack_id == pack.pack_id && *s == id));
         let animated = ours && self.manifest.as_ref().is_some_and(|m| self.client.animated_emoji(&m.server_id).contains(&name));
-        let from = if ours { format!("A custom emoji from {}", self.server_name()) } else { "A custom emoji from another server".to_string() };
-        let (title, lines) = (format!(":{name}:"), [Some(from), animated.then(|| "Animated".to_string())]);
+        let from = emoji::about(ours.then(|| self.server_name()).as_deref());
+        let (title, lines) = (format!(":{name}:"), [Some(from), animated.then(|| emoji::WORDS.animated.to_string())]);
         let picture: AnyElement = match self.emoji_image(&pack.pack_id, &pack.pack_key, id, cx) {
             Some(src) => img(src).size(px(96.)).flex_none().into_any_element(),
             None => div().size(px(96.)).flex_none().rounded(px(8.)).bg(t::hover_strong()).into_any_element(),
@@ -941,9 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn details_line() {
-        assert_eq!(details(Some((1280, 720)), 1_258_291, 1, 5), "1280×720 · 1.3 MB · 2 of 5");
-        assert_eq!(details(None, 0, 0, 1), "");
+    fn zooms_label() {
         assert_eq!(zoom_label(1.), "Fit");
         assert_eq!(zoom_label(2.5), "2.5×");
         assert_eq!(zoom_label(2.), "2×");

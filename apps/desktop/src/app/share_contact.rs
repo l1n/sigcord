@@ -116,9 +116,9 @@ impl ShareContact {
             let r = h.await;
             let _ = this.update_in(cx, |f, window, cx| {
                 f.busy = false;
-                match r {
+                match crate::outcome::of(r.map(Ok)) {
                     Ok(d) => f.begin(d, window, cx),
-                    Err(e) => f.said = Some(e.to_string()),
+                    Err(why) => f.said = Some(why),
                 }
                 cx.notify();
             });
@@ -167,11 +167,7 @@ impl ShareContact {
         (self.busy, self.said) = (true, None);
         let app = self.app.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let r = match h.await {
-                Ok(Ok(_)) => Ok(()),
-                Ok(Err(e)) => Err(moderation::error_text(&e)),
-                Err(e) => Err(e.to_string()),
-            };
+            let r = crate::outcome::of(h.await).map(|_| ());
             let here = this.update_in(cx, |f, window, cx| {
                 f.busy = false;
                 match &r {
@@ -264,10 +260,10 @@ impl ShareContact {
             .flex_col()
             .gap_3()
             .child(div().text_sm().text_color(t::muted()).words(w.note))
-            .child(div().flex().flex_col().child(forms::label(w.name.to_uppercase())).child(Input::new(&self.name).aria_label(w.name)))
-            .when(!v.rows.is_empty(), |d| d.child(div().flex().flex_col().child(forms::label(w.choose.to_uppercase())).child(ticks)))
+            .child(div().flex().flex_col().child(forms::label(guild_core::lang::capitals(w.name).to_string())).child(Input::new(&self.name).aria_label(w.name)))
+            .when(!v.rows.is_empty(), |d| d.child(div().flex().flex_col().child(forms::label(guild_core::lang::capitals(w.choose).to_string())).child(ticks)))
             .child(div().flex().flex_col().gap_2().child(Input::new(&self.number)).child(Input::new(&self.email)))
-            .child(div().flex().flex_col().child(forms::label(w.preview.to_uppercase())).child(div().debug_selector(|| "sc-preview".into()).child(special::contact_preview(&v.preview, face))))
+            .child(div().flex().flex_col().child(forms::label(guild_core::lang::capitals(w.preview).to_string())).child(div().debug_selector(|| "sc-preview".into()).child(special::contact_preview(&v.preview, face))))
     }
 
     #[cfg(test)]
@@ -306,7 +302,7 @@ impl Render for ShareContact {
                 .items_center()
                 .gap_2()
                 .child(div().flex_1().min_w(px(0.)).children(why))
-                .child(Button::new("sc-back").ghost().label("Back").on_click(cx.listener(|f, _, w, cx| f.back(w, cx))))
+                .child(Button::new("sc-back").ghost().label(guild_core::button_words::BACK.text()).on_click(cx.listener(|f, _, w, cx| f.back(w, cx))))
                 .child(Button::new("sc-send").debug_selector(|| "sc-send".into()).primary().label(words().send).loading(self.busy).disabled(self.busy || refused.is_some()).on_click(cx.listener(|f, _, w, cx| f.send(w, cx)))),
         )
     }

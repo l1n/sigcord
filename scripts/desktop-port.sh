@@ -408,11 +408,12 @@ ls -la \"\$CARGO_TARGET_DIR/$profile/guild-desktop\""
       fi
     else
       # Windows: no `screenshot` (a demo tool; `windows shots` builds
-      # with it).
+      # with it), but the check looks at it too.
       if [ "$cmd" = check ]; then
         body="$wenv
 quiet
-echo '== cargo check (demo)'; niced cargo check -j \$jobs -p guild-desktop --target \$t${presage:+
+echo '== cargo check (demo)'; niced cargo check -j \$jobs -p guild-desktop --target \$t
+echo '== cargo check (screenshots)'; niced cargo check -j \$jobs -p guild-desktop --target \$t --features screenshot${presage:+
 echo '== cargo check (presage)'; niced cargo check -j \$jobs -p guild-desktop --target \$t --features presage}"
       else
         body="$wenv
@@ -515,11 +516,10 @@ grep -vE 'demo_bot|guild_core::demo' \"\$base/run.log\" | tail -40" ;;
       # started twice (the second on the store the first made) in an empty
       # account folder of the prefix, each time until it shows its link
       # code; then a picture, and out: by the window's X (what a click on it
-      # sends), then by Ctrl+Q. It must end by itself, with 0. (Not with
-      # `taskkill`, which also closes GPUI's hidden window: its main thread
-      # is woken through that one, so the app would stay, frozen.) The code
-      # is Signal's own, good only while the app shows it: it's kept out of
-      # the log, and the picture is fetched once the app has gone.
+      # sends), then by Ctrl+Q. It must end by itself, with 0. (A plain
+      # `windows run` ends by `taskkill`.) The code is Signal's own, good
+      # only while the app shows it: it's kept out of the log, and the
+      # picture is fetched once the app has gone.
       [ $# -eq 1 ] || die "usage: ./dev windows run [SECONDS|--link]"
       send
       rc=0
@@ -529,7 +529,7 @@ shaders
 $(cat <<'EOF'
 niced cargo build -j $jobs -p guild-desktop --target $t --release --features presage --bin guild-desktop
 exe="$CARGO_TARGET_DIR/$t/release/guild-desktop.exe"
-export WINEPREFIX="$base/wine" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
+export WINEPREFIX="$base/wine" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml,winedbg.exe='
 mkdir -p "$base/out/windows"; rm -f "$base/out/windows/"link-*.png
 wine_fonts
 niced "${headless[@]}" sh -c 'wineboot -u >/dev/null 2>&1; wine regedit /S "$0" >/dev/null 2>&1; wineserver -w' "$WINEPREFIX/fonts.reg" || true
@@ -570,6 +570,7 @@ EOF
     secs="${1:-60}"
     case "$secs" in *[!0-9]*|"") die "usage: ./dev windows run [SECONDS|--link]" ;; esac
     send
+    rc=0
     # Wine's own prefix beside the build (kept: making one takes a minute);
     # no Mono or Gecko asked for. A bare prefix has none of Windows' fonts,
     # and GPUI stops when none of its fallbacks is there, so the server's
@@ -577,21 +578,24 @@ EOF
     # Arial and Consolas; `wine_fonts`). A picture of the whole screen,
     # which is the app's window and Wine's desktop. It draws there through
     # our patched GPUI (third_party/gpui-pre-windows/SIGCORD-PATCH.md).
+    # Then it's asked to go as `taskkill` and installers ask, by WM_CLOSE to
+    # each of its windows, GPUI's hidden one too, and must end by itself.
     run_remote "port-windows-run" "$wenv
 quiet
 shaders
 niced cargo build -j \$jobs -p guild-desktop --target \$t
 exe=\"\$CARGO_TARGET_DIR/\$t/debug/guild-desktop.exe\"
-export WINEPREFIX=\"\$base/wine\" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
+export WINEPREFIX=\"\$base/wine\" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml,winedbg.exe='
 mkdir -p \"\$base/out/windows\"; rm -f \"\$base/out/windows/demo.png\"
 wine_fonts
 niced \"\${headless[@]}\" sh -c 'wineboot -u >/dev/null 2>&1; wine regedit /S \"\$0\" >/dev/null 2>&1; wineserver -w' \"\$WINEPREFIX/fonts.reg\" || true
-echo '== the demo under Wine for $secs s (Xvfb, Mesa)'
-niced \"\${headless[@]}\" sh -c 'wine \"\$0\" --demo > \"\$1/windows-run.log\" 2>&1 & sleep $secs; import -window root \"\$1/out/windows/demo.png\"; wineserver -k' \"\$exe\" \"\$base\" || true
+echo '== the demo under Wine for $secs s (Xvfb, Mesa)'; rc=0
+niced \"\${headless[@]}\" sh -c 'wine \"\$0\" --demo > \"\$1/windows-run.log\" 2>&1 & sleep $secs; import -window root \"\$1/out/windows/demo.png\"; wine taskkill /im guild-desktop.exe >/dev/null 2>&1; s=0; while kill -0 \$! 2>/dev/null && [ \$s -lt 30 ]; do sleep 1; s=\$((s + 1)); done; if kill -0 \$! 2>/dev/null; then echo \"  ✗ still running \$s s after taskkill\"; wineserver -k; exit 1; fi; echo \"  ended \$s s after taskkill\"; wineserver -k; exit 0' \"\$exe\" \"\$base\" || rc=1
 grep -avE 'demo_bot|guild_core::demo' \"\$base/windows-run.log\" | tail -30
-ls -la \"\$base/out/windows/demo.png\""
+ls -la \"\$base/out/windows/demo.png\"; exit \$rc" || rc=$?
     fetch "sigcord/desktop-port/out/windows/demo.png" "$root/build/out/windows"
     fetch "sigcord/desktop-port/windows-run.log" "$logs/windows-run"
+    [ $rc = 0 ] || exit $rc
     echo "✓ $root/build/out/windows/demo.png" ;;
 
   windows:test)
@@ -621,7 +625,7 @@ p=(--tests); for x in $pkgs; do p+=(-p "$x"); done
 niced cargo test -j $jobs --no-run --target $t "${p[@]}" 2>&1 | grep -vE '^ +(Compiling|Checking|Fresh) ' | tail -150
 exes=$(cargo test -q --no-run --target $t "${p[@]}" --message-format=json 2>/dev/null | sed -n 's/.*"executable":"\([^"]*\.exe\)".*/\1/p')
 [ -n "$exes" ] || { echo "✗ no test executables"; exit 1; }
-export WINEPREFIX="$base/wine" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
+export WINEPREFIX="$base/wine" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml,winedbg.exe='
 wine_fonts
 # The server has no sound card: ALSA's null device stands in, so Windows'
 # sound output opens and plays (to nothing) as on a real machine.
@@ -661,7 +665,7 @@ quiet
 shaders
 niced cargo build -j \$jobs -p guild-desktop --target \$t --features screenshot --bin guild-desktop
 niced cargo build -j \$jobs -p guild-desktop --features screenshot --bin sigcord-update-sign
-export WINEPREFIX=\"\$base/wine\" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
+export WINEPREFIX=\"\$base/wine\" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml,winedbg.exe='
 wine_fonts
 niced \"\${headless[@]}\" sh -c 'wineboot -u >/dev/null 2>&1; wine regedit /S \"\$0\" >/dev/null 2>&1; wineserver -w' \"\$WINEPREFIX/fonts.reg\" || true
 echo '== the self-update end to end under Wine (apps/desktop/update-e2e.sh)'

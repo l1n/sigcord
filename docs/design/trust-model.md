@@ -17,8 +17,10 @@
 * **Losing an edit race.** When a snapshot that isn't built on our last
   edit replaces it, our client redoes the edit on the winner
   (`delta::rebase`) and publishes again. What we changed takes our value
-  and the rest keeps the winner's. Members merge field by field, and their
-  role, follow and interest sets item by item. The redo is validated like
+  and the rest keeps the winner's. Roles, channels and members merge field
+  by field, and a member's role, follow and interest sets item by item: a
+  permission just taken from a role isn't put back by somebody who recoloured
+  one, nor a channel just closed opened by a rename. The redo is validated like
   any edit, and gives up after losing many times in a row. Without it, two members
   following channels or starting threads at the same moment would silently
   lose one of the changes (`concurrent_edits_both_stick`).

@@ -27,7 +27,7 @@ impl Client {
     /// (`unread_marker`).
     pub fn mark_unread(&self, r: &MessageRef) -> CResult<()> {
         if !self.inner.engine.lock().unwrap().mark_unread_from(r) {
-            return Err(ClientError::Invalid("That message can't be marked unread.".into()));
+            return Err(ClientError::Invalid(word!("That message can't be marked unread.").into()));
         }
         self.emit(vec![Change::Messages { group: r.group }, Change::Servers]);
         Ok(())
@@ -38,7 +38,7 @@ impl Client {
     /// next opened. Nothing is sent.
     pub fn mark_chat_unread(&self, group: &GroupId) -> CResult<()> {
         if !self.inner.engine.lock().unwrap().mark_chat_unread(group) {
-            return Err(ClientError::Invalid("That chat can't be marked unread.".into()));
+            return Err(ClientError::Invalid(word!("That chat can't be marked unread.").into()));
         }
         self.emit(vec![Change::Servers]);
         Ok(())
@@ -48,8 +48,17 @@ impl Client {
     /// already open too), or at start. A new visit, so what was marked
     /// unread there is read by the `read_open` that follows. Its NEW line,
     /// taken before that read (as `unread_marker`).
+    /// An empty channel asks for its history (engine/history_again.rs).
     pub fn open_chat(&self, group: &GroupId) -> Option<UnreadMarker> {
-        self.inner.engine.lock().unwrap().open_chat(group)
+        let (marker, ask) = {
+            let mut e = self.inner.engine.lock().unwrap();
+            (e.open_chat(group), e.history_for_opened(group))
+        };
+        if let Some(ask) = ask {
+            let c = self.clone();
+            self.inner.rt.spawn(async move { c.run(vec![ask]).await });
+        }
+        marker
     }
 
     /// The open chat is on screen, in front: read it, as `mark_read` does

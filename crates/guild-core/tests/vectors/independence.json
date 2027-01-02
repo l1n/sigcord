@@ -8,6 +8,9 @@
    "in": {},
    "out": {
     "short": "sigcord is an independent project. It isn't made, endorsed or supported by Signal.",
+    "licence": "Free software under the GNU Affero General Public License, version 3.",
+    "source": "Source code",
+    "link_copied": "Link copied",
     "full": "sigcord is an independent project. It isn't made, endorsed or supported by Signal. \"Signal\" is a trademark of Signal Messenger LLC and the Signal Technology Foundation, used here only to say what sigcord works with."
    }
   }

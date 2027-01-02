@@ -31,6 +31,9 @@ they're reassembled per (sender, msgid). Events:
   app", of someone who syncs. Of whoever was in the server before this
   device had it, only "Not seen on sigcord yet": their hello may have come
   and gone.
+* `files_wanted`, `files_again`: someone asks for files that Signal has
+  deleted, and someone says where they are again (files-again.md). Neither
+  names a file, a message or a channel.
 
 Members flagged `sync: false` (official-app-only people) are kept out of the
 control group, so they never see this traffic. Tests check this.

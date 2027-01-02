@@ -65,7 +65,18 @@ not deleted.
 * **The same script, the same rule**: `scripts/test-all.sh`, a group per
   runner, with `.config/nextest.toml`, so a flaky test fails its group here
   too. The desktop's is built once and run in three parts from nextest's
-  archive.
+  archive. Flutter's runs in two, a test process per core: a file is in one
+  of them by how long it takes (`scripts/flutter_parts.py`), and each builds
+  guild-ffi for itself, which takes less than handing it over.
+* **Only what a change can reach.** `ci push` asks `scripts/changed.py`, as
+  `./dev test-changed` does, and writes the groups into the commit's message
+  (`only: [core] [flutter]`), which is all a run has from here to go by; the
+  workflow only compares it. All of them when in doubt. It's for the edits
+  on the way: a test can depend on what no source names, so a branch's last
+  push before its report is the whole suite, `ci push --all`, and a merge goes
+  by that. **GitHub's own "success" says nothing about it**: a run of one
+  group gets the same green mark. `./dev ci status` and `wait` say what was
+  left out, and the run's page lists those jobs as skipped.
 * **All on Linux.** Its runners are bigger than the Macs (4 CPUs to 3, 16 GB to
   7) and four times as many. What only a Mac can test stays with `./dev
   test-all` before a release: 19 tests of the Mac's updater, and those of
@@ -85,3 +96,39 @@ not deleted.
 * **What failed is all in what `wait` prints.** The full logs in `build/logs`
   go with the runner, so test-all's own summary has to say why: what a Flutter
   test threw, a build that never got to its tests, a script's test by name.
+
+### What's left for a Mac
+
+`wait` keeps the id of each tree the whole suite passed for, and `./dev ci
+passed` says whether this commit's is one of them: the tree, so a merge that
+changes nothing counts, and one line more doesn't. `./dev release-all` asks
+it, and then runs `./dev test-all --mac` in place of all of it: the desktop
+app's tests, since the Mac's app is another one than Linux's, and of core and
+guild-ffi those beside code for Apple's systems (`afinfo` on our voice files,
+the Keychain, the Mac's own version). `scripts/changed.py --mac` finds them
+in the sources, so a new one is in by itself.
+
+### Pictures (`./dev ci shots`, `scripts/ci_shots.py`)
+
+`./dev ci shots wt/thing '83*,05-*' --lang en-XA` has a runner draw those
+states of `./dev shots` and brings them to `build/ci/thing/shots`, while this
+Mac does something else. It's for many at once, as all of them in the made-up
+language; one picture is here in seconds (`./dev shot`).
+
+* **Pushed like the tests**, through the same check, to `ci-shots/thing`. What
+  to draw is in the commit's message, where the runner reads it, and only as a
+  list of states and a language's code.
+* **The same program**, built with the tests' features from the tests' cache,
+  on Xvfb with the processor drawing for the GPU (lavapipe). The parts
+  `shots.rs` keeps apart each get a display, a home and a session bus of
+  their own, three at once.
+* **What's wrong is said**, as `./dev shots` does: a state that wasn't drawn, a
+  wait that gave up, a key that did nothing.
+* **The pictures are public** for the day GitHub keeps them, so it's the demo
+  and nothing else. What comes back is taken only if it's a PNG with a plain
+  name.
+* **It isn't the Mac's look.** Linux's window buttons, fonts and Ctrl, one
+  pixel to a point, the clock in UTC, and waits that take their time. Good for
+  what's on a screen and whether words fit; before a release the Mac's own
+  are looked at here (`./dev shots`).
+* **It takes** 4 minutes to build and 4 s a state, three parts at once.

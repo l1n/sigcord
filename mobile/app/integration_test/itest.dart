@@ -43,7 +43,9 @@ Future<GuildStore> openDemo(WidgetTester tester) async {
   addTearDown(() => _stillAfter(tester));
   final s = _store;
   if (s != null) {
-    await tester.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(), home: HomeScreen(store: s)));
+    // Its theme is made again with the rest when another look is chosen, as
+    // the app's own is.
+    await tester.pumpWidget(Builder(builder: (_) => MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(), home: HomeScreen(store: s))));
     await pumpFor(tester, const Duration(milliseconds: 500));
     return s;
   }

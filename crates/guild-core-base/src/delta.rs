@@ -123,12 +123,21 @@ fn hash_hex(parts: &[&[u8]]) -> String {
     hex::encode(&h.finalize()[..16])
 }
 
+/// Bridges as an app from before [`Bridge::channels`] has them, to hash: it
+/// drops the field, and would refuse an edit whose id had it in.
+fn unsaid(bridges: &mut [Bridge]) {
+    for b in bridges {
+        b.channels = None;
+    }
+}
+
 /// Id of a snapshot nobody edited from: a hash of its whole content. Costs
 /// O(manifest), but only once per server.
 pub fn genesis_id(m: &Manifest) -> String {
     let mut bare = m.clone();
     bare.id = String::new();
     bare.parent = None;
+    unsaid(&mut bare.bridges);
     let json = serde_json::to_vec(&bare).expect("manifest serialises");
     hash_hex(&[b"sg-genesis", &json])
 }
@@ -139,6 +148,9 @@ impl ManifestDelta {
         let mut bare = self.clone();
         bare.id = String::new();
         bare.reason = None;
+        if let Some(b) = &mut bare.bridges {
+            unsaid(b);
+        }
         let json = serde_json::to_vec(&bare).expect("delta serialises");
         hash_hex(&[b"sg-delta", self.parent.id.as_bytes(), &json])
     }
@@ -388,9 +400,11 @@ pub fn apply(parent: &Manifest, d: &ManifestDelta) -> Manifest {
 
 /// Our edit (`base` → `ours`) redone on top of `theirs`, a snapshot that
 /// beat ours to the same parent. What we changed takes our value; the rest
-/// keeps theirs. Members merge field by field (and role, follow and
-/// interest sets item by item), so an admin's change to us and our own
-/// change to ourselves both survive. The result still has to validate.
+/// keeps theirs. Roles, channels and members merge field by field (and a
+/// member's role, follow and interest sets item by item), so an admin's
+/// change to us and our own change to ourselves both survive, and a
+/// permission just taken from a role stays taken. The result still has to
+/// validate.
 pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::ids::Aci) -> Manifest {
     let mut m = theirs.next_version(me);
     // Our reason goes with our change (it never counts as one).
@@ -412,7 +426,7 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
             }
         )*};
     }
-    field!(name, description, icon_emoji, owner, control_group, everyone_permissions, categories, roles, emoji, sticker_packs, events, automod, rules, rules_rev, invites, onboarding, channel_follows, webhooks, bridges, commands, vanity, listing, directories, deleted);
+    field!(name, description, icon_emoji, owner, control_group, everyone_permissions, categories, emoji, sticker_packs, events, automod, rules, rules_rev, invites, onboarding, channel_follows, webhooks, bridges, commands, vanity, listing, directories, deleted);
     // Stages merge person by person: a moderator bringing someone up while
     // another steps down keeps both.
     if ours.stages != base.stages {
@@ -462,11 +476,11 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
     if !base.channels.ptr_eq(&ours.channels) {
         for c in ours.channels.iter() {
             if base.channel(&c.id) != Some(c) {
-                match m.channels.iter().position(|x| x.id == c.id) {
-                    Some(i) => {
-                        m.channels.set(i, c.clone());
-                    }
-                    None => m.channels.push_back(c.clone()),
+                let at = m.channels.iter().position(|x| x.id == c.id);
+                match (base.channel(&c.id), at.and_then(|i| m.channels.get_mut(i))) {
+                    (Some(b), Some(t)) => merge_channel(b, c, t),
+                    (None, Some(t)) => *t = c.clone(),
+                    (_, None) => m.channels.push_back(c.clone()),
                 }
             }
         }
@@ -496,6 +510,23 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
             }
         }
     }
+    if ours.roles != base.roles {
+        for o in &ours.roles {
+            match (base.role(&o.id), m.roles.iter_mut().find(|r| r.id == o.id)) {
+                (Some(b), Some(t)) => merge_role(b, o, t),
+                (Some(_), None) => {} // they deleted it: stays deleted
+                (None, Some(t)) => *t = o.clone(),
+                (None, None) => m.roles.push(o.clone()),
+            }
+        }
+        m.roles.retain(|r| ours.role(&r.id).is_some() || base.role(&r.id).is_none());
+    }
+    // One side deleted a role while the other gave it to somebody, or
+    // opened a channel to it.
+    let gone: std::collections::BTreeSet<_> = base.roles.iter().map(|r| &r.id).filter(|id| m.role(id).is_none()).cloned().collect();
+    if !gone.is_empty() {
+        m.clear_roles(&gone, |_| true);
+    }
     if !base.threads.ptr_eq(&ours.threads) {
         for (k, v) in ours.threads.iter() {
             if base.threads.get(k) != Some(v) {
@@ -521,6 +552,21 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
     }
     m
 }
+
+/// What we changed of it, each field by itself. A new field has to be named
+/// here, or it doesn't compile.
+macro_rules! merge_fields {
+    ($name:ident, $of:ident: $($f:ident),*) => {
+        fn $name(base: &$of, ours: &$of, theirs: &mut $of) {
+            let $of { id: _, $($f: _),* } = ours;
+            $(if ours.$f != base.$f {
+                theirs.$f = ours.$f.clone();
+            })*
+        }
+    };
+}
+merge_fields!(merge_role, Role: name, color, emoji, position, permissions, hoist, mentionable);
+merge_fields!(merge_channel, Channel: group, name, topic, category, position, kind, visibility, opt_in, slowmode, forum, media, age_restricted, tags, overrides);
 
 fn merge_member(base: &Member, ours: &Member, theirs: &mut Member) {
     use std::collections::BTreeSet;
@@ -574,6 +620,68 @@ mod rebase_tests {
         let mut ours = base.next_version(&owner);
         ours.stages.clear();
         assert!(rebase(&base, &ours, &theirs, &owner).stages.is_empty());
+    }
+
+    /// Two change a role or a channel at once: each keeps what they
+    /// changed. A permission taken away stays so, a channel closed stays
+    /// closed, and a role deleted is nobody's.
+    #[test]
+    fn roles_and_channels_merge_field_by_field() {
+        use crate::ids::ChannelId;
+        use crate::manifest::{ChannelKind, Permissions, Visibility};
+        use std::collections::BTreeSet;
+        let (owner, me, bo) = (Aci::new("owner"), Aci::new("me"), Aci::new("bo"));
+        let (mods, crew, late) = (RoleId("mods".into()), RoleId("crew".into()), RoleId("late".into()));
+        let role = |id: &RoleId, position: i32| Role { id: id.clone(), name: id.0.clone(), color: 0, emoji: None, position, permissions: Permissions::ADMINISTRATOR, hoist: false, mentionable: false };
+        let mut base = Manifest::new("S", owner.clone(), GroupRef { id: GroupId([1; 32]), master_key: None });
+        base.roles = vec![role(&mods, 3), role(&crew, 2)];
+        for a in [&me, &bo] {
+            base.members.insert(a.clone(), Member::default());
+        }
+        base.members.get_mut(&me).unwrap().roles.insert(mods.clone());
+        let den = ChannelId("den".into());
+        base.channels.push_back(Channel {
+            id: den.clone(),
+            group: GroupRef { id: GroupId([2; 32]), master_key: None },
+            name: "den".into(),
+            topic: String::new(),
+            category: None,
+            position: 0,
+            kind: ChannelKind::Text,
+            visibility: Visibility::Everyone,
+            opt_in: false,
+            slowmode: 0,
+            forum: false,
+            media: false,
+            age_restricted: false,
+            tags: vec![],
+            overrides: vec![],
+        });
+
+        // They take a permission from one role, delete the other and close
+        // the channel; we recolour both, add one, give ours to Bo and rename
+        // the channel.
+        let mut theirs = base.next_version(&owner);
+        theirs.roles[0].permissions = Permissions::NONE;
+        theirs.roles.pop();
+        theirs.channels.iter_mut().for_each(|c| c.visibility = Visibility::Roles([mods.clone()].into()));
+        let mut ours = base.next_version(&me);
+        ours.roles.iter_mut().for_each(|r| r.color = 7);
+        ours.roles.push(role(&late, 1));
+        ours.members.get_mut(&bo).unwrap().roles.extend([mods.clone(), crew.clone()]);
+        ours.channels.iter_mut().for_each(|c| c.name = "lair".into());
+        for (ours, theirs, by) in [(&ours, &theirs, &me), (&theirs, &ours, &owner)] {
+            let next = rebase(&base, ours, theirs, by);
+            assert_eq!(next.roles.iter().map(|r| (&r.id, r.color, r.permissions)).collect::<Vec<_>>(), [(&mods, 7, Permissions::NONE), (&late, 0, Permissions::ADMINISTRATOR)]);
+            assert_eq!(next.members.get(&bo).unwrap().roles, [mods.clone()].into(), "nobody has one that's gone");
+            let c = next.channel(&den).unwrap();
+            assert_eq!((c.name.as_str(), &c.visibility), ("lair", &Visibility::Roles([mods.clone()].into())));
+        }
+        // Nor is a channel open to it.
+        let mut ours = base.next_version(&me);
+        ours.channels.iter_mut().for_each(|c| c.visibility = Visibility::Roles([crew.clone()].into()));
+        let next = rebase(&base, &ours, &theirs, &me);
+        assert_eq!(next.channel(&den).unwrap().visibility, Visibility::Roles(BTreeSet::new()));
     }
 
     /// A reason belongs to one change: the change made after a ban, from

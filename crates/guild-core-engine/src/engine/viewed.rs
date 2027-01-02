@@ -217,6 +217,7 @@ mod tests {
             special: None,
             viewed_by: vec![],
             server_guid: None,
+            was_in_card: false,
         }
     }
 

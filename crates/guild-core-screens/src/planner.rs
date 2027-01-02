@@ -12,19 +12,23 @@ use crate::manifest::{Channel, ChannelKind, InviteMode, Manifest, Permissions, V
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+// Not translated: it goes to Signal, and every sigcord takes it off the title.
 pub const CONTROL_TITLE_SUFFIX: &str = "sync (mute me)";
 /// Marks a control group in its description, so a client that doesn't know
 /// the server yet (a new member or a newly linked device) can recognise it.
+// Not translated: it goes to Signal, and every sigcord looks for it.
 pub const CONTROL_MARKER: &str = "[signal-guilds control]";
 /// In an open server's control description: its Signal link asks for
 /// approval, but our apps let everyone in, so previews say "Join".
+// Not translated: it goes to Signal, and every sigcord looks for it.
 pub const OPEN_LINE: &str = "Anyone with its link is let in.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     /// Changes we are allowed to make (we are a Signal admin of the group).
     pub ops: Vec<(GroupId, GroupChange)>,
-    /// Changes that are needed but we can't make: not admin, or not in the group.
+    /// Changes that are needed but we can't make: not admin, or not in the
+    /// group. Why, for the log: no app shows it.
     pub blocked: Vec<(GroupId, String)>,
     /// People in an open channel's group who aren't server members. Left
     /// alone, shown to admins.
@@ -46,6 +50,7 @@ pub fn control_title(m: &Manifest) -> String {
     truncate(&format!("⚙ {} {CONTROL_TITLE_SUFFIX}", m.name), 32)
 }
 
+// Not translated: it goes to Signal, where every admin's app compares it with its own.
 pub fn channel_description(m: &Manifest, ch: &Channel) -> String {
     let mut d = ch.topic.clone();
     if !d.is_empty() {
@@ -55,6 +60,7 @@ pub fn channel_description(m: &Manifest, ch: &Channel) -> String {
     truncate(&d, 480)
 }
 
+// Not translated: it goes to Signal, and every sigcord reads the server's name out of it.
 pub fn control_description(m: &Manifest) -> String {
     let open = if m.invites == InviteMode::Open { format!("\n\n{OPEN_LINE}") } else { String::new() };
     truncate(
@@ -258,6 +264,7 @@ pub enum Outcome {
 /// aren't server members (left alone, shown to admins).
 pub fn plan_group(ix: &Index, t: &Target, info: Option<&GroupInfo>, me: &Aci, strangers: &mut Vec<(GroupId, Aci)>) -> Outcome {
     let m = ix.m;
+    // Not translated: for the log.
     let Some(info) = info else { return Outcome::Blocked("we are not in this group".into()) };
     let mut change = GroupChange::default();
     for who in t.want.iter() {
@@ -328,6 +335,7 @@ pub fn plan_group(ix: &Index, t: &Target, info: Option<&GroupInfo>, me: &Aci, st
     } else if info.admins.contains(me) {
         Outcome::Change(change)
     } else {
+        // Not translated: for the log.
         Outcome::Blocked("we are not a Signal admin of this group".into())
     }
 }

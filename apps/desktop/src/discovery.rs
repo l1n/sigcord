@@ -12,9 +12,11 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::backend::InvitePreview;
-use guild_core::manifest::{MAX_LISTING, MAX_LISTING_TAGS};
+use guild_core::manifest::MAX_LISTING;
 use guild_core::views::ListingView;
 use guild_core::{ClientError, ServerId};
+use guild_core::server_words::{discovery as words, invites as inv, Heading};
+use guild_core::spoken::{does, Does};
 use std::collections::HashMap;
 
 #[track_caller]
@@ -22,8 +24,8 @@ fn heading(text: &'static str) -> Div {
     div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(text)
 }
 #[track_caller]
-fn section(text: &'static str) -> Div {
-    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text)
+fn section(text: Heading) -> Div {
+    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text.text())
 }
 #[track_caller]
 fn note(text: impl Into<SharedString>) -> Div {
@@ -31,14 +33,6 @@ fn note(text: impl Into<SharedString>) -> Div {
 }
 fn chip(text: &str) -> Div {
     div().px_2().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).words(text.to_string())
-}
-
-/// Core's reason, without what kind of error it was.
-fn sentence(e: &ClientError) -> String {
-    match e {
-        ClientError::Invalid(why) => guild_core::lang::sentence(why),
-        other => guild_core::lang::sentence(&other.to_string()),
-    }
 }
 
 /// What a change did: said in green, or an error in red.
@@ -116,13 +110,12 @@ impl InvitesPage {
             let r = h.await;
             let _ = this.update(cx, |p, cx| {
                 p.busy = false;
-                p.said = Some(match r {
-                    Ok(Ok(())) => match shown {
-                        Some(n) => (format!("Saved. People can join with {n}."), false),
-                        None => ("Vanity name turned off.".into(), false),
+                p.said = Some(match crate::outcome::of(r) {
+                    Ok(()) => match shown {
+                        Some(n) => (inv::vanity_saved(&n), false),
+                        None => (inv::WORDS.vanity_turned_off.text().into(), false),
                     },
-                    Ok(Err(e)) => (sentence(&e), true),
-                    Err(e) => (e.to_string(), true),
+                    Err(why) => (why, true),
                 });
                 cx.notify()
             });
@@ -174,11 +167,11 @@ impl Render for InvitesPage {
                     .bg(t::input_bg())
                     .px_2()
                     .child(tw::icon("at-sign", px(16.)).text_color(t::faint()))
-                    .child(div().flex_1().child(Input::new(&self.vanity).aria_label("Vanity name").appearance(false))),
+                    .child(div().flex_1().child(Input::new(&self.vanity).aria_label(inv::WORDS.vanity.text()).appearance(false))),
             )
             .when(can_name, |d| {
-                d.child(Button::new("vanity-save").primary().label(if self.busy { "Saving…" } else { "Save" }).disabled(self.to_save(cx).is_none()).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
-                .when(current.is_some(), |d| d.child(Button::new("vanity-clear").ghost().label("Clear").disabled(self.busy).on_click(cx.listener(|p, _, w, cx| {
+                d.child(Button::new("vanity-save").primary().label(if self.busy { inv::WORDS.saving } else { guild_core::button_words::SAVE }.text()).disabled(self.to_save(cx).is_none()).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
+                .when(current.is_some(), |d| d.child(Button::new("vanity-clear").ghost().label(inv::WORDS.remove_vanity.text()).disabled(self.busy).on_click(cx.listener(|p, _, w, cx| {
                     p.vanity.update(cx, |s, cx| s.set_value("", w, cx));
                     p.set(None, cx)
                 }))))
@@ -192,24 +185,22 @@ impl Render for InvitesPage {
                 .text_xs()
                 .text_color(t::muted())
                 .child(tw::icon("circle-check", px(12.)).text_color(t::green()))
-                .words(format!("People can join with {}. {host}'s app answers with the invite link.", v.name)),
-            _ => note("Off: people need the link."),
+                .child(div().min_w(px(0.)).words(inv::vanity_on(&v.name, &host))),
+            _ => note(inv::WORDS.vanity_off.text()),
         };
         div()
             .flex()
             .flex_col()
-            .child(heading("Invites"))
-            .child(div().pt_1().child(note("The server's link: who it lets in, and for how long.")))
+            .child(heading(guild_core::server_pages::label("invites")))
+            .child(div().pt_1().child(note(inv::WORDS.intro.text())))
             .child(self.link.clone())
-            .child(section("INVITES"))
+            .child(section(inv::WORDS.codes_heading))
             .child(self.codes.clone())
-            .child(section("VANITY NAME"))
+            .child(section(inv::WORDS.vanity_heading))
             .child(field)
             .child(status)
             .children(said(&self.said))
-            .child(div().pt_2().child(note(
-                "A Signal username people can type to join instead of a link, like nightowls.01. It must be a member's account that stays online (guild-admind is ideal): it answers a \"join\" message with the invite link, so the link has to be on.",
-            )))
+            .child(div().pt_2().child(note(inv::WORDS.vanity_note.text())))
     }
 }
 
@@ -230,8 +221,8 @@ impl DiscoveryPage {
     pub fn new(app: Entity<GuildApp>, sid: ServerId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let listing = app.read(cx).client.manifest(&sid).and_then(|m| m.listing);
         // Core's limits, which it checks when the listing is saved.
-        let desc = crate::forms::lines(window, cx, format!("What's the server about? Up to {MAX_LISTING} characters."), listing.as_ref().map(|l| l.description.as_str()).unwrap_or(""), (2, 5));
-        let tags = input(window, cx, format!("Up to {MAX_LISTING_TAGS} tags, separated by commas"), &listing.as_ref().map(|l| l.tags.join(", ")).unwrap_or_default());
+        let desc = crate::forms::lines(window, cx, words::WORDS.description_hint.text(), listing.as_ref().map(|l| l.description.as_str()).unwrap_or(""), (2, 5));
+        let tags = input(window, cx, words::tags_hint(), &listing.as_ref().map(|l| l.tags.join(", ")).unwrap_or_default());
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe(&desc, |_, _, cx| cx.notify()).detach();
         cx.observe(&tags, |_, _, cx| cx.notify()).detach();
@@ -245,10 +236,9 @@ impl DiscoveryPage {
             let r = h.await;
             let _ = this.update(cx, |p, cx| {
                 p.busy = false;
-                p.said = Some(match r {
-                    Ok(Ok(_)) => (ok, false),
-                    Ok(Err(e)) => (sentence(&e), true),
-                    Err(e) => (e.to_string(), true),
+                p.said = Some(match crate::outcome::of(r) {
+                    Ok(_) => (ok, false),
+                    Err(why) => (why, true),
                 });
                 cx.notify()
             });
@@ -265,10 +255,10 @@ impl DiscoveryPage {
             let c = a.client.clone();
             a.rt.spawn(async move { c.set_listing(&sid, listed.then_some((desc.as_str(), tags.as_slice()))).await })
         });
-        self.finish(h, if listed { "Listing saved.".into() } else { "Unlisted.".into() }, cx);
+        self.finish(h, if listed { words::WORDS.saved } else { words::WORDS.unlisted }.text().into(), cx);
     }
 
-    fn post(&mut self, group: String, place: String, cx: &mut Context<Self>) {
+    fn post(&mut self, group: String, posted: String, cx: &mut Context<Self>) {
         self.menu = false;
         let Ok(g) = guild_core::client::group_id(&group) else { return };
         let sid = self.sid.clone();
@@ -276,7 +266,7 @@ impl DiscoveryPage {
             let c = a.client.clone();
             a.rt.spawn(async move { c.post_listing(&sid, &g).await })
         });
-        self.finish(h, format!("Posted to {place}."), cx);
+        self.finish(h, posted, cx);
     }
 
     /// Fill in the listing (the shots do).
@@ -311,13 +301,13 @@ impl Render for DiscoveryPage {
             .pt_3()
             .flex()
             .gap_2()
-            .child(Button::new("listing-save").primary().label(if listing.is_some() { "Save Listing" } else { "List Server" }).disabled(self.busy || typed_desc.is_empty() || desc_len > MAX_LISTING || !changed).on_click(cx.listener(|p, _, _, cx| p.save(true, cx))))
-            .when(listing.is_some(), |d| d.child(Button::new("listing-off").ghost().label("Unlist").disabled(self.busy).on_click(cx.listener(|p, _, _, cx| p.save(false, cx)))));
+            .child(Button::new("listing-save").primary().label(if listing.is_some() { words::WORDS.save } else { words::WORDS.list }.text()).disabled(self.busy || typed_desc.is_empty() || desc_len > MAX_LISTING || !changed).on_click(cx.listener(|p, _, _, cx| p.save(true, cx))))
+            .when(listing.is_some(), |d| d.child(Button::new("listing-off").ghost().label(words::WORDS.unlist.text()).disabled(self.busy).on_click(cx.listener(|p, _, _, cx| p.save(false, cx)))));
         // Where it can go: directory channels in any of our servers.
         let mut menu = div().mt_1().w(px(320.)).rounded(px(6.)).bg(t::menu()).border_1().border_color(t::border()).shadow_lg().p_1().flex().flex_col();
-        for (i, d) in dirs.iter().enumerate() {
-            let place = format!("{} #{}", d.server, d.channel);
-            let (group, place2) = (d.group.clone(), place.clone());
+        for (i, dir) in dirs.iter().enumerate() {
+            let place = format!("{} #{}", dir.server, dir.channel);
+            let (group, posted) = (dir.group.clone(), words::posted(&dir.server, &dir.channel));
             menu = menu.child(
                 div()
                     .id(("dir-post", i))
@@ -331,14 +321,14 @@ impl Render for DiscoveryPage {
                     .text_color(t::text_strong())
                     .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
                     .child(tw::icon("compass", px(14.)).text_color(t::muted()))
-                    .child(div().text_sm().child(SharedString::from(d.server.clone())))
-                    .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!("#{}", d.channel))))
-                    .says(place.clone())
-                    .on_click(cx.listener(move |p, _, _, cx| p.post(group.clone(), place2.clone(), cx))),
+                    .child(div().text_sm().child(SharedString::from(dir.server.clone())))
+                    .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!("#{}", dir.channel))))
+                    .says(place)
+                    .on_click(cx.listener(move |p, _, _, cx| p.post(group.clone(), posted.clone(), cx))),
             );
         }
         if dirs.is_empty() {
-            menu = menu.child(div().p_2().text_xs().text_color(t::muted()).words("None of your servers has a directory channel yet. Turn one on in a channel's settings."));
+            menu = menu.child(div().p_2().text_xs().text_color(t::muted()).words(words::WORDS.no_directories.text()));
         }
         let can_post = listing.is_some() && link_on && !self.busy;
         let post = div()
@@ -347,7 +337,7 @@ impl Render for DiscoveryPage {
             .child(
                 div().flex().child(
                     Button::new("post-listing")
-                        .label("Post listing to…")
+                        .label(words::WORDS.post_to.text())
                         .disabled(!can_post)
                         .on_click(cx.listener(|p, _, _, cx| {
                             p.menu = !p.menu;
@@ -357,32 +347,30 @@ impl Render for DiscoveryPage {
             )
             .when(self.menu && can_post, |d| d.child(menu))
             .child(div().pt_1().child(note(match (listing.is_some(), link_on) {
-                (false, _) => "List the server first.",
-                (true, false) => "Turn the invite link on first (Invites): a listing is joined by its link.",
-                (true, true) => "Posting again replaces your earlier post there.",
+                (false, _) => words::WORDS.list_first.text(),
+                (true, false) => words::WORDS.link_first.text(),
+                (true, true) => words::WORDS.again_note.text(),
             })));
         let here: Vec<String> = m.as_ref().map(|m| m.channels.iter().filter(|c| m.directories.contains(&c.id)).map(|c| format!("#{}", c.name)).collect()).unwrap_or_default();
         div()
             .flex()
             .flex_col()
-            .child(heading("Discovery"))
-            .child(div().pt_1().child(note(
-                "List the server in directory channels; people in those servers find it under Discover (the compass), with its name, description and tags, and join by its link.",
-            )))
-            .child(section("DESCRIPTION"))
-            .child(Textarea::new(&self.desc).aria_label("Description"))
-            .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > MAX_LISTING { t::danger_text() } else { t::faint() }).words(format!("{desc_len}/{MAX_LISTING}")))
-            .child(section("TAGS"))
-            .child(Input::new(&self.tags).aria_label("Tags"))
+            .child(heading(guild_core::server_pages::label("discovery")))
+            .child(div().pt_1().child(note(words::WORDS.intro.text())))
+            .child(section(words::WORDS.description_heading))
+            .child(Textarea::new(&self.desc).aria_label(words::WORDS.description.text()))
+            .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > MAX_LISTING { t::danger_text() } else { t::faint() }).words(words::description_count(desc_len)))
+            .child(section(words::WORDS.tags_heading))
+            .child(Input::new(&self.tags).aria_label(words::WORDS.tags.text()))
             .child(tag_row)
-            .child(div().pt_1().child(note("Letters, digits and dashes; five at most.")))
+            .child(div().pt_1().child(note(words::WORDS.tags_note.text())))
             .child(buttons)
             .children(said(&self.said))
-            .child(section("POST LISTING"))
+            .child(section(words::WORDS.post_heading))
             .child(post)
-            .child(section("DIRECTORY CHANNELS IN THIS SERVER"))
+            .child(section(words::WORDS.directories_heading))
             .child(if here.is_empty() {
-                note("None. Turn on Directory channel in a channel's settings to let servers list themselves here.")
+                note(words::WORDS.no_directories_here.text())
             } else {
                 div().flex().flex_wrap().gap_1().children(here.iter().map(|h| chip(h)))
             })
@@ -421,11 +409,7 @@ impl DiscoverView {
             let _ = this.update(cx, |v, cx| {
                 v.previews.insert(
                     url,
-                    Some(match r {
-                        Ok(Ok(p)) => Ok(p),
-                        Ok(Err(e)) => Err(e.to_string()),
-                        Err(e) => Err(e.to_string()),
-                    }),
+                    Some(crate::outcome::of(r)),
                 );
                 cx.notify()
             });
@@ -442,8 +426,14 @@ impl DiscoverView {
     /// Show the apps (screenshots).
     #[allow(dead_code)]
     pub fn debug_apps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.apps = true;
         self.query.update(cx, |s, cx| s.set_value(String::new(), window, cx));
+        self.show_apps(true, window, cx);
+    }
+
+    /// The apps rather than the servers, or the other way round.
+    fn show_apps(&mut self, apps: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.apps = apps;
+        self.query.update(cx, |s, cx| s.set_placeholder(search_hint(apps), window, cx));
         cx.notify();
     }
 
@@ -482,7 +472,7 @@ impl DiscoverView {
                     .small()
                     .when(!asked, |b| b.primary())
                     .when(asked, |b| b.ghost())
-                    .label(if asked { format!("Asked to join {}", target.name) } else { format!("Add to {}", target.name) })
+                    .label(if asked { words::asked_to_join(&target.name) } else { words::add_to(&target.name) })
                     .disabled(asked)
                     .on_click(cx.listener(move |v, _, _, cx| v.add_app(&bot, &sid, cx))),
             );
@@ -494,7 +484,7 @@ impl DiscoverView {
                     .small()
                     .when(!installed, |b| b.outline())
                     .when(installed, |b| b.ghost())
-                    .label(if installed { "In My Apps · Remove" } else { "Add to My Apps" })
+                    .label(if installed { words::WORDS.remove_app } else { words::WORDS.add_app }.text())
                     .on_click(cx.listener(move |v, _, _, cx| {
                         let c = v.app.read(cx).client.clone();
                         let bot = guild_core::Aci(bot.clone());
@@ -507,7 +497,7 @@ impl DiscoverView {
             );
         }
         let initials: String = l.name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
-        let facts = if l.added.is_empty() { format!("Listed in {} #{}", l.directory, l.channel) } else { format!("In {} · listed in {} #{}", l.added.join(", "), l.directory, l.channel) };
+        let facts = words::app_listed(&l.added, &l.directory, &l.channel);
         div()
             .id(("app-card", i))
             .p_4()
@@ -539,7 +529,7 @@ impl DiscoverView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().items_center().gap_1p5().child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&l.name, px(22.))).child(div().px_1().rounded(px(3.)).bg(t::accent()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).words("APP")))
+                    .child(div().flex().items_center().gap_1p5().child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&l.name, px(22.))).child(div().px_1().rounded(px(3.)).bg(t::accent()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).words(words::WORDS.app_tag.text())))
                     .when(!l.description.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).words(l.description.clone())))
                     .child(commands)
                     .child(div().pt_1().text_xs().text_color(t::muted()).words(facts)),
@@ -556,16 +546,16 @@ impl DiscoverView {
         let name = if !l.name.is_empty() {
             l.name.clone()
         } else {
-            p.map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| guild_core::invite_words::WORDS.unnamed.into())
+            p.map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| guild_core::invite_words::WORDS.unnamed.text().into())
         };
         let initials: String = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
         let joined = p.is_some_and(|p| p.joined);
         let requested = p.is_some_and(|p| p.requested);
         // Core's words, the phone's too.
         let facts: SharedString = match &preview {
-            None => guild_core::invite_words::WORDS.looking_up.into(),
+            None => guild_core::invite_words::WORDS.looking_up.text().into(),
             Some(Ok(p)) => guild_core::invite_words::preview_facts(p.member_count, p.server, p.approval).into(),
-            Some(Err(_)) => guild_core::invite_words::WORDS.lookup_failed.into(),
+            Some(Err(_)) => guild_core::invite_words::WORDS.lookup_failed.text().into(),
         };
         let mut tags = div().flex().flex_wrap().gap_1();
         for t in &l.tags {
@@ -573,16 +563,16 @@ impl DiscoverView {
         }
         let (app, url) = (self.app.clone(), l.url.clone());
         let join: AnyElement = if joined {
-            Button::new(("discover-join", i)).ghost().small().label("Joined").accessibility_label(crate::says::of("Joined", &l.name)).disabled(true).into_any_element()
+            Button::new(("discover-join", i)).ghost().small().label(words::WORDS.joined.text()).accessibility_label(does(Does::Joined, &l.name)).disabled(true).into_any_element()
         } else if requested {
-            Button::new(("discover-join", i)).ghost().small().label("Asked").accessibility_label(crate::says::of("Asked", &l.name)).disabled(true).into_any_element()
+            Button::new(("discover-join", i)).ghost().small().label(words::WORDS.asked.text()).accessibility_label(does(Does::Asked, &l.name)).disabled(true).into_any_element()
         } else {
-            let does = if p.is_some_and(|p| p.approval) { "Ask to Join" } else { "Join" };
+            let (label, said) = if p.is_some_and(|p| p.approval) { (words::WORDS.ask_to_join, Does::AskToJoin) } else { (words::WORDS.join, Does::Join) };
             Button::new(("discover-join", i))
                 .primary()
                 .small()
-                .label(does)
-                .accessibility_label(crate::says::of(does, &l.name))
+                .label(label.text())
+                .accessibility_label(does(said, &l.name))
                 .disabled(matches!(preview, Some(Err(_))))
                 .on_click(move |_, w, cx| {
                     crate::invites::open_join(app.clone(), Some(url.clone()), w, cx);
@@ -619,13 +609,17 @@ impl DiscoverView {
                     .child(
                         div()
                             .pt_1()
+                            // Where it's listed goes on a line of its own
+                            // if there's no room for it beside the rest.
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_3()
+                            .gap_x_3()
+                            .gap_y_0p5()
                             .text_xs()
                             .text_color(t::muted())
-                            .child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(if joined { t::green() } else { t::faint() })).child(facts))
-                            .words(format!("Listed in {} #{}", l.directory, l.channel)),
+                            .child(div().min_w(px(0.)).flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(if joined { t::green() } else { t::faint() })).child(facts))
+                            .child(div().min_w(px(0.)).words(words::listed(&l.directory, &l.channel, None))),
                     ),
             )
             .child(div().flex_none().child(join))
@@ -646,10 +640,7 @@ impl DiscoverView {
             .when(!on, |d| d.text_color(t::muted()).cursor_pointer().hover(|s| s.bg(t::hover_strong())))
             .child(label)
             .says_tab(label, on)
-            .on_click(cx.listener(move |v, _, _, cx| {
-                v.apps = apps;
-                cx.notify();
-            }))
+            .on_click(cx.listener(move |v, _, w, cx| v.show_apps(apps, w, cx)))
             .into_any_element()
     }
 }
@@ -659,31 +650,18 @@ impl Render for DiscoverView {
         let q = self.query.read(cx).value().to_string();
         let listings = if self.apps { vec![] } else { self.app.read(cx).client.discover(&q) };
         let apps = if self.apps { self.app.read(cx).client.app_directory(&q) } else { vec![] };
-        let has_dirs = !self.app.read(cx).client.directories().is_empty();
         let mut list = div().id("discover-list").h(px(440.)).overflow_y_scroll().flex().flex_col().gap_2().pr_1();
         for (i, l) in apps.iter().enumerate() {
             let card = self.app_card(i, l, cx);
             list = list.child(card);
         }
-        if self.apps && apps.is_empty() {
-            list = list.child(
-                div()
-                    .py_10()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .text_color(t::muted())
-                    .child(tw::icon("bot", px(40.)).text_color(t::faint()))
-                    .words(if q.trim().is_empty() { "No apps are listed in your directories yet." } else { "No listed app matches that." })
-                    .child(div().text_xs().text_color(t::faint()).words("A bot lists itself with guild-admind --listing.")),
-            );
-        }
         for (i, l) in listings.iter().enumerate() {
             let card = self.card(i, l, cx);
             list = list.child(card);
         }
-        if !self.apps && listings.is_empty() {
+        if apps.is_empty() && listings.is_empty() {
+            // Core's words, the phone's too.
+            let empty = words::empty(self.apps, !q.trim().is_empty());
             list = list.child(
                 div()
                     .py_10()
@@ -692,15 +670,9 @@ impl Render for DiscoverView {
                     .items_center()
                     .gap_2()
                     .text_color(t::muted())
-                    .child(tw::icon("compass", px(40.)).text_color(t::faint()))
-                    .words(if !has_dirs {
-                        "None of your servers has a directory channel yet."
-                    } else if q.trim().is_empty() {
-                        "No servers are listed in your directories yet."
-                    } else {
-                        "No listed server matches that."
-                    })
-                    .child(div().text_xs().text_color(t::faint()).words("Servers list themselves from Server Settings → Discovery.")),
+                    .child(tw::icon(if self.apps { "bot" } else { "compass" }, px(40.)).text_color(t::faint()))
+                    .words(empty.title)
+                    .child(div().text_xs().text_center().text_color(t::faint()).words(empty.body)),
             );
         }
         div()
@@ -712,27 +684,30 @@ impl Render for DiscoverView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(self.tab("discover-servers", "Servers", !self.apps, false, cx))
-                    .child(self.tab("discover-apps", "Apps", self.apps, true, cx))
-                    .child(div().flex_1())
-                    .child(div().text_sm().text_color(t::muted()).child(if self.apps { "Apps listed in the directory channels of servers you're in." } else { "Servers listed in the directory channels of servers you're in." })),
+                    .child(self.tab("discover-servers", words::WORDS.servers.text(), !self.apps, false, cx))
+                    .child(self.tab("discover-apps", words::WORDS.apps.text(), self.apps, true, cx))
+                    .child(div().flex_1().min_w(px(0.)).flex().justify_end().child(div().min_w(px(0.)).text_sm().text_right().text_color(t::muted()).child(if self.apps { words::WORDS.apps_note } else { words::WORDS.servers_note }.text()))),
             )
             .child(div().flex().items_center().gap_2().rounded(px(4.)).bg(t::input_bg()).px_2().child(tw::icon("search", px(16.)).text_color(t::faint())).child(div().flex_1().child(Input::new(&self.query).appearance(false))))
             .child(list)
     }
 }
 
+fn search_hint(apps: bool) -> &'static str {
+    if apps { words::WORDS.search_apps } else { words::WORDS.search_servers }.text()
+}
+
 /// Open Discover.
 pub fn open_discover(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) -> Entity<DiscoverView> {
-    let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search by name, description, tag or command"));
+    let query = cx.new(|cx| InputState::new(window, cx).placeholder(search_hint(false)));
     let view = cx.new(|cx| {
         cx.observe(&query, |_, _, cx| cx.notify()).detach();
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         DiscoverView { app, query: query.clone(), previews: HashMap::new(), apps: false, asked: Default::default() }
     });
     let v = view.clone();
-    window.open_dialog(cx, move |d, _, _| {
-        d.title("Discover").w(px(720.)).child(v.clone()).footer(div().flex().justify_end().pt_3().child(Button::new("discover-done").ghost().label("Close").on_click(|_, w, cx| w.close_dialog(cx))))
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog.title(words::WORDS.title.text()).w(px(720.)).child(v.clone()).footer(div().flex().justify_end().pt_3().child(Button::new("discover-done").ghost().label(guild_core::button_words::CLOSE.text()).on_click(|_, w, cx| w.close_dialog(cx))))
     });
     // After it opened: it remembers what had the focus before.
     query.update(cx, |s, cx| s.focus(window, cx));

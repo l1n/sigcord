@@ -14,6 +14,7 @@
 
 use super::*;
 use guild_core::control::Button;
+use guild_core::chat_pages::{bots::WORDS as B, message::WORDS as M};
 
 #[derive(Clone)]
 pub(super) struct AppsMenu {
@@ -100,7 +101,7 @@ impl GuildApp {
                 this.apps_menu = None;
                 cx.notify();
             }))
-            .child(div().px_2().pt_1().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).words("APPS"));
+            .child(div().px_2().pt_1().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).words(B.apps.text()));
         for (i, c) in commands.into_iter().enumerate() {
             let (target, name) = (menu.target.clone(), c.name.clone());
             let label = if c.description.is_empty() { format!("/{}", c.name) } else { c.description.clone() };
@@ -131,15 +132,16 @@ impl GuildApp {
             .text_xs()
             .text_color(t::muted())
             .child(tw::icon("eye", px(14.)).text_color(t::muted()))
-            .words("Only you can see this ·")
+            .words(M.only_you.text())
+            .child("·")
             .child(
                 div()
                     .id(("dismiss-ephemeral", ix))
                     .text_color(t::link())
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .child("Dismiss message")
-                    .says("Dismiss message")
+                    .child(M.dismiss.text())
+                    .says(M.dismiss.text())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Ok(g) = group_id(&group) {
                             this.client.dismiss_ephemeral(&g, &bot, sent_at);
@@ -263,8 +265,8 @@ impl GuildApp {
                     .rounded(px(4.))
                     .bg(t::accent())
                     .text_color(gpui::white())
-                    .child("Send")
-                    .says("Send")
+                    .child(B.send_picks.text())
+                    .says(B.send_picks.text())
                     .when(!ok, |d| d.opacity(0.5).cursor_not_allowed())
                     .when(ok, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.send_pick(&s2, s2.picked.clone(), cx)))),
             ));

@@ -17,6 +17,7 @@ use crate::conflict::{change_group, Joiner, Member};
 use crate::{emit_group, master_key, other, Mgr, State};
 use std::collections::HashMap;
 use std::rc::Rc;
+use guild_core::{lang, tr, tr_n};
 use guild_core::backend::{BResult, BackendError, BackendEvent, GroupChange, InvitePreview, WhoMay};
 use guild_core::ids::{Aci, GroupId, GroupRef, MasterKey};
 use presage::libsignal_service::configuration::{Endpoint, ServiceConfiguration, ServiceCredentials};
@@ -40,11 +41,11 @@ pub(crate) const USER_AGENT: &str = concat!("signal-guilds-presage/", env!("CARG
 
 pub(crate) fn service_err(e: ServiceError) -> BackendError {
     match e {
-        ServiceError::Unauthorized => BackendError::Forbidden("the group server refused the change".into()),
+        ServiceError::Unauthorized => BackendError::Forbidden(tr!("the group server refused the change").into()),
         ServiceError::UnhandledResponseCode { status, body } if status.as_u16() == 403 => {
-            BackendError::Forbidden(format!("the group server refused the change: {body}"))
+            BackendError::Forbidden(lang::because(tr!("the group server refused the change"), &body))
         }
-        ServiceError::NotFoundError => BackendError::NotFound("group".into()),
+        ServiceError::NotFoundError => BackendError::NotFound(tr!("group", in "what Signal didn't find").into()),
         ServiceError::RateLimitExceeded { retry_after } => BackendError::RateLimited { retry_after: retry_after.and_then(|d| d.to_std().ok()) },
         ServiceError::ProofRequiredError(p) => BackendError::Challenge(guild_core::challenge::Challenge { token: p.token, options: p.options }),
         e => BackendError::Other(e.to_string()),
@@ -55,6 +56,7 @@ fn group_ops(mk: &[u8; 32]) -> GroupOperations {
     GroupOperations::new(GroupSecretParams::derive_from_master_key(GroupMasterKey::new(*mk)))
 }
 
+// Not translated: ours, or Signal's, and nothing a person can mend.
 fn laci(a: &Aci) -> BResult<LAci> {
     crate::mapping::uuid_of(a).map(LAci::from).ok_or_else(|| other(format!("not an ACI: {}", a.0)))
 }
@@ -73,6 +75,7 @@ pub(crate) fn credentials(m: &Mgr) -> BResult<ServiceCredentials> {
         .get("password")
         .and_then(|p| p.as_str())
         .map(str::to_owned)
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         .ok_or_else(|| other("no password in the registration data"))?;
     let creds = ServiceCredentials {
         aci: Some(reg.service_ids.aci),
@@ -91,10 +94,10 @@ pub(crate) async fn checked_bytes(resp: reqwest::Response) -> BResult<Vec<u8>> {
     let body = resp.bytes().await.map_err(other)?.to_vec();
     match status.as_u16() {
         200..=299 => Ok(body),
-        401 | 403 => Err(BackendError::Forbidden(format!("server said {status}"))),
-        404 => Err(BackendError::NotFound(format!("server said {status}"))),
+        401 | 403 => Err(BackendError::Forbidden(tr!("server said {status}"))),
+        404 => Err(BackendError::NotFound(tr!("server said {status}"))),
         429 => Err(BackendError::RateLimited { retry_after: after }),
-        _ => Err(other(format!("server said {status}: {}", String::from_utf8_lossy(&body)))),
+        _ => Err(other(lang::because(&tr!("server said {status}"), &String::from_utf8_lossy(&body)))),
     }
 }
 
@@ -141,6 +144,7 @@ impl Admin {
             Some(g) => g.members.iter().map(|x| x.aci).collect(),
             None => self.fetch(mk).await?.members.iter().map(|x| x.aci).collect(),
         };
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         call_auth_from(&body, &secret, acis).ok_or_else(|| other("no group call token"))
     }
 
@@ -174,6 +178,7 @@ impl Admin {
         let b64 = v
             .get("credential")
             .and_then(|c| c.as_str())
+            // Not translated: ours, or Signal's, and nothing a person can mend.
             .ok_or_else(|| BackendError::NotFound("a profile key credential".into()))?;
         use base64::Engine;
         let bytes = base64::engine::general_purpose::STANDARD.decode(b64).map_err(other)?;
@@ -476,7 +481,7 @@ pub fn build_label_action(
         .members
         .iter()
         .find(|m| m.aci == me)
-        .ok_or_else(|| BackendError::Forbidden("not a member of this group".into()))?;
+        .ok_or_else(|| BackendError::Forbidden(tr!("not a member of this group").into()))?;
     let emoji = emoji.unwrap_or("");
     if mine.label.as_deref().unwrap_or("") == text && mine.label_emoji.as_deref().unwrap_or("") == emoji {
         return Ok(None);
@@ -629,16 +634,18 @@ pub(crate) async fn update_group(
         (None, None) => {}
     }
     if left_out > 0 {
-        return Err(other(format!(
-            "{left_out} people could not be added: no profile key is known for them yet (they need to message you, \
-             share a group with you, or be a synced contact first)"
+        return Err(other(tr_n!(
+            left_out,
+            "1 person could not be added: no profile key is known for them yet (they need to message you, share a group with you, or be a synced contact first)",
+            "{left_out} people could not be added: no profile key is known for them yet (they need to message you, share a group with you, or be a synced contact first)",
+            in "to a group"
         )));
     }
     Ok(())
 }
 
 fn parse_link(url: &str) -> BResult<GroupInviteLink> {
-    GroupInviteLink::parse(url).ok_or_else(|| BackendError::NotFound("not a Signal group link".into()))
+    GroupInviteLink::parse(url).ok_or_else(|| BackendError::NotFound(tr!("not a Signal group link").into()))
 }
 
 /// What a group link leads to: from our store if we're in the group, else
@@ -662,7 +669,7 @@ pub(crate) async fn invite_preview(m: &Mgr, st: &State, url: &str) -> BResult<In
     }
     let info = with_admin(m, st, async |a| a.gm.group_join_info(&mut rand::rng(), &link).await.map_err(service_err)).await?;
     if !matches!(info.add_from_invite_link, AccessRequired::Any | AccessRequired::Administrator) {
-        return Err(BackendError::Forbidden("this group's invite link is off".into()));
+        return Err(BackendError::Forbidden(tr!("this group's invite link is off").into()));
     }
     Ok(InvitePreview {
         group,
@@ -737,6 +744,7 @@ pub(crate) async fn leave_group(m: Mgr, st: &Rc<State>, ev: &mpsc::UnboundedSend
         .await?;
         // We can no longer fetch the group; build the new state locally so
         // the goodbye message goes to the remaining members at the new revision.
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         let mut current = landed.ok_or_else(|| other("leaving changed nothing"))?;
         current.members.retain(|x| x.aci != me);
         current.version += 1;

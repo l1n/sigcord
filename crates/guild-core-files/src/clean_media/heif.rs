@@ -3,6 +3,8 @@
 //! which way up, and an empty XMP one; the pictures' own items, which way
 //! they turn (`irot`, `imir`), their colours, depth and brightness maps
 //! stay.
+//!
+//! Not translated: what files have in them.
 
 use super::boxes::{at, inside, Bx, Edits};
 use super::{be16, be32, exif, icc, Res, Src, Trouble};

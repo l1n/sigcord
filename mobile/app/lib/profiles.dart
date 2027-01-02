@@ -100,7 +100,7 @@ Future<void> showProfile(BuildContext context, GuildStore store, String aci, {Js
                     store.openDm(aci);
                   },
                   icon: const Icon(Icons.chat_bubble_rounded, size: 18),
-                  label: const Text('Message'),
+                  label: Text(Pure.profile('message')),
                 ),
               ),
               const SizedBox(width: 8),
@@ -170,7 +170,7 @@ class ProfileHeader extends StatelessWidget {
       ],
       if (about.isNotEmpty || aboutEmoji.isNotEmpty) ...[
         const SizedBox(height: 12),
-        Text('ABOUT', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        Text(Pure.profile('about_me'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         const SizedBox(height: 4),
         EmojiText([aboutEmoji, about].where((s) => s.isNotEmpty).join(' '), store: store, style: TextStyle(color: Palette.text)),
       ],
@@ -200,15 +200,15 @@ Future<void> showMyStatus(BuildContext context, GuildStore store) async {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
                 child: Row(children: [
                   PersonAvatar(
-                      store: store, name: 'You', seed: store.me, radius: 22, presence: share ? state : null, ring: Palette.sidebar),
+                      store: store, name: Pure.notice('you'), seed: store.me, radius: 22, presence: share ? state : null, ring: Palette.sidebar),
                   const SizedBox(width: 12),
-                  Text('Your status', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+                  Text(Pure.profile('your_status'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
                 ]),
               ),
               SwitchListTile(
-                title: const Text('Share my status'),
+                title: Text(Pure.profile('share')),
                 // As the desktop's: your custom status is sent either way.
-                subtitle: const Text('Tells your servers when you’re online. Signal itself never shows this.'),
+                subtitle: Text(Pure.profile('about_sharing')),
                 value: share,
                 onChanged: (v) => store.setPresence(share: v),
               ),
@@ -233,12 +233,12 @@ Future<void> showMyStatus(BuildContext context, GuildStore store) async {
               // Sent to our servers with sharing off too.
               ListTile(
                 leading: const Icon(Icons.emoji_emotions_outlined),
-                title: Text(status.isEmpty ? 'Set a custom status' : status),
-                subtitle: me['until'] != null ? Text('Clears ${Pure.whenLabel(me['until'] as int)}') : null,
+                title: Text(status.isEmpty ? Pure.profile('set_status') : status),
+                subtitle: me['until'] != null ? Text(Pure.statusClears(Pure.whenLabel(me['until'] as int))) : null,
                 trailing: status.isEmpty
                     ? const Icon(Icons.chevron_right)
                     : IconButton(
-                        tooltip: 'Clear status',
+                        tooltip: Pure.profile('clear_status'),
                         icon: const Icon(Icons.close_rounded),
                         onPressed: () => store.setCustomStatus(null, null, null),
                       ),
@@ -276,7 +276,7 @@ Future<void> showCustomStatus(BuildContext context, GuildStore store) async {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Custom status', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              Text(Pure.profile('status_title'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               const SizedBox(height: 12),
               Row(children: [
                 InkWell(
@@ -304,19 +304,19 @@ Future<void> showCustomStatus(BuildContext context, GuildStore store) async {
                     controller: text,
                     autofocus: true,
                     maxLength: Pure.limits['custom_status'] as int,
-                    decoration: const InputDecoration(labelText: 'What’s up?', counterText: ''),
+                    decoration: InputDecoration(labelText: Pure.profile('happening'), counterText: ''),
                   ),
                 ),
               ]),
               const SizedBox(height: 16),
-              Text('CLEAR AFTER', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+              Text(Pure.profile('clear_after'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 4, children: [
                 for (var i = 0; i < clearAfter.length; i++)
                   ChoiceChip(label: Text(clearAfter[i]), selected: clear == i, onSelected: (_) => set(() => clear = i)),
               ]),
               const SizedBox(height: 16),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.button('save'))),
             ]),
           ),
         ),

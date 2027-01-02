@@ -4,6 +4,7 @@
 //! contributors.
 
 use crate::both_ways::{self, BothWays};
+use crate::one_line::{self, Piece};
 use crate::pictures::img;
 use gpui_kit::*;
 use guild_core::bidi::{self, Bit};
@@ -70,9 +71,11 @@ pub fn emoji_files(text: &str, files: &[String], size: Pixels) -> AnyElement {
     }
 }
 
-/// A single line of text with any emoji in it drawn as Twemoji. Plain text
-/// keeps the caller's styling (and truncation, when there's no emoji).
+/// A single line of text with any emoji in it drawn as Twemoji, in the
+/// caller's styling. Cut with "…" where there's no room (but not yet one in
+/// Arabic or Hebrew with an emoji).
 pub fn line(text: &str, size: Pixels) -> Div {
+    let text = &*one_line::flat(text);
     let segs = segment(text, None);
     if !segs.iter().any(|s| matches!(s, Segment::Emoji { .. })) {
         return div().truncate().child(SharedString::from(text.to_string()));
@@ -86,7 +89,10 @@ pub fn line(text: &str, size: Pixels) -> Div {
     if bidi::any(text) {
         return row.child(line_both_ways(&segs, draw));
     }
-    row.children(segs.iter().map(draw))
+    row.child(one_line::row(segs.iter().map(|s| match s {
+        Segment::Text { text } => Piece::Text(SharedString::from(text.to_string())),
+        _ => Piece::Whole(div().flex_none().child(draw(s)).into_any_element()),
+    })))
 }
 
 fn words(text: &str) -> AnyElement {
@@ -107,6 +113,7 @@ fn line_both_ways(segs: &[Segment], draw: impl Fn(&Segment) -> AnyElement) -> Bo
 /// Lucide icon (bundled by gpui-kit) tinted with the current text colour,
 /// for Discord-style channel glyphs.
 pub fn icon(name: &str, size: Pixels) -> Icon {
+    // Not translated: a file's name.
     Icon(svg().path(SharedString::from(format!("icons/{name}.svg"))).size(size).flex_none())
 }
 

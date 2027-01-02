@@ -9,6 +9,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::report::{Action, Reason, ReportAction, ReportAudience, ReportView, SpamTarget};
 use guild_core::report_words;
+use guild_core::server_words::reports as words;
 
 /// What a report is about.
 #[derive(Clone)]
@@ -62,7 +63,7 @@ impl ReportForm {
 }
 
 impl Render for ReportForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let a = &self.audience;
         let mut col = div().flex().flex_col().gap_1();
         if matches!(self.about, About::Message(_)) && !a.quote.is_empty() {
@@ -81,7 +82,7 @@ impl Render for ReportForm {
                     .child(div().text_color(t::text()).words_line(&a.quote.chars().take(300).collect::<String>(), px(16.))),
             );
         }
-        col = col.child(forms::label(report_words::WHY.to_uppercase()));
+        col = col.child(forms::label(guild_core::lang::capitals(report_words::WHY.text())));
         for (i, r) in a.reasons.iter().enumerate() {
             let on = self.reason.as_deref() == Some(r.id.as_str());
             let id = r.id.clone();
@@ -112,7 +113,7 @@ impl Render for ReportForm {
             _ => None,
         };
         col = col.children(help.map(notice_box));
-        col = col.child(forms::label(report_words::NOTE_LABEL.to_uppercase())).child(Input::new(&self.note).aria_label(report_words::NOTE_LABEL));
+        col = col.child(forms::label(guild_core::lang::capitals(report_words::NOTE_LABEL.text()))).child(Input::new(&self.note).aria_label(report_words::NOTE_LABEL.text()));
         col = col.child(
             div()
                 .id("report-audience")
@@ -124,14 +125,17 @@ impl Render for ReportForm {
                 .child(div().flex_1().min_w(px(0.)).text_xs().text_color(if a.can_send { t::muted() } else { t::danger_text() }).words(a.text.clone())),
         );
         let ready = self.reason.is_some() && a.can_send;
-        col.child(
+        // Send stays in sight: where the rest is taller than the window
+        // leaves it, that scrolls.
+        let room = (window.viewport_size().height - px(190.)).max(px(160.));
+        div().flex().flex_col().child(div().id("report-body").max_h(room).overflow_y_scroll().child(col)).child(
             div()
                 .flex()
                 .justify_end()
                 .gap_2()
                 .pt_3()
-                .child(Button::new("report-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
-                .child(Button::new("report-send").danger().label(report_words::SEND).disabled(!ready).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))),
+                .child(Button::new("report-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
+                .child(Button::new("report-send").danger().label(report_words::SEND.text()).disabled(!ready).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))),
         )
     }
 }
@@ -178,10 +182,7 @@ impl ReportsInbox {
 
     fn card(&self, ix: usize, v: &ReportView, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = v.status.is_none();
-        let what = match &v.channel {
-            Some(ch) => format!("Message by {} in {ch}", v.member_name),
-            None => format!("About {}", v.member_name),
-        };
+        let what = words::what(&v.member_name, v.channel.as_deref());
         let mut card = div()
             .id(("report", ix))
             .p_3()
@@ -204,9 +205,9 @@ impl ReportsInbox {
                     .child(div().text_xs().text_color(t::faint()).words(crate::local_time::when_label(v.at))),
             )
             .child(div().text_sm().text_color(t::text()).words(what))
-            .child(div().text_xs().text_color(t::muted()).words(format!("Reported by {}", v.reporter_name)));
+            .child(div().text_xs().text_color(t::muted()).words(words::by(&v.reporter_name)));
         if !v.quote.is_empty() || v.files > 0 {
-            let files = (v.files > 0).then(|| format!("{} file{} (not sent with the report)", v.files, if v.files == 1 { "" } else { "s" }));
+            let files = (v.files > 0).then(|| words::files(v.files as usize));
             card = card.child(
                 div()
                     .mt_1()
@@ -224,7 +225,7 @@ impl ReportsInbox {
             );
         }
         if !v.note.is_empty() {
-            card = card.child(div().mt_1().text_sm().italic().text_color(t::text()).words(format!("“{}”", v.note)));
+            card = card.child(div().mt_1().text_sm().italic().text_color(t::text()).words(words::note(&v.note)));
         }
         if open && !v.help.is_empty() {
             card = card.child(notice_box(v.help.clone()));
@@ -235,12 +236,12 @@ impl ReportsInbox {
         let mut row = div().mt_2().flex().flex_wrap().gap_2();
         if v.message_here {
             let v2 = v.clone();
-            row = row.child(Button::new(("report-jump", ix)).small().ghost().label("Jump").on_click(cx.listener(move |this, _, w, cx| this.jump(&v2, w, cx))));
+            row = row.child(Button::new(("report-jump", ix)).small().ghost().label(words::WORDS.jump.text()).on_click(cx.listener(move |this, _, w, cx| this.jump(&v2, w, cx))));
         }
         for a in &v.actions {
             let Some(action) = Action::parse(&a.id) else { continue };
             let (v2, a2) = (v.clone(), a.clone());
-            let b = Button::new(SharedString::from(format!("report-{ix}-{}", a.id))).small().label(SharedString::from(a.label.clone())).accessibility_label(says::of(&a.label, &v.member_name));
+            let b = Button::new(SharedString::from(format!("report-{ix}-{}", a.id))).small().label(SharedString::from(a.label.clone())).accessibility_label(a.spoken.clone());
             // Red where core's question is (Delete, Kick, Ban:
             // `Confirm::danger`), as in the member panel.
             let b = match (action, a.confirm.as_ref().map(|c| c.danger)) {
@@ -264,7 +265,7 @@ impl Render for ReportsInbox {
         let mut list = div().id("reports-list").flex().flex_col().gap_2().max_h(px(520.)).overflow_y_scroll();
         if reports.is_empty() {
             list = list.child(
-                div().py_6().flex().flex_col().items_center().gap_2().child(tw::icon("inbox", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words("No reports. You're all caught up.")),
+                div().py_6().flex().flex_col().items_center().gap_2().child(tw::icon("inbox", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words(words::WORDS.none.text())),
             );
         }
         for (i, v) in reports.iter().enumerate() {
@@ -307,7 +308,7 @@ impl GuildApp {
     /// audience's `title`, the phone's too).
     fn open_report(&mut self, about: About, audience: ReportAudience, window: &mut Window, cx: &mut Context<Self>) -> Entity<ReportForm> {
         let title = audience.title.clone();
-        let note = forms::input(window, cx, report_words::NOTE_HINT, "");
+        let note = forms::input(window, cx, report_words::NOTE_HINT.text(), "");
         let app = cx.entity();
         let form = cx.new(|_| ReportForm { app, about, audience, reason: None, note });
         let f = form.clone();
@@ -327,7 +328,7 @@ impl GuildApp {
             let text = match h.await {
                 Ok(Ok(sent)) => sent.text,
                 Ok(Err(e)) => moderation::error_text(&e),
-                Err(e) => e.to_string(),
+                Err(_) => guild_core::client_error::BROKE_OFF.text().into(),
             };
             let _ = this.update(cx, |a, cx| a.notify_error(text, cx));
         })
@@ -341,8 +342,8 @@ impl GuildApp {
         let inbox = cx.new(|cx| ReportsInbox { _observe: cx.observe(&app, |_, _, cx| cx.notify()), app, sid });
         let i = inbox.clone();
         window.open_dialog(cx, move |d, _, _| {
-            d.title("Reports").w(px(560.)).child(i.clone()).footer(
-                div().flex().justify_end().pt_3().child(Button::new("reports-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+            d.title(words::WORDS.title.text()).w(px(560.)).child(i.clone()).footer(
+                div().flex().justify_end().pt_3().child(Button::new("reports-done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
         Some(inbox)
@@ -359,7 +360,7 @@ impl GuildApp {
             div()
                 .id("menu-reports-row")
                 .relative()
-                .child(moderation::menu_item("menu-reports", "Reports", false).on_click(cx.listener(|this, _, w, cx| {
+                .child(moderation::menu_item("menu-reports", words::WORDS.title.text(), false).on_click(cx.listener(|this, _, w, cx| {
                     this.server_menu = false;
                     this.open_reports(w, cx);
                 })))
@@ -403,7 +404,7 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(tw::icon("flag", px(18.)).text_color(t::muted()))
-                .says_tip(guild_core::chat_words::REPORT_MESSAGE)
+                .says_tip(guild_core::chat_words::REPORT_MESSAGE.text())
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.open_report_message(target.clone(), w, cx);
                 }))
@@ -434,9 +435,9 @@ impl GuildApp {
             let res = h.await;
             let _ = this.update_in(cx, |a, window, cx| match res {
                 Ok(Ok(Some(t))) => a.confirm_report_spam(g, t, window, cx),
-                Ok(Ok(None)) => a.notify_error("There's no one to report here: Signal doesn't say who added you to this group.", cx),
+                Ok(Ok(None)) => a.notify_error(words::WORDS.nobody.text(), cx),
                 Ok(Err(e)) => a.notify_error(moderation::error_text(&e), cx),
-                Err(e) => a.notify_error(e.to_string(), cx),
+                Err(_) => a.notify_error(guild_core::client_error::BROKE_OFF.text(), cx),
             });
         })
         .detach();
@@ -456,12 +457,15 @@ impl GuildApp {
                 app.update(cx, |a, cx| a.send_spam_report(g, block, cx));
             };
             d.title(title.clone()).w(px(460.)).child(div().text_color(t::text()).child(body.clone())).footer(
+                // On two lines where the three are longer than English's.
                 div()
+                    .w_full()
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap_2()
                     .pt_3()
-                    .child(Button::new("spam-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+                    .child(Button::new("spam-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
                     .child(Button::new("spam-report").label(report.clone()).on_click(move |_, w, cx| {
                         go(&a1, false, cx);
                         w.close_dialog(cx);
@@ -481,7 +485,7 @@ impl GuildApp {
             let text = match h.await {
                 Ok(Ok(done)) => done.text,
                 Ok(Err(e)) => moderation::error_text(&e),
-                Err(e) => e.to_string(),
+                Err(_) => guild_core::client_error::BROKE_OFF.text().into(),
             };
             let _ = this.update(cx, |a, cx| a.notify_error(text, cx));
         })
@@ -505,8 +509,8 @@ impl GuildApp {
             .text_color(t::danger())
             .cursor_pointer()
             .hover(|s| s.bg(t::danger()).text_color(t::on_fill()))
-            .child("Report Spam")
-            .says("Report Spam")
+            .child(words::WORDS.spam.text())
+            .says(words::WORDS.spam.text())
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.chan_menu = None;
                 this.report_spam_ui(g.clone(), w, cx);

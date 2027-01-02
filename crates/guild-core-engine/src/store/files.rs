@@ -13,14 +13,15 @@ use crate::backup_import::files_of;
 
 /// (the start of a file id's hash, group, sent_at, author) → (). The ids
 /// are whole pointers, hundreds of characters each.
-const OF: TableDefinition<(&str, &[u8], u64, &str), ()> = TableDefinition::new("file_of");
+pub(super) const OF: TableDefinition<(&str, &[u8], u64, &str), ()> = TableDefinition::new("file_of");
 
 /// How [`BLOBS`] names a file: this, and its id.
 pub const FILE: &str = "a:";
 
-type Of = (&'static str, &'static [u8], u64, &'static str);
+pub(super) type Of = (&'static str, &'static [u8], u64, &'static str);
 
-fn short(id: &str) -> String {
+/// How [`OF`] names a file.
+pub fn short(id: &str) -> String {
     let mut h = crate::control::sha256_hex(id.as_bytes());
     h.truncate(32);
     h
@@ -43,7 +44,7 @@ fn chats_with(of: &impl ReadableTable<Of, ()>, id: &str, most: usize) -> Result<
     Ok(out)
 }
 
-fn has(of: &impl ReadableTable<Of, ()>, id: &str) -> Result<bool, StoreError> {
+pub(super) fn has(of: &impl ReadableTable<Of, ()>, id: &str) -> Result<bool, StoreError> {
     Ok(!chats_with(of, id, 1)?.is_empty())
 }
 
@@ -63,6 +64,7 @@ pub(super) struct Files<'t> {
     blobs: redb::Table<'t, &'static str, &'static [u8]>,
     meta: redb::Table<'t, &'static str, (u64, u64)>,
     let_go: redb::Table<'t, &'static str, ()>,
+    again: again::Rows<'t>,
     /// Every message's are in `of`.
     known: bool,
     /// What this write adds to the cache, in bytes, or takes from it: for
@@ -79,6 +81,7 @@ impl<'t> Files<'t> {
             blobs: w.open_table(BLOBS).map_err(err)?,
             meta: w.open_table(BLOB_META).map_err(err)?,
             let_go: w.open_table(usage::LET_GO).map_err(err)?,
+            again: again::Rows::open(w)?,
             cached: 0,
         })
     }
@@ -94,6 +97,7 @@ impl<'t> Files<'t> {
             if !has(&self.of, id)? {
                 self.drop_blob(id, !had)?;
                 self.let_go.remove(id).map_err(err)?;
+                self.again.forget(&short(id))?;
             }
         }
         match m {

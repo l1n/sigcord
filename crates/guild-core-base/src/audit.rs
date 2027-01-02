@@ -31,6 +31,8 @@ pub const KEEP: usize = 500;
 /// The changes from `a` to `b`, attributed to `b`'s author. People's own
 /// follows, sync flag and interest in events aren't logged (nor are they
 /// in Discord's log).
+// Not translated: this is what's kept, and some of it is read again. Its
+// words are made when it's shown (`admin_view::audit_words`).
 pub fn describe(a: &Manifest, b: &Manifest, name_of: &dyn Fn(&Aci) -> String) -> Vec<AuditRecord> {
     let mut out = vec![];
     let mut log = |kind: &str, target: String, detail: String| {
@@ -312,6 +314,7 @@ pub fn describe(a: &Manifest, b: &Manifest, name_of: &dyn Fn(&Aci) -> String) ->
     out
 }
 
+// Not translated: kept, as the rest.
 fn perms_detail(a: Permissions, b: Permissions) -> String {
     let (o, n): (BTreeSet<&str>, BTreeSet<&str>) = (a.names().into_iter().collect(), b.names().into_iter().collect());
     let mut parts = vec![];

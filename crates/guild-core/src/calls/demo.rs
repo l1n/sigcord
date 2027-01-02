@@ -326,7 +326,7 @@ impl CallControl for DemoCalls {
 
     async fn place(&self, peer: &Aci) -> Result<u64, String> {
         if self.now.lock().unwrap().is_some() || self.group.lock().unwrap().is_some() {
-            return Err(words::ALREADY_IN_CALL.into());
+            return Err(words::ALREADY_IN_CALL.text().into());
         }
         let id = self.fresh_id();
         let at = ids::now_ms();
@@ -392,7 +392,7 @@ impl CallControl for DemoCalls {
 
     async fn join_group(&self, group: &GroupId) -> Result<(), String> {
         if self.taken() {
-            return Err(words::ALREADY_IN_CALL.into());
+            return Err(words::ALREADY_IN_CALL.text().into());
         }
         self.enter(group, false);
         Ok(())

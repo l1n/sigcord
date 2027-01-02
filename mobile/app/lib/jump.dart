@@ -29,6 +29,16 @@ import 'theme.dart';
 /// A message's key: who sent it, and when.
 String messageKey(Json m) => '${m['author']}:${m['sent_at']}';
 
+/// The row [key]'s message shows in, among [messages]: its own, or the one
+/// whose card it's the video of (card_video.dart). Null if it's in none.
+String? rowOf(String key, Iterable<Json> messages) {
+  for (final m in messages) {
+    final video = m['card_video'];
+    if (messageKey(m) == key || (video is Map && messageKey(video.cast<String, dynamic>()) == key)) return messageKey(m);
+  }
+  return null;
+}
+
 /// Where a chat was read to: the message whose row was at the top of the
 /// view, and how far below the top of the view its bottom edge was.
 typedef ChatSpot = ({String key, double below});
@@ -293,7 +303,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
 
   /// Highlight [key] for a moment.
   void flash(String key) {
-    _flashing = key;
+    _flashing = rowOf(key, _messages) ?? key;
     _flashTimer?.cancel();
     _flashTimer = Timer(flashFor, () {
       _flashing = null;
@@ -346,6 +356,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   /// Scroll [key]'s row into view: its top a little under the top of the
   /// list ([top]), or the middle. False if the list doesn't have it.
   Future<bool> reveal(String key, {bool top = false, bool animate = true}) async {
+    key = rowOf(key, _messages) ?? key;
     for (var step = 0; step < 60 && !_disposed; step++) {
       if (!controller.hasClients) return false;
       final p = controller.position;
@@ -434,11 +445,12 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
     final author = quote['author'] as String?;
     final at = quote['sent_at'] as int?;
     if (author == null || at == null) return;
-    final key = '$author:$at';
+    var key = '$author:$at';
     final here = await _held(key, reachBack);
     if (_disposed) return;
+    key = rowOf(key, _messages) ?? key;
     if (!here || _messages.any((m) => messageKey(m) == key && m['deleted'] == true)) {
-      showNote('Original message was deleted');
+      showNote(Pure.chat('message', 'original_deleted'));
       return;
     }
     if (await reveal(key)) flash(key);
@@ -452,7 +464,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   /// Whether the list has [key]'s message, once [reachBack] has had it
   /// shown if it wasn't.
   Future<bool> _held(String key, ReachBack? reachBack) async {
-    bool here() => _messages.any((m) => messageKey(m) == key);
+    bool here() => rowOf(key, _messages) != null;
     final colon = key.lastIndexOf(':');
     final sentAt = int.tryParse(key.substring(colon + 1));
     if (!here() && reachBack != null && colon > 0 && sentAt != null && await reachBack(key.substring(0, colon), sentAt)) {
@@ -841,14 +853,22 @@ class _JumpListState extends State<JumpList> with WidgetsBindingObserver {
     final note = jumps.note;
     final on = Palette.on(context);
     final flash = on.wash(Palette.accent, 0x33);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return CustomMultiChildLayout(delegate: _BarAndRows(), children: [
       if (unread != null)
-        UnreadBar(
-          text: Pure.unreadBar(unread['count'] as int? ?? 0, unread['more'] == true, unread['sent_at'] as int? ?? 0),
-          onTap: newKey == null ? null : () => jumps.toNewLine(newKey, reachBack: widget.reachBack),
-          onMarkRead: widget.onMarkRead,
+        LayoutId(
+          id: _Part.bar,
+          child: SingleChildScrollView(
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            child: UnreadBar(
+              text: Pure.unreadBar(unread['count'] as int? ?? 0, unread['more'] == true, unread['sent_at'] as int? ?? 0),
+              onTap: newKey == null ? null : () => jumps.toNewLine(newKey, reachBack: widget.reachBack),
+              onMarkRead: widget.onMarkRead,
+            ),
+          ),
         ),
-      Expanded(
+      LayoutId(
+        id: _Part.rows,
         child: Stack(children: [
           HeldRows.builder(
             holder: jumps,
@@ -962,7 +982,7 @@ class NewDivider extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
             decoration: BoxDecoration(color: Palette.dangerFill, borderRadius: BorderRadius.circular(4)),
-            child: const Text('NEW', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
+            child: Text(Pure.chat('message', 'new'), style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
           ),
         ]),
       ));
@@ -1033,6 +1053,27 @@ class UnreadBar extends StatelessWidget {
       );
 }
 
+enum _Part { bar, rows }
+
+/// The bar of unread messages over the rows. It's as tall as it likes, and
+/// cut where that's more than there is (large text, and the keyboard and
+/// the command list both up): a Column would draw it over the composer.
+class _BarAndRows extends MultiChildLayoutDelegate {
+  @override
+  void performLayout(Size size) {
+    var top = 0.0;
+    if (hasChild(_Part.bar)) {
+      top = layoutChild(_Part.bar, BoxConstraints(minWidth: size.width, maxWidth: size.width, maxHeight: size.height)).height;
+      positionChild(_Part.bar, Offset.zero);
+    }
+    layoutChild(_Part.rows, BoxConstraints.tight(Size(size.width, size.height - top)));
+    positionChild(_Part.rows, Offset(0, top));
+  }
+
+  @override
+  bool shouldRelayout(_BarAndRows oldDelegate) => false;
+}
+
 /// Discord's bar above the composer while scrolled up: "You're viewing
 /// older messages" or "3 new messages", and Jump to present.
 class JumpToPresentBar extends StatelessWidget {
@@ -1051,14 +1092,25 @@ class JumpToPresentBar extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
-            child: Row(children: [
-              Expanded(
-                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.onAccent, fontSize: 13.5)),
-              ),
-              Text(Pure.appWords['jump_to_present'] as String, style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
-              const SizedBox(width: 4),
-              Icon(Icons.arrow_downward_rounded, size: 18, color: Palette.onAccent),
-            ]),
+            // Side by side, or one over the other where both don't fit:
+            // neither is cut.
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                Text(label, style: TextStyle(color: Palette.onAccent, fontSize: 13.5)),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(
+                    child: Text(Pure.appWords['jump_to_present'] as String,
+                        style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(Icons.arrow_downward_rounded, size: 18, color: Palette.onAccent),
+                ]),
+              ],
+            ),
           ),
         )),
       );
@@ -1080,7 +1132,7 @@ class JumpNote extends StatelessWidget {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.speaker_notes_off_outlined, size: 15, color: Palette.muted),
           const SizedBox(width: 6),
-          Text(text, style: TextStyle(color: Palette.text, fontSize: 13)),
+          Flexible(child: Text(text, style: TextStyle(color: Palette.text, fontSize: 13))),
         ]),
       );
 }

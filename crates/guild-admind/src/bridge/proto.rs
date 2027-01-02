@@ -148,6 +148,49 @@ pub struct Mirror {
     pub create: bool,
 }
 
+/// `roles`: all the guild's roles that are people's, and who reads each
+/// bridged channel. The whole picture each time, so one that got lost is made
+/// up for by the next. No `Debug`: who reads what stays out of the log.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Roles {
+    #[serde(deserialize_with = "snowflake")]
+    pub guild: u64,
+    pub roles: Vec<RoleIn>,
+    /// A channel left out stays as it is.
+    #[serde(default)]
+    pub channels: Vec<ReadersIn>,
+    /// Make those again that were deleted on sigcord (an admin asked).
+    #[serde(default)]
+    pub remake: bool,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct RoleIn {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub color: u32,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub hoist: bool,
+    #[serde(default)]
+    pub mentionable: bool,
+}
+
+/// Who reads a channel on Discord: everyone, or whoever has one of these
+/// roles (each enough by itself), none of them known to us left out.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct ReadersIn {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    #[serde(default)]
+    pub everyone: bool,
+    #[serde(default)]
+    pub roles: Vec<Snowflake>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Author {
     #[serde(default, deserialize_with = "snowflake")]
@@ -171,9 +214,46 @@ pub struct ThreadRef {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct FileIn {
     pub path: String,
+    /// Its Discord id, what it's called there, and whether it's a voice
+    /// message. An older Fletcher doesn't say.
+    #[serde(default, deserialize_with = "opt_snowflake")]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub voice: bool,
 }
 
-/// A file of a copied message: linked, since history can't carry files.
+/// A link's card on a live post (cards.rs): Discord's embed of it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct CardIn {
+    /// As it's written in the post.
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// A file Fletcher wrote, and removes after.
+    #[serde(default)]
+    pub picture: Option<String>,
+}
+
+/// `card_video`: the video of the card of a post of ours, an MP4 Fletcher
+/// wrote at `path`, and removes after.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct CardVideoIn {
+    /// The post's Discord id.
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    /// The card's link.
+    pub url: String,
+    pub path: String,
+    #[serde(default)]
+    pub gif: bool,
+    #[serde(default)]
+    pub private: Option<bool>,
+}
+
+/// A file that isn't sent: a line that links to it on Discord.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct LinkIn {
     pub filename: String,
@@ -182,7 +262,43 @@ pub struct LinkIn {
     pub url: String,
 }
 
+/// One of a copied message's files: its Discord id, and the link that stands
+/// for it if it wasn't uploaded.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct FileRef {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    #[serde(flatten)]
+    pub link: LinkIn,
+}
+
+/// `file`: one of a copied message's files, to upload before the message is
+/// copied. Fletcher wrote it at `path`, and removes it after.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct UploadIn {
+    /// The attachment's Discord id, and its message's.
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    #[serde(deserialize_with = "snowflake")]
+    pub message: u64,
+    pub path: String,
+    /// What it's called on Discord.
+    #[serde(default)]
+    pub filename: String,
+    /// A voice message.
+    #[serde(default)]
+    pub voice: bool,
+}
+
+/// `files`: messages about to be copied.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct FilesOf {
+    pub messages: Vec<Snowflake>,
+}
+
 /// `post`: a new Discord message, as its author.
+/// `private`, here and in [`Edit`] and [`History`]: whether the channel is, on
+/// Discord, as this goes out (roles.rs); None from an older Fletcher.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Post {
     #[serde(deserialize_with = "snowflake")]
@@ -201,9 +317,14 @@ pub struct Post {
     pub links: Vec<LinkIn>,
     #[serde(default, deserialize_with = "opt_snowflake")]
     pub reply_to: Option<u64>,
+    /// Not with files: Signal's Android app would hide them.
+    #[serde(default)]
+    pub card: Option<CardIn>,
+    #[serde(default)]
+    pub private: Option<bool>,
 }
 
-/// `edit`: its text is now this.
+/// `edit`: its text, and its card, are now this.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Edit {
     #[serde(deserialize_with = "snowflake")]
@@ -213,6 +334,19 @@ pub struct Edit {
     pub content: String,
     #[serde(default)]
     pub links: Vec<LinkIn>,
+    /// All of its files, for a copied message: those it hasn't got keep
+    /// their links.
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+    /// What card it has now; none if it has none.
+    #[serde(default)]
+    pub card: Option<CardIn>,
+    /// The text with what the card says in it, for a copied message, which
+    /// takes none.
+    #[serde(default)]
+    pub in_words: Option<String>,
+    #[serde(default)]
+    pub private: Option<bool>,
 }
 
 /// `delete`, and `react`.
@@ -250,6 +384,10 @@ pub struct HistoryItem {
     /// When it was posted (ms); its id's time if missing.
     #[serde(default)]
     pub at: Option<u64>,
+    /// Its files, given with `file` before this (those that could be).
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+    /// Files as links, from a Fletcher that doesn't give them.
     #[serde(default)]
     pub links: Vec<LinkIn>,
     #[serde(default, deserialize_with = "opt_snowflake")]
@@ -270,6 +408,8 @@ pub struct History {
     pub items: Vec<HistoryItem>,
     #[serde(default)]
     pub done: bool,
+    #[serde(default)]
+    pub private: Option<bool>,
 }
 
 /// `unmirror`: stop bridging these channels, or (none given) the guild.

@@ -44,6 +44,10 @@ impl Client {
         }
     }
 
+    pub(super) fn connection(&self) -> Connection {
+        *self.inner.data.connection.lock().unwrap()
+    }
+
     pub fn set_auto_download(&self, on: Connection, kind: Kind, yes: bool) {
         if self.inner.engine.lock().unwrap().set_auto_download(on, kind, yes) {
             self.emit(vec![Change::Downloads]);
@@ -68,6 +72,13 @@ impl Client {
         };
         let on = *self.inner.data.connection.lock().unwrap();
         auto_download::by_itself(&rules, on, a) && !self.store().is_some_and(|s| s.let_go(&a.id))
+    }
+
+    /// The most bytes a shared post's video may have to go along now
+    /// ([`auto_download::along`]).
+    pub(super) fn video_along(&self, again: bool) -> usize {
+        let on = *self.inner.data.connection.lock().unwrap();
+        auto_download::along(&self.data_settings().auto_download, on, again)
     }
 
     /// Whether a file is on this device: downloaded, or ours on its way out.
@@ -135,6 +146,14 @@ impl Client {
 
     pub fn data_settings(&self) -> DataSettings {
         self.inner.engine.lock().unwrap().data_settings().clone()
+    }
+
+    /// One of the page's switches.
+    pub fn set_data_switch(&self, which: crate::data_settings::Switch, on: bool) {
+        match which {
+            crate::data_settings::Switch::FetchNew => self.set_fetch_new(on),
+            crate::data_settings::Switch::ShareFiles => self.set_share_files(on),
+        }
     }
 
     pub fn data_page(&self, device: Device) -> Page {
@@ -233,7 +252,7 @@ impl Client {
             .take(storage_use::PAGE)
             .map(|f| {
                 let g = &f.of.group;
-                let who = if f.of.author == *e.me() { "You".to_string() } else { e.display_name(&f.of.author, e.locate(g).map(|(s, _)| &s.manifest)) };
+                let who = if f.of.author == *e.me() { tr!("You", in "yourself, in a list of people").to_string() } else { e.display_name(&f.of.author, e.locate(g).map(|(s, _)| &s.manifest)) };
                 FileRow {
                     group: g.to_base64(),
                     author: f.of.author.0.clone(),
@@ -244,7 +263,7 @@ impl Client {
                     size: f.bytes,
                     from: match crate::ids::dm_peer(g) {
                         Some(p) if p == f.of.author => who,
-                        _ => format!("{who} in {}", e.place_title(g)),
+                        _ => tr!("{who} in {chat}", in "a file kept on this device: who sent it, and where", chat = e.place_title(g)),
                     },
                     attachment: Some(f.file.clone()),
                 }

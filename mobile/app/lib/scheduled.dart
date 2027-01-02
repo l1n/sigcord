@@ -101,7 +101,7 @@ class SendButton extends StatelessWidget {
                       onSchedule!();
                     },
               child: IconButton(
-                tooltip: 'Send',
+                tooltip: Pure.chat('composer', 'send'),
                 onPressed: onSend,
                 icon: switch (mine) {
                   final m? when onSend != null => MineIcon(Icons.send_rounded, mine: m),

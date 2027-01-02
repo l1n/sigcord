@@ -1,0 +1,10 @@
+{
+ "about": "A heading and how many are under it.",
+ "core": "guild_core::lang::headed",
+ "pure": "headed",
+ "dart": null,
+ "cases": [
+  {"in": {"heading": "Roles", "n": 3}, "out": "Roles — 3"},
+  {"in": {"heading": "Bans", "n": 0}, "out": "Bans — 0"}
+ ]
+}

@@ -1518,6 +1518,19 @@ impl<S: Store> Manager<S, Registered> {
             .await)
     }
 
+    /// sigcord: uploads a file that's encrypted already (docs/design/files-again.md): the
+    /// file server it's on, its name there, and its digest.
+    pub async fn upload_encrypted(
+        &self,
+        contents: &[u8],
+    ) -> Result<Result<(u32, String, Vec<u8>), AttachmentUploadError>, Error<S::Error>> {
+        Ok(self
+            .new_message_sender()
+            .await?
+            .upload_encrypted(contents)
+            .await)
+    }
+
     /// Uploads attachments prior to linking them in a message.
     pub async fn upload_attachments(
         &self,

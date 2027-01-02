@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
 import 'copied.dart';
+import 'pure.dart';
 
 /// Where sigcord's source is published. Empty:
 /// About shows no link then. apps/desktop/src/about.rs holds
@@ -13,7 +14,7 @@ import 'copied.dart';
 const sourceCodeUrl = 'https://github.com/l1n/sigcord';
 
 /// The licence line About shows, with or without a source link.
-const licenceNotice = 'Free software under the GNU Affero General Public License, version 3.';
+String get licenceNotice => Pure.independence['licence'] as String;
 
 /// About's source-code row: opens [url] in the browser, or copies it when
 /// nothing opens it. Nothing while [url] is empty.
@@ -23,12 +24,12 @@ List<Widget> sourceCodeRows(String url) => [
           builder: (context) => ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.code_rounded),
-            title: const Text('Source code'),
+            title: Text(Pure.independence['source'] as String),
             subtitle: Text(url),
             onTap: () async {
               if (await NativeFiles.openUrl(url)) return;
               // Said where the system doesn't say it (copied.dart).
-              await copyText(url, 'Link copied', (words) {
+              await copyText(url, Pure.independence['link_copied'] as String, (words) {
                 if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(words)));
               }, what: Copying.link);
             },

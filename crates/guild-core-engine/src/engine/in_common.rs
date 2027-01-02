@@ -19,6 +19,8 @@
 //! with a search ([`InCommon::matching`]).
 
 use super::*;
+use crate::lang::Word;
+use crate::{lang, tr, tr_n, word};
 
 /// What we share with one person, servers first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +100,7 @@ const ROWS: usize = 5;
 const CHANNELS: usize = 6;
 
 /// Signal's caution under a stranger's request: see [`InCommon::caution`].
-pub const REVIEW_REQUESTS: &str = "Review requests carefully.";
+pub const REVIEW_REQUESTS: Word = word!("Review requests carefully.", in "somebody you share no group with wants to write to you");
 
 impl InCommon {
     /// Servers and groups together.
@@ -111,7 +113,7 @@ impl InCommon {
     /// it at the top of the chat only, and the phone's chat details never
     /// did, as it wasn't told the chat was a request.
     pub fn caution(&self, request: bool) -> Option<&'static str> {
-        (request && self.count() == 0).then_some(REVIEW_REQUESTS)
+        (request && self.count() == 0).then(|| REVIEW_REQUESTS.text())
     }
 
     /// Those a search of the whole list finds, by New Message's rule: a
@@ -137,7 +139,7 @@ impl InCommon {
         for s in &mut servers {
             let n = s.channels.len();
             s.few_channels = if n > CHANNELS { CHANNELS - 1 } else { n };
-            s.more_channels = (n > s.few_channels).then(|| format!("+{} more", n - s.few_channels));
+            s.more_channels = (n > s.few_channels).then(|| tr_n!(more = n - s.few_channels, "+{more} more", in "under a few channels: how many more there are"));
         }
         let count = servers.len() + groups.len();
         let few = if count > ROWS { ROWS - 1 } else { count };
@@ -145,8 +147,8 @@ impl InCommon {
         InCommon {
             few_servers,
             few_groups: few - few_servers,
-            show_all: (count > few).then(|| format!("Show all {count}")),
-            search: (count > 0).then(|| SearchWords { placeholder: "Search servers and groups".into(), empty: "Nothing in common by that name.".into() }),
+            show_all: (count > few).then(|| tr_n!(count, "Show all {count}", in "a row under a few servers and groups: shows them all")),
+            search: (count > 0).then(|| SearchWords { placeholder: tr!("Search servers and groups", in "in an empty search box").into(), empty: tr!("Nothing in common by that name.", in "a search in the servers and groups you share with somebody").into() }),
             servers,
             groups,
             summary,
@@ -158,26 +160,23 @@ impl InCommon {
 /// "1 server in common", "3 groups in common", "2 servers and 1 group in
 /// common", "No servers or groups in common".
 pub fn summary(servers: usize, groups: usize) -> String {
-    let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
     match (servers, groups) {
-        (0, 0) => "No servers or groups in common".into(),
-        (s, 0) => format!("{} in common", n(s, "server", "servers")),
-        (0, g) => format!("{} in common", n(g, "group", "groups")),
-        (s, g) => format!("{} and {} in common", n(s, "server", "servers"), n(g, "group", "groups")),
+        (0, 0) => tr!("No servers or groups in common").into(),
+        (servers, 0) => tr_n!(servers, "1 server in common", "{servers} servers in common"),
+        (0, groups) => tr_n!(groups, "1 group in common", "{groups} groups in common"),
+        (servers, groups) => tr!(
+            "{servers} and {groups} in common",
+            in "with somebody: 2 servers and 1 group in common",
+            servers = tr_n!(n = servers, "1 server", "{n} servers"),
+            groups = tr_n!(n = groups, "1 group", "{n} groups")
+        ),
     }
 }
 
 /// Signal's "Member of A, B and C": three names at most, then "and N
 /// more".
 pub fn member_of(names: &[&str]) -> Option<String> {
-    let list = match names {
-        [] => return None,
-        [a] => a.to_string(),
-        [a, b] => format!("{a} and {b}"),
-        [a, b, c] => format!("{a}, {b} and {c}"),
-        [a, b, c, rest @ ..] => format!("{a}, {b}, {c} and {} more", rest.len()),
-    };
-    Some(format!("Member of {list}"))
+    (!names.is_empty()).then(|| tr!("Member of {groups}", in "the groups you and somebody are both in", groups = lang::list_some(names, 3, 3)))
 }
 
 pub(super) fn kind_name(c: &Channel) -> &'static str {

@@ -212,6 +212,12 @@ pub fn readable(ink: u32, ground: Ground) -> u32 {
     lifted(ink, ground.worst, ground.dark, if ground.high { HIGH.0 } else { WORDS })
 }
 
+/// [`readable`], of a mark, which needs less than words do: a service's
+/// logo keeps its own colour wherever it stands out.
+pub fn mark_ink(ink: u32, ground: Ground) -> u32 {
+    lifted(ink, ground.worst, ground.dark, if ground.high { HIGH.1 } else { MARKS })
+}
+
 /// White is on it: dark enough for a mark.
 fn under_white(c: u32) -> u32 {
     pushed(c, 0xffffff, false, MARKS)
@@ -290,11 +296,15 @@ pub fn look(worn: &Worn, t: &Theme) -> Look {
     Look { paper: Some(paper), inks: Some(inks), ground: Some(ground), mine, skin: Some(skin) }
 }
 
-/// What's ours on the theme's own pane, with or without a message that's
-/// hovered, jumped to or mentions us.
+/// The theme's own pane, with or without a message that's hovered, jumped
+/// to or mentions us: for [`mark_ink`] where there's no wallpaper.
+pub fn plain_ground(t: &Theme) -> Ground {
+    Ground { worst: worst([t.chat, t.hover, mix(t.chat, t.mention_bar, 0.15), mix(t.chat, t.accent, 0.2)], t.dark), dark: t.dark, high: t.high }
+}
+
+/// What's ours on it.
 fn plain_mine(c: Ramp, t: &Theme, words: f64) -> Mine {
-    let on = worst([t.chat, t.hover, mix(t.chat, t.mention_bar, 0.15), mix(t.chat, t.accent, 0.2)], t.dark);
-    Mine { name: pushed(c.one(), on, t.dark, words), send: plain_send(c) }
+    Mine { name: pushed(c.one(), plain_ground(t).worst, t.dark, words), send: plain_send(c) }
 }
 
 pub(super) fn plain_send(c: Ramp) -> Ramp {

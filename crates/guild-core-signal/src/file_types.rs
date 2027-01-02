@@ -133,13 +133,18 @@ pub fn plain_name(mime: &str) -> String {
 /// they were taken, to the second (`PXL_20261226_151208.jpg`), or by the
 /// app that was on the screen. Signal's Android and desktop apps leave it
 /// out too, and give only the type. Where `mime` doesn't say what it is, a
-/// plain name does, with its ending. Documents and sound keep theirs.
+/// plain name does, with its ending. Documents and sound keep theirs, and a
+/// link card's video its own ([`crate::card_video::file_name`]).
 pub fn sent_name(path: &str, head: &[u8], mime: &str) -> Option<String> {
     let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
     let ext = ext_of(path);
     let sound = type_of_name(path).starts_with("audio/") || matches!(ext.as_str(), "mka" | "weba");
     let Some(kind) = type_of_bytes(head).filter(|_| !sound) else { return name };
     let Some(word) = seen(kind) else { return name };
+    // A link card's video: its name says which link, and nothing else.
+    if name.as_deref().is_some_and(crate::card_video::is_named) {
+        return name;
+    }
     if seen(mime).is_some() {
         return None;
     }
@@ -205,6 +210,9 @@ mod tests {
             ("/a/Screenshot 2026-12-26 at 3.12.08 PM.png", b"\x89PNG\r\n\x1a\n", None),
             ("/a/IMG_0001.HEIC", b"\0\0\0\x18ftypheic", None),
             ("/a/VID_20261226.mp4", MP4, None),
+            // A link card's, by which our apps find the card.
+            ("/a/x-owls-1a2b3c4d.mp4", MP4, Some("x-owls-1a2b3c4d.mp4")),
+            ("/a/x-owls-1a2b3c4d.jpg", JPEG, None),
             // The type wouldn't say what it is: its ending does.
             ("/a/PXL_20261226.dng", b"II*\0\x08\0\0\0", Some("photo.dng")),
             ("/a/PXL_20261226_151208", JPEG, Some("photo.jpg")),

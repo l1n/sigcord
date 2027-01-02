@@ -101,6 +101,20 @@ impl Lists {
         self.times(&format!("a forum of {posts} posts"), point(px(700.), px(400.)), cx).await?;
         let core = self.with(cx, |a, _, _| a.client.clone())?;
         tell("lists: core reading the posts", (0..50).map(|_| (Instant::now(), core.threads(&forum)).0).map(ms).collect());
+        // A server of 200 channels, in a chat of N, its sidebar dragged.
+        let (you, sid) = self.with(cx, |a, _, _| (a.client.clone(), a.server_id()))?;
+        let sid = sid.context("no server")?;
+        rt.spawn(async move {
+            for i in 0..200 {
+                you.create_channel(&sid, &format!("about-owls-{i}"), None, guild_core::ChannelKind::Text, guild_core::Visibility::Everyone).await?;
+            }
+            anyhow::Ok(())
+        })
+        .await??;
+        self.with(cx, |a, _, cx| a.debug_select_channel("memes", cx))?;
+        settle(cx, 1500).await;
+        self.times("200 channels", point(px(200.), px(400.)), cx).await?;
+        self.drag("200 channels", cx).await?;
         perf("lists: done");
         Ok(())
     }
@@ -137,6 +151,28 @@ impl Lists {
         }
         tell(&format!("lists: {what}: drawn again"), still);
         tell(&format!("lists: {what}: scrolling"), scrolled);
+        Ok(())
+    }
+
+    /// The sidebar's handle pulled right and left, a pixel or a few at a
+    /// time (pane_handle.rs).
+    async fn drag(&self, what: &str, cx: &mut AsyncApp) -> anyhow::Result<()> {
+        let at = |i: i32| point(px(309. + 3. * (20 - (i % 40 - 20).abs()) as f32), px(500.));
+        let mouse = |ev: PlatformInput, cx: &mut AsyncApp| cx.update_window(self.handle, |_, window, cx| window.dispatch_event(ev, cx));
+        mouse(PlatformInput::MouseMove(MouseMoveEvent { position: at(0), pressed_button: None, modifiers: Modifiers::default() }), cx)?;
+        self.draw(cx)?;
+        mouse(PlatformInput::MouseDown(MouseDownEvent { position: at(0), button: MouseButton::Left, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx)?;
+        let (mut took, mut widths) = (vec![], std::collections::HashSet::new());
+        for i in 1..=200 {
+            let t = Instant::now();
+            mouse(PlatformInput::MouseMove(MouseMoveEvent { position: at(i), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() }), cx)?;
+            self.draw(cx)?;
+            took.push(ms(t));
+            widths.insert(self.with(cx, |a, _, _| a.debug_sidebar_width())?);
+            settle(cx, 8).await;
+        }
+        mouse(PlatformInput::MouseUp(MouseUpEvent { position: at(0), button: MouseButton::Left, modifiers: Modifiers::default(), click_count: 1 }), cx)?;
+        tell(&format!("lists: {what}: the sidebar dragged, {} widths", widths.len()), took);
         Ok(())
     }
 

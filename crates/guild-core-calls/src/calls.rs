@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::ids::{Aci, GroupId};
+use crate::lang::Word;
+use crate::word;
 
 pub mod call_log;
 pub mod direct;
@@ -25,6 +27,10 @@ pub use session::{people_of, Around, CallAction, CallInput, Card, GroupCallState
 /// Where a call is.
 /// Signal's call server (SFU), where group calls happen.
 pub const SIGNAL_SFU: &str = "https://sfu.voip.signal.org";
+
+/// What an app that can't do it says (the Windows desktop, signal-cli).
+const GROUPS_NOT_HERE: Word = word!("Group calls aren't supported here.");
+const LINKS_NOT_HERE: Word = word!("Call links aren't supported here.");
 
 /// How often a group's call is looked into while the call server answers
 /// (each look is a request to it).
@@ -283,13 +289,13 @@ pub trait CallControl: Send + Sync {
     fn set_deafened(&self, _deafened: bool) {}
     /// Join `group`'s call, starting one if nobody's in it.
     async fn join_group(&self, _group: &GroupId) -> Result<(), String> {
-        Err("Group calls aren't supported here.".into())
+        Err(GROUPS_NOT_HERE.text().into())
     }
     /// Leave the group call we're in.
     fn leave_group(&self) {}
     /// Who's in `group`'s call now, without joining it (nobody: empty).
     async fn peek_group(&self, _group: &GroupId) -> Result<Vec<Aci>, String> {
-        Err("Group calls aren't supported here.".into())
+        Err(GROUPS_NOT_HERE.text().into())
     }
     /// Where remote video goes (`None`: nowhere).
     fn set_video_sink(&self, _sink: Option<VideoSink>) {}
@@ -311,13 +317,13 @@ pub trait CallControl: Send + Sync {
     fn remote_mute(&self, _who: &Aci) {}
     /// A call link's name and state, from Signal's call server.
     async fn read_call_link(&self, _link: &str) -> Result<CallLinkInfo, links::LinkFail> {
-        Err(links::LinkFail::Other("Call links aren't supported here.".into()))
+        Err(links::LinkFail::Other(LINKS_NOT_HERE.text().into()))
     }
     /// Ask the call server to change a link, as its admin: how it is now,
     /// or None once it's deleted. `Client::change_call_link` is what the
     /// apps press.
     async fn change_call_link(&self, _link: &str, _passkey: &[u8], _change: &links::LinkChange) -> Result<Option<CallLinkInfo>, links::LinkFail> {
-        Err(links::LinkFail::Other("Call links aren't supported here.".into()))
+        Err(links::LinkFail::Other(LINKS_NOT_HERE.text().into()))
     }
     /// Let someone who asked into the call on our link, or refuse them.
     fn answer_request(&self, _who: &Aci, _let_in: bool) {}
@@ -326,12 +332,12 @@ pub trait CallControl: Send + Sync {
     fn remove_from_call(&self, _who: &Aci, _block: bool) {}
     /// Make a call link (we're its admin, on this device).
     async fn create_call_link(&self, _name: &str) -> Result<CallLinkInfo, String> {
-        Err("Call links aren't supported here.".into())
+        Err(LINKS_NOT_HERE.text().into())
     }
     /// Join a call link's call. Its events come as a group call's, under
     /// the link's `room`; `leave_group` leaves.
     async fn join_call_link(&self, _link: &str) -> Result<GroupId, String> {
-        Err("Call links aren't supported here.".into())
+        Err(LINKS_NOT_HERE.text().into())
     }
 }
 

@@ -5,6 +5,7 @@
 //! what's left, `client/unfinished.rs` works through it.
 
 use crate::ids::*;
+use crate::{lang, tr, tr_n};
 use crate::removals::{RemovingPerson, RemovingView, Trouble};
 use serde::{Deserialize, Serialize};
 
@@ -43,14 +44,12 @@ pub fn view(rows: &[Row], busy: bool) -> Option<RemovingView> {
         let left = r.groups.iter().filter(|g| g.deleted.is_none()).count();
         // Leaving is one of the edits not sent: said once.
         if left > 0 {
-            let groups = if left == 1 { "one of its Signal groups".into() } else { format!("{left} of its Signal groups") };
-            row(r.name.clone(), format!("You left, but you’re still in {groups}"));
+            row(r.name.clone(), tr_n!(n = left, "You left, but you’re still in one of its Signal groups", "You left, but you’re still in {n} of its Signal groups", in "a server"));
         } else if r.unsent > 0 {
-            let what = if r.unsent == 1 { "A change of yours hasn’t".into() } else { format!("{} changes of yours haven’t", r.unsent) };
-            row(r.name.clone(), format!("{what} reached the others yet"));
+            row(r.name.clone(), tr_n!(n = r.unsent, "A change of yours hasn’t reached the others yet", "{n} changes of yours haven’t reached the others yet", in "changes to a server"));
         }
         for c in r.groups.iter().filter_map(|g| g.deleted.as_deref()) {
-            row(format!("#{c}"), format!("Deleted from {}, but its Signal group isn’t emptied yet", r.name));
+            row(format!("#{c}"), tr!("Deleted from {server}, but its Signal group isn’t emptied yet", in "a channel", server = r.name));
         }
     }
     if people.is_empty() {
@@ -58,17 +57,17 @@ pub fn view(rows: &[Row], busy: bool) -> Option<RemovingView> {
     }
     let held = rows.iter().map(|r| r.trouble).find(Trouble::holds_all);
     let note = if busy {
-        "Trying now.".into()
+        tr!("Trying now.").into()
     } else {
         match held {
-            Some(Trouble::Check(why)) => format!("{why}. sigcord tries again after that."),
-            Some(_) => "Signal is limiting how fast this device sends. sigcord will try again by itself.".into(),
-            None if rows.iter().all(|r| r.trouble == Trouble::Refused) => "Signal didn’t let this device do it.".into(),
-            None => "Signal didn’t take it yet. sigcord keeps trying by itself.".to_string(),
+            Some(Trouble::Check(why)) => lang::sentences([lang::ended(why), tr!("sigcord tries again after that.").into()]),
+            Some(_) => tr!("Signal is limiting how fast this device sends. sigcord will try again by itself.").into(),
+            None if rows.iter().all(|r| r.trouble == Trouble::Refused) => tr!("Signal didn’t let this device do it.").into(),
+            None => tr!("Signal didn’t take it yet. sigcord keeps trying by itself.").to_string(),
         }
     };
-    let retry = (!busy && held.is_none()).then(|| "Try Again".to_string());
-    Some(RemovingView { title: "Not Finished Yet".into(), people, more: None, note, retry })
+    let retry = (!busy && held.is_none()).then(|| tr!("Try Again", in "a button").to_string());
+    Some(RemovingView { title: tr!("Not Finished Yet", in "a heading: what you changed, and Signal doesn't have yet").into(), people, more: None, note, retry })
 }
 
 #[cfg(test)]

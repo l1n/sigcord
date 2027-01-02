@@ -12,6 +12,7 @@ use moderation::menu_item;
 use paste::Stage;
 use std::cell::Cell;
 use std::rc::Rc;
+use guild_core::chat_pages::composer;
 
 #[cfg(test)]
 mod ui_tests;
@@ -128,8 +129,8 @@ impl GuildApp {
         Some(
             chat_style::send_icon(mine, button, px(20.))
                 // Not over its menu: a press leaves one about to show.
-                .when(self.schedules.menu.is_none(), |d| d.tooltip_text("Send Message"))
-                .says("Send Message")
+                .when(self.schedules.menu.is_none(), |d| d.tooltip_text(composer::WORDS.send_message.text()))
+                .says(composer::WORDS.send_message.text())
                 .on_click(cx.listener(move |this, _, w, cx| match at {
                     Stage::Channel => this.send(w, cx),
                     Stage::Thread => this.send_in_thread(w, cx),
@@ -161,7 +162,8 @@ impl GuildApp {
         let mut panel = div()
             .id("schedule-menu")
             .occlude()
-            .w(px(260.))
+            // Wider for a language whose times are.
+            .min_w(px(260.))
             .p_1p5()
             .rounded(px(6.))
             .bg(t::menu())
@@ -177,7 +179,7 @@ impl GuildApp {
                 this.close_schedule_menu();
                 cx.notify();
             }))
-            .child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(sched::SCHEDULE));
+            .child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(sched::SCHEDULE.text()));
         for (i, o) in menu.offers.iter().enumerate() {
             let due = o.at;
             panel = panel.child(row(i, if o.night { "moon" } else { "sun" }, &o.label).on_click(cx.listener(move |this, _, w, cx| {
@@ -185,14 +187,14 @@ impl GuildApp {
                 this.schedule_staged(stage, due, w, cx);
             })));
         }
-        panel = panel.child(row(99, "calendar-clock", sched::PICK).on_click(cx.listener(move |this, _, w, cx| {
+        panel = panel.child(row(99, "calendar-clock", sched::PICK.text()).on_click(cx.listener(move |this, _, w, cx| {
             this.close_schedule_menu();
             let app = cx.entity();
             let ok = move |due: u64, w: &mut Window, cx: &mut App| {
                 app.update(cx, |a, cx| a.schedule_staged(stage, due, w, cx));
                 Ok(())
             };
-            pick_time(sched::SCHEDULE, sched::first_pick(notify::now_ms()), None, ok, w, cx);
+            pick_time(sched::SCHEDULE.text(), sched::first_pick(notify::now_ms()), None, ok, w, cx);
             cx.notify();
         })));
         let at = menu.at;
@@ -281,7 +283,7 @@ impl GuildApp {
             .cursor_pointer()
             .child(tw::icon(if alert { "clock-alert" } else { "calendar-clock" }, px(16.)).text_color(if alert { t::danger_text() } else { t::muted() }))
             .child(div().flex_1().min_w(px(0.)).truncate().child(SharedString::from(text)))
-            .child(div().flex_none().text_color(t::link()).child(sched::SEE_ALL))
+            .child(div().flex_none().text_color(t::link()).child(sched::SEE_ALL.text()))
             .says(said)
             .on_click(cx.listener(move |this, _, w, cx| this.open_scheduled_list(place.clone(), w, cx)))
             .into_any_element()
@@ -297,14 +299,14 @@ impl GuildApp {
             }
             ScheduledList { _observe: cx.observe(&app, |_, _, cx| cx.notify()), app, place }
         });
-        window.open_dialog(cx, move |d, _, _| d.title(sched::TITLE).w(px(560.)).child(list.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(sched::TITLE.text()).w(px(560.)).child(list.clone()));
     }
 
     fn scheduled_row(&mut self, v: &View, everywhere: bool, cx: &mut Context<Self>) -> AnyElement {
         let m = &v.message;
         let text = self.render_text(m, cx);
         let files = (!m.attachments.is_empty()).then(|| guild_core::inbox_words::preview(m)).flatten();
-        let quote = m.quote.as_ref().map(|q| format!("Replying to {}: {}", guild_core::bidi::apart(&q.author_name), q.text));
+        let quote = m.quote.as_ref().map(|q| composer::replying_to(&q.author_name, &q.text));
         let faint = |icon: &'static str, s: String| {
             div().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon(icon, px(14.)).text_color(t::faint())).child(tw::line(&s, px(14.)))
         };
@@ -373,7 +375,7 @@ impl GuildApp {
                     changed.set(true);
                     Ok(())
                 };
-                pick_time(sched::RESCHEDULE, v.due.max(sched::first_pick(notify::now_ms())), Some(held), ok, window, cx);
+                pick_time(sched::RESCHEDULE.text(), v.due.max(sched::first_pick(notify::now_ms())), Some(held), ok, window, cx);
             }
             Act::Edit => self.edit_scheduled(v, window, cx),
         }
@@ -432,7 +434,7 @@ impl GuildApp {
         };
         window.open_dialog(cx, move |d, _, cx| {
             let _ = (&enter, &held);
-            d.title(sched::EDITING).w(px(520.)).child(edited.clone()).footer(submit.footer(sched::SAVE, cx))
+            d.title(sched::EDITING.text()).w(px(520.)).child(edited.clone()).footer(submit.footer(sched::SAVE.text(), cx))
         });
         input.update(cx, |s, cx| s.focus(window, cx));
     }
@@ -464,7 +466,7 @@ impl GuildApp {
     /// The shots: the date and time to pick.
     #[allow(dead_code)]
     pub fn debug_pick_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        pick_time(sched::SCHEDULE, sched::first_pick(notify::now_ms()), None, |_, _, _| Ok(()), window, cx);
+        pick_time(sched::SCHEDULE.text(), sched::first_pick(notify::now_ms()), None, |_, _, _| Ok(()), window, cx);
     }
 }
 
@@ -557,7 +559,7 @@ impl Render for ScheduledList {
             .gap_2()
             .children(said.map(|s| div().debug_selector(|| "scheduled-said".into()).px_3().py_2().rounded(px(6.)).bg(t::danger_tint()).text_sm().text_color(t::text_strong()).child(SharedString::from(s))))
             .child(div().id("scheduled-list").debug_selector(|| "scheduled-list".into()).max_h(px(460.)).overflow_y_scroll().flex().flex_col().gap_2().children(lost).children(rows))
-            .when(none, |d| d.child(div().py_8().text_center().text_color(t::muted()).child(sched::NONE)))
+            .when(none, |d| d.child(div().py_8().text_center().text_color(t::muted()).child(sched::NONE.text())))
             .child(div().text_xs().text_color(t::faint()).child(SharedString::from(sched::device_note(Runs::Computer))))
     }
 }
@@ -589,12 +591,12 @@ impl Render for Picker {
             (None, Ok(due)) => (label(due), true),
             (None, Err(why)) => (why.unwrap_or_default().to_string(), false),
         };
-        let half = |name: &'static str, field: &Entity<InputState>| div().flex_1().child(forms::label(name)).child(Input::new(field));
+        let half = |name: std::borrow::Cow<'static, str>, field: &Entity<InputState>| div().flex_1().child(forms::label(name)).child(Input::new(field));
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().flex().gap_3().child(half("DATE", &self.date)).child(half("TIME", &self.time)))
+            .child(div().flex().gap_3().child(half(composer::WORDS.date.text(), &self.date)).child(half(composer::WORDS.time.text(), &self.time)))
             .child(div().debug_selector(|| "schedule-when".into()).min_h(px(20.)).text_sm().text_color(if good { t::text_strong() } else { t::danger_text() }).child(SharedString::from(line)))
             .child(div().text_xs().text_color(t::faint()).child(SharedString::from(sched::device_note(Runs::Computer))))
     }
@@ -603,7 +605,7 @@ impl Render for Picker {
 /// Ask when: `start` to begin with. `held` is let go with the dialog.
 fn pick_time(title: &'static str, start: u64, held: Option<Entity<Held>>, ok: impl Fn(u64, &mut Window, &mut App) -> Result<(), String> + 'static, window: &mut Window, cx: &mut App) {
     let off = crate::local_time::offset_at(start);
-    let date = forms::input(window, cx, "YYYY-MM-DD", &events::date_str(start, off));
+    let date = forms::input(window, cx, guild_core::chat_pages::posts::WORDS.date.text(), &events::date_str(start, off));
     let time = forms::input(window, cx, events::like(21), &events::time_str(start, off));
     let picker = cx.new(|cx| {
         let hear = |f: &Entity<InputState>, cx: &mut Context<Picker>| {
@@ -632,7 +634,7 @@ fn pick_time(title: &'static str, start: u64, held: Option<Entity<Held>>, ok: im
     let enter = submit.on_enter(&time, window, cx);
     window.open_dialog(cx, move |d, _, cx| {
         let _ = (&enter, &held);
-        d.title(title).w(px(440.)).child(picker.clone()).footer(submit.footer(sched::SCHEDULE_SEND, cx))
+        d.title(title).w(px(440.)).child(picker.clone()).footer(submit.footer(sched::SCHEDULE_SEND.text(), cx))
     });
     time.update(cx, |s, cx| s.focus(window, cx));
 }

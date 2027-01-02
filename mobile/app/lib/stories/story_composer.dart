@@ -284,7 +284,7 @@ class StoryComposerState extends State<StoryComposer> {
                 )),
               const SizedBox(width: 12),
               for (final (i, b) in backgrounds.indexed)
-                Semantics(button: true, selected: i == bg, label: Pure.spoken('background', '${i + 1}'), child: GestureDetector(
+                Semantics(button: true, selected: i == bg, label: Pure.spokenDoes('background', '${i + 1}'), child: GestureDetector(
                   key: ValueKey('story-bg-$i'),
                   onTap: () => setState(() => bg = i),
                   child: Container(

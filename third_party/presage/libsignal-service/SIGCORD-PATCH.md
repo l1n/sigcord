@@ -43,6 +43,11 @@ docs/design/broken-sessions.md, "Sessions set aside".
   `link_device` takes what it gives (`Scanned`) and returns the registration
   rather than sending both down a channel. See ../SIGCORD-PATCH.md, Linking.
 
+- `src/sender.rs`: `upload_attachment`'s second half, the upload of what's
+  encrypted, is `upload_encrypted`, and `src/push_service/cdn.rs`:
+  `get_attachment_start` asks for a file's first bytes alone. Both for files
+  Signal has deleted (docs/design/files-again.md).
+
 The tests are guild-presage's (`sessions_tests.rs`, `contacts.rs`, and
 `retry.rs`'s), as
 this crate isn't a member of our workspaces.

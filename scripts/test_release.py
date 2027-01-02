@@ -17,6 +17,7 @@ echo "$(date +%s) $*" >> build/calls
 case "$*" in
   "apk release") mkdir -p build/out; echo apk > build/out/sigcord-release.apk ;;
   mac-build) mkdir -p apps/desktop/target-signal/update/sigcord.app; echo app > apps/desktop/target-signal/update/sigcord.app/x ;;
+  "ci passed") [ -f build/passed-there ] && echo "✓ GitHub passed" || exit 2 ;;
   "bot test") echo "12 passed, 0 failed" ;;
 esac
 name="$(echo "$*" | tr -c 'a-zA-Z\\n' _)"
@@ -76,7 +77,7 @@ class ReleaseTest(unittest.TestCase):
     def test_all_of_it_and_nothing_sent_unasked(self):
         rc, out = self.release()
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.calls[:2], ["room test-all mac-build itest apk itest", "test-all"])
+        self.assertEqual(self.calls[:3], ["room test-all mac-build itest apk itest", "ci passed", "test-all"])
         for c in ("mac-build", "itest android integration_test/demo_test.dart", "apk release", "emu 1 stop", "itest android update", "bot test"):
             self.assertEqual(self.calls.count(c), 1, c)
         self.assertLess(self.calls.index("apk release"), self.calls.index("bot test"))
@@ -89,6 +90,18 @@ class ReleaseTest(unittest.TestCase):
         # And again: nothing is sent twice.
         self.assertEqual(self.release("--yes")[0], 0)
         self.assertEqual(self.calls, [])
+
+    def test_what_github_passed_isnt_tested_again(self):
+        self.write("build/passed-there", "")
+        self.write("build/do/test_all", "exit 1")
+        rc, out = self.release("--yes")
+        self.assertEqual((rc, self.calls[1:], self.sent()), (1, ["ci passed", "test-all --mac"], []), out)
+        os.remove(self.path("build/do/test_all"))
+        rc, out = self.release()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("test-all --mac", self.calls)
+        self.assertNotIn("test-all", self.calls)
+        self.assertIn("GitHub passed", out)
 
     def test_iphones_come_last_and_only_where_they_are_set_up(self):
         self.write(".gitignore", "build\ntarget-signal\n.dev.local\n")
@@ -193,7 +206,7 @@ class ReleaseTest(unittest.TestCase):
         self.write("build/do/test_all", "touch new")
         rc, out = self.release("--yes")
         self.assertEqual(rc, 1, out)
-        self.assertEqual(self.calls[1:], ["test-all"])
+        self.assertEqual(self.calls[1:], ["ci passed", "test-all"])
 
     def test_once_more_only_out_of_memory(self):
         self.write("build/do/itest_android_update", "echo no; exit 1")

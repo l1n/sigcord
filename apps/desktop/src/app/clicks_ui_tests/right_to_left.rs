@@ -23,7 +23,7 @@ impl Sweep {
         s
     }
 
-    fn word(&self, word: &str) -> Bounds<Pixels> {
+    pub(super) fn word(&self, word: &str) -> Bounds<Pixels> {
         let selector: &'static str = Box::leak(format!("word-{word}").into_boxed_str());
         self.vcx().debug_bounds(selector).unwrap_or_else(|| panic!("no {word:?}"))
     }
@@ -36,7 +36,7 @@ impl Sweep {
         }
     }
 
-    fn press_word(&self, word: &str) {
+    pub(super) fn press_word(&self, word: &str) {
         let at = self.word(word).center();
         let mut cx = self.vcx();
         cx.simulate_event(hover(at));

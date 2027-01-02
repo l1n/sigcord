@@ -1426,7 +1426,8 @@ class CallController extends ChangeNotifier {
   }
 
   /// Join a call link's call (its room's events come as a group call's).
-  Future<void> joinLink(String link, {String? title}) async {
+  /// [joining]: there's a call to show, which takes finding its room first.
+  Future<void> joinLink(String link, {String? title, void Function()? joining}) async {
     if (!service.available) throw CallError(service.unavailable);
     // Core says why not, or declines a 1:1 call only ringing us.
     final said = _step(input: {'input': 'join_link'}, awaited: true);
@@ -1436,6 +1437,7 @@ class CallController extends ChangeNotifier {
     this.title = title;
     this.link = link;
     _step(input: {'input': 'joining', 'group': room});
+    joining?.call();
     try {
       await service.joinLink(link, title: title);
     } catch (e) {

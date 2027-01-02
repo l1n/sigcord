@@ -13,6 +13,7 @@
 //! missing something. Signal's apps can, so the bot's app checks again
 //! (`Interaction::invalid`).
 
+use crate::{lang, tr};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -70,13 +71,13 @@ impl OptionKind {
     /// What the apps show for it: "text", "member", …
     pub fn label(self) -> &'static str {
         match self {
-            OptionKind::String => "text",
-            OptionKind::Integer => "whole number",
-            OptionKind::Number => "number",
-            OptionKind::Boolean => "true or false",
-            OptionKind::User => "member",
-            OptionKind::Channel => "channel",
-            OptionKind::Role => "role",
+            OptionKind::String => tr!("text", in "what a command's option takes"),
+            OptionKind::Integer => tr!("whole number", in "what a command's option takes"),
+            OptionKind::Number => tr!("number", in "what a command's option takes"),
+            OptionKind::Boolean => tr!("true or false", in "what a command's option takes: one of these two words, typed in English"),
+            OptionKind::User => tr!("member", in "what a command's option takes"),
+            OptionKind::Channel => tr!("channel", in "what a command's option takes"),
+            OptionKind::Role => tr!("role", in "what a command's option takes"),
         }
     }
 }
@@ -184,7 +185,7 @@ pub fn parse(opts: &[CommandOption], args: &str, look: &Lookup) -> Result<Parsed
         out.labels.insert(o.name.clone(), label);
     }
     if let Some(o) = opts.iter().find(|o| o.required && !out.values.contains_key(&o.name)) {
-        return Err(format!("{} is needed", o.name));
+        return Err(tr!("{option} is needed", in "a command's option, by its name", option = o.name));
     }
     Ok(out)
 }
@@ -195,28 +196,28 @@ fn check(o: &CommandOption, text: &str, look: &Lookup) -> Result<(String, String
     if !o.choices.is_empty() {
         return match o.choices.iter().find(|c| c.eq_ignore_ascii_case(t)) {
             Some(c) => Ok((c.clone(), c.clone())),
-            None => Err(format!("{} is one of: {}", o.name, o.choices.join(", "))),
+            None => Err(tr!("{option} is one of: {choices}", in "a command's option, by its name, and what may be typed for it", option = o.name, choices = lang::commas(&o.choices))),
         };
     }
     let same = |v: String| Ok((v.clone(), v));
     match o.kind {
         OptionKind::String => same(t.to_string()),
-        OptionKind::Integer => t.parse::<i64>().map(|n| (n.to_string(), n.to_string())).map_err(|_| format!("{} is a whole number", o.name)),
+        OptionKind::Integer => t.parse::<i64>().map(|n| (n.to_string(), n.to_string())).map_err(|_| tr!("{option} is a whole number", in "what may be typed for a command's option", option = o.name)),
         OptionKind::Number => match t.parse::<f64>() {
             Ok(n) if n.is_finite() => same(t.to_string()),
-            _ => Err(format!("{} is a number", o.name)),
+            _ => Err(tr!("{option} is a number", in "what may be typed for a command's option", option = o.name)),
         },
         OptionKind::Boolean => match t.to_ascii_lowercase().as_str() {
             "true" | "yes" | "y" | "on" | "1" => same("true".into()),
             "false" | "no" | "n" | "off" | "0" => same("false".into()),
-            _ => Err(format!("{} is true or false", o.name)),
+            _ => Err(tr!("{option} is {yes} or {no}", in "what may be typed for a command's option, and the two words it knows: silent is true or false", option = o.name, yes = "true", no = "false")),
         },
         OptionKind::User => {
             let who = t.strip_prefix("<@").and_then(|r| r.strip_suffix('>')).unwrap_or(t.trim_start_matches('@'));
-            (look.user)(who).ok_or_else(|| format!("{}: there's no member {t}", o.name))
+            (look.user)(who).ok_or_else(|| tr!("{option}: there's no member {name}", in "a command's option, and what was typed for it", option = o.name, name = t))
         }
-        OptionKind::Channel => (look.channel)(t.trim_start_matches('#')).ok_or_else(|| format!("{}: there's no channel {t}", o.name)),
-        OptionKind::Role => (look.role)(t.trim_start_matches('@')).ok_or_else(|| format!("{}: there's no role {t}", o.name)),
+        OptionKind::Channel => (look.channel)(t.trim_start_matches('#')).ok_or_else(|| tr!("{option}: there's no channel {name}", in "a command's option, and what was typed for it", option = o.name, name = t)),
+        OptionKind::Role => (look.role)(t.trim_start_matches('@')).ok_or_else(|| tr!("{option}: there's no role {name}", in "a command's option, and what was typed for it", option = o.name, name = t)),
     }
 }
 
@@ -244,7 +245,7 @@ fn split(opts: &[CommandOption], args: &str) -> Result<Split, String> {
     let named: Vec<usize> = keys.iter().map(|k| k.1).collect();
     for (n, i) in named.iter().enumerate() {
         if named[..n].contains(i) {
-            return Err(format!("{} is given twice", opts[*i].name));
+            return Err(tr!("{option} is given twice", in "a command's option, by its name", option = opts[*i].name));
         }
     }
     let mut parts = vec![];
@@ -260,7 +261,7 @@ fn split(opts: &[CommandOption], args: &str) -> Result<Split, String> {
     let mut last_word = "";
     while !rest.is_empty() {
         let Some(&i) = unnamed.get(parts.len()) else {
-            return Err(format!("there's more than it takes: “{}”", rest.trim()));
+            return Err(tr!("there's more than it takes: “{text}”", in "a command, and what was typed after it", text = rest.trim()));
         };
         let (word, after) = if parts.len() + 1 == unnamed.len() { (rest, "") } else { rest.split_once(char::is_whitespace).unwrap_or((rest, "")) };
         parts.push((i, word.trim().to_string()));

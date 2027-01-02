@@ -35,6 +35,7 @@ mod emoji_search;
 mod emoji_use;
 mod held;
 mod chat_media;
+mod chat_pages;
 mod forward;
 mod in_common;
 mod app_badge;
@@ -63,6 +64,7 @@ mod reports;
 mod scheduled;
 mod sending;
 mod server_folders;
+mod server_words;
 mod share;
 mod share_contact;
 mod stickers;
@@ -96,6 +98,7 @@ mod copied;
 mod map_share_editor;
 mod map_stage;
 mod app_words;
+mod app_pages;
 mod entry;
 mod spoken;
 mod notify_buttons;
@@ -113,6 +116,8 @@ use guild_core::{
     Aci, CategoryId, ChannelId, ChannelKind, Client, MessageRef, PackRef, Permissions, ReactionEmoji, RequestAnswer, RoleId,
     ServerId, Sticker, Visibility,
 };
+use guild_core::{lang, tr, tr_n, word, ClientError};
+use refusal::no;
 use guild_core::manifest::{InviteMode, OnboardingQuestion, OverrideTarget};
 use guild_core::views::{NotifyLevel, NotifySetting};
 use serde::Deserialize;
@@ -228,6 +233,7 @@ impl Session {
     }
 
     fn client(&self) -> anyhow::Result<Client> {
+        // Not translated: the app's own mistake.
         self.client.lock().unwrap().clone().ok_or_else(|| anyhow::anyhow!("not ready: link a Signal account first"))
     }
 
@@ -338,6 +344,7 @@ fn new_session(config: Config) -> anyhow::Result<Arc<Session>> {
     }))
 }
 
+// Not translated: the app's own setup, and the demo's posts.
 fn start(config_json: &str) -> anyhow::Result<u64> {
     let config: Config = serde_json::from_str(config_json)?;
     let picks: Picks = serde_json::from_str(config_json)?;
@@ -413,6 +420,7 @@ fn open_account(s: &Arc<Session>, path: &std::path::Path) -> anyhow::Result<()> 
     Ok(())
 }
 
+// Not translated: a build of ours without Signal.
 #[cfg(not(feature = "presage"))]
 fn start_presage(_s: &Arc<Session>, _db_path: &str) -> anyhow::Result<()> {
     anyhow::bail!("this build has no Signal backend (built without the `presage` feature)")
@@ -421,6 +429,7 @@ fn start_presage(_s: &Arc<Session>, _db_path: &str) -> anyhow::Result<()> {
 #[cfg(feature = "presage")]
 fn link(s: &Arc<Session>, device_name: Option<String>) -> anyhow::Result<Value> {
     let Config::Presage { db_path, device_name: default_name } = s.config.clone() else {
+        // Not translated: the app's own mistake.
         anyhow::bail!("linking only works in presage mode");
     };
     let name = device_name.unwrap_or(default_name);
@@ -435,6 +444,7 @@ fn link(s: &Arc<Session>, device_name: Option<String>) -> anyhow::Result<Value> 
     Ok(Value::Null)
 }
 
+// Not translated: a build of ours without Signal.
 #[cfg(not(feature = "presage"))]
 fn link(_s: &Arc<Session>, _device_name: Option<String>) -> anyhow::Result<Value> {
     anyhow::bail!("this build has no Signal backend (built without the `presage` feature)")
@@ -1252,6 +1262,7 @@ pub fn permission_from_name(n: &str) -> Option<Permissions> {
     Permissions::from_name(n)
 }
 
+// Not translated: the app's own mistake.
 fn permissions(names: &[String]) -> anyhow::Result<Permissions> {
     let mut p = Permissions::NONE;
     for n in names {
@@ -1283,14 +1294,17 @@ pub const MAX_ATTACHMENT: u64 = guild_core::staging::MAX_FILE_BYTES;
 pub fn check_attachment_path(path: &str) -> anyhow::Result<()> {
     let p = std::path::Path::new(path);
     if !guild_core::files::is_absolute(p) {
+        // Not translated: the app's own mistake.
         anyhow::bail!("attachment path must be absolute");
     }
-    let meta = std::fs::metadata(p).map_err(|e| anyhow::anyhow!("can't read the file: {e}"))?;
+    let meta = std::fs::metadata(p).map_err(|e| ClientError::said(|| lang::because(tr!("can't read the file"), &e.to_string())))?;
     if !meta.is_file() {
+        // Not translated: the phone's picker gives files.
         anyhow::bail!("not a regular file");
     }
     if meta.len() > MAX_ATTACHMENT {
-        anyhow::bail!("files over 100 MB can't be sent on Signal");
+        let name = p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        anyhow::bail!(ClientError::said(|| tr!("{name} is over Signal's 100 MB limit for a file.")));
     }
     Ok(())
 }
@@ -1306,6 +1320,7 @@ fn visibility(roles: Vec<String>) -> Visibility {
 /// Signal ACIs are UUID strings. Anything else is rejected here, before it
 /// reaches guild-core (which slices ids by byte for display and would panic on
 /// a non-ASCII one).
+// Not translated: the app's own mistake: nobody types one.
 pub fn parse_aci(s: &str) -> anyhow::Result<Aci> {
     let ok = !s.is_empty()
         && s.len() <= 64
@@ -1326,6 +1341,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         return Ok(Value::Null);
     }
     if let Req::LinkDemo { play } = req {
+        // Not translated: the demo.
         anyhow::ensure!(matches!(s.config, Config::LinkDemo { .. }), "only the demo makes linking up");
         link_demo::play(play);
         return Ok(Value::Null);
@@ -1350,11 +1366,13 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         return demo_attachments(s, dir);
     }
     if let Req::DemoPhotos { dir, count } = &req {
+        // Not translated: the demo.
         let (net, ada, sid) = {
             let d = s.demo.lock().unwrap();
             let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has bots"))?;
             (d.network.clone(), d.bots[0].clone(), d.server.clone())
         };
+        // Not translated: the demo.
         let memes = ada.manifest(&sid).and_then(|m| m.channels.iter().find(|c| c.name == "memes").map(|c| c.group.id.clone())).ok_or_else(|| anyhow::anyhow!("no #memes"))?;
         s.rt.block_on(guild_core::demo::photos::post(&net, &ada, &memes, *count, std::path::Path::new(dir)))?;
         return Ok(Value::Null);
@@ -1371,6 +1389,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
     if let Req::DemoWebhooks { id, token, content, username } = &req {
         let ada = {
             let d = s.demo.lock().unwrap();
+            // Not translated: the demo.
             d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has bots"))?.bots[0].clone()
         };
         return Ok(match (id, token) {
@@ -1386,6 +1405,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             }
         });
     }
+    // Not translated: the demo.
     if let Req::DemoStickers = req {
         if let Some(v) = s.demo_stickers.lock().unwrap().clone() {
             return Ok(v);
@@ -1419,12 +1439,15 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         return Ok(v);
     }
     if let Req::DemoAnnounce { text } = &req {
+        // Not translated: the demo.
         let (ada, sid) = {
             let d = s.demo.lock().unwrap();
             let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has bots"))?;
             (d.bots[0].clone(), d.server.clone())
         };
+        // Not translated: the demo.
         let m = ada.manifest(&sid).ok_or_else(|| anyhow::anyhow!("demo server is gone"))?;
+        // Not translated: the demo.
         let ch = m.channels.iter().find(|c| c.kind == ChannelKind::Announcement).ok_or_else(|| anyhow::anyhow!("no announcement channel"))?;
         let text: String = text.chars().take(2000).collect();
         return Ok(json!(s.rt.block_on(ada.send_text(&ch.group.id, &text, None))?));
@@ -1575,6 +1598,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::RestoreBackup { .. }
         | Req::SkipRestore => unreachable!(),
         Req::Commands { server, prefix, group, in_thread } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(prefix.len() <= 64, "that isn't a command");
             match group {
                 Some(g) => to_value(c.commands_at(&group_id(&g)?, in_thread, &prefix))?,
@@ -1582,22 +1606,26 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             }
         }
         Req::CommandHint { group, text, in_thread } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(text.len() <= 8000, "too long");
             to_value(c.command_hint_at(&group_id(&group)?, in_thread, &text))?
         }
         Req::SetCommandAccess { server, name, roles, channels } => {
             let max = guild_core::manifest::MAX_COMMAND_LIMITS;
-            anyhow::ensure!(roles.len() <= max && channels.len() <= max, "at most {max} roles and {max} channels");
+            anyhow::ensure!(roles.len() <= max && channels.len() <= max, ClientError::said(|| tr_n!(max = max, "at most {max} roles and {max} channels", in "who may use a bot's command, and where")));
+            // Not translated: the app's own mistake.
             anyhow::ensure!(guild_core::manifest::valid_command_name(&name), "that isn't a command");
             rt.block_on(c.set_command_access(&sid(&server), &name, roles.into_iter().map(RoleId).collect(), channels.into_iter().map(ChannelId).collect()))?;
             Value::Null
         }
         Req::RegisterCommands { server, bot, commands } => {
+            // Not translated: a bot's own mistake.
             anyhow::ensure!(commands.len() <= guild_core::manifest::MAX_COMMANDS, "too many commands");
             let bot = parse_aci(&bot)?;
             let list = commands
                 .into_iter()
                 .map(|c| {
+                    // Not translated: a bot's own mistake.
                     let kind = guild_core::manifest::CommandKind::parse(&c.kind).ok_or_else(|| anyhow::anyhow!("a command's kind is chat, message or user"))?;
                     Ok(guild_core::manifest::SlashCommand { name: c.name, description: c.description, usage: c.usage, bot: bot.clone(), kind, options: c.options, ..Default::default() })
                 })
@@ -1605,6 +1633,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             rt.block_on(c.register_command_list(&sid(&server), &bot, list))?;
             Value::Null
         }
+        // Not translated: the demo's own.
         Req::DemoCommands => {
             let (ada, server) = {
                 let d = s.demo.lock().unwrap();
@@ -1775,6 +1804,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::ExportBackup { path, moving } => {
             let p = std::path::Path::new(&path);
+            // Not translated: the app's own mistake.
             anyhow::ensure!(guild_core::files::is_absolute(p) && p.file_name().is_some(), "the backup path must be an absolute file path");
             json!(rt.block_on(async { if moving { c.export_move(p).await } else { c.export_backup(p).await } })?)
         }
@@ -1811,7 +1841,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::Attachment { id } => Value::String(B64.encode(rt.block_on(c.attachment(&id))?)),
         Req::ServerSettings { server } => {
-            let m = c.manifest(&sid(&server)).ok_or_else(|| anyhow::anyhow!("unknown server"))?;
+            let m = c.manifest(&sid(&server)).ok_or(ClientError::NoServer)?;
             let me = c.me();
             let is_owner = m.owner == me;
             json!({
@@ -1864,9 +1894,9 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             json!(rt.block_on(c.send_sticker(&group_id(&group)?, st))?)
         }
         Req::ChannelSettings { server, channel } => {
-            let m = c.manifest(&sid(&server)).ok_or_else(|| anyhow::anyhow!("unknown server"))?;
+            let m = c.manifest(&sid(&server)).ok_or(ClientError::NoServer)?;
             let id = ChannelId(channel);
-            let ch = m.channel(&id).ok_or_else(|| anyhow::anyhow!("no such channel"))?;
+            let ch = m.channel(&id).ok_or_else(|| no(word!("no such channel")))?;
             json!({
                 "name": ch.name,
                 "topic": ch.topic,
@@ -1919,7 +1949,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::MoveChannel { server, channel, category, before, index } => {
             let server = sid(&server);
-            let m = c.manifest(&server).ok_or_else(|| anyhow::anyhow!("unknown server"))?;
+            let m = c.manifest(&server).ok_or(ClientError::NoServer)?;
             let category = category.map(CategoryId);
             // The position among all of that category's channels, hidden
             // ones included.
@@ -1929,7 +1959,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
                     .into_iter()
                     .find(|(k, _)| k.map(|k| &k.id) == category.as_ref())
                     .and_then(|(_, chans)| chans.iter().filter(|c| c.id.0 != channel).position(|c| c.id.0 == b))
-                    .ok_or_else(|| anyhow::anyhow!("no such channel to go before"))?,
+                    .ok_or_else(|| no(word!("no such channel")))?,
                 None => index.unwrap_or(usize::MAX),
             };
             rt.block_on(c.move_channel(&server, &ChannelId(channel), category, index))?;
@@ -1937,12 +1967,12 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::MoveCategory { server, category, before, index } => {
             let server = sid(&server);
-            let m = c.manifest(&server).ok_or_else(|| anyhow::anyhow!("unknown server"))?;
+            let m = c.manifest(&server).ok_or(ClientError::NoServer)?;
             let index = match before {
                 Some(b) => {
                     let mut cats: Vec<_> = m.categories.iter().filter(|k| k.id.0 != category).collect();
                     cats.sort_by_key(|k| (k.position, k.name.clone()));
-                    cats.iter().position(|k| k.id.0 == b).ok_or_else(|| anyhow::anyhow!("no such category to go before"))?
+                    cats.iter().position(|k| k.id.0 == b).ok_or_else(|| no(word!("no such category")))?
                 }
                 None => index.unwrap_or(usize::MAX),
             };
@@ -1950,8 +1980,9 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::AddStickerPack { server, pack_id, pack_key, title } => {
-            anyhow::ensure!(pack_id.len() <= 128 && pack_key.len() <= 128, "that isn't a sticker pack");
+            anyhow::ensure!(pack_id.len() <= 128 && pack_key.len() <= 128, no(word!("that isn't a sticker pack")));
             let title: String = title.trim().chars().take(100).collect();
+            // Not translated: it's the server's own from then on, and everyone's.
             let title = if title.is_empty() { "Stickers".to_string() } else { title };
             rt.block_on(c.add_sticker_pack(&sid(&server), PackRef { pack_id, pack_key }, &title))?;
             Value::Null
@@ -1980,7 +2011,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::CreateServer { name, icon } => json!(rt.block_on(c.create_server(&name, icon.as_deref()))?.0),
         Req::ExportTemplate { server } => json!(c.export_template(&sid(&server))?),
         Req::CreateServerFromTemplate { template, name } => {
-            anyhow::ensure!(template.len() <= 1 << 20, "that template is too big");
+            anyhow::ensure!(template.len() <= 1 << 20, no(word!("that template is too big", in "a server's template: a file")));
             json!(rt.block_on(c.create_server_from_template(&template, name.as_deref()))?.0)
         }
         Req::EditServer { server, name, description, icon } => {
@@ -2060,7 +2091,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::EditRole { server, role, name, color, emoji, permissions: perms, hoist, position, mentionable } => {
             if name.as_deref().map(|n| n.trim().is_empty()).unwrap_or(false) {
-                anyhow::bail!("a role needs a name");
+                anyhow::bail!(no(word!("a role needs a name")));
             }
             let edit = RoleEdit {
                 name: name.map(|n| n.trim().to_string()),
@@ -2096,7 +2127,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::Search { query, scope, limit } => {
             if query.len() > 1024 {
-                anyhow::bail!("search query too long");
+                anyhow::bail!(no(word!("search for something shorter")));
             }
             to_value(rt.block_on(c.search(&query, scope.as_deref().filter(|s| !s.is_empty()), limit.clamp(1, 200))))?
         }
@@ -2133,6 +2164,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
                 "block" => RequestAnswer::Block,
                 "delete" => RequestAnswer::Delete,
                 "block_and_delete" => RequestAnswer::BlockAndDelete,
+                // Not translated: the app's own mistake.
                 other => anyhow::bail!("unknown answer {other:?}: accept, block, delete or block_and_delete"),
             };
             rt.block_on(c.answer_request(&group_id(&group)?, answer))?;
@@ -2166,6 +2198,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::SetNotify { target, level, muted_until, forever } => {
             if target.is_empty() {
+                // Not translated: the app's own mistake.
                 anyhow::bail!("target must be a server id or a group");
             }
             let muted_until = if forever { Some(u64::MAX) } else { muted_until.map(|u| u.min(i64::MAX as u64)) };
@@ -2203,6 +2236,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::SetPresence { state } => {
+            // Not translated: the app's own mistake.
             let state = guild_core::presence::PresenceState::parse(&state).ok_or_else(|| anyhow::anyhow!("presence is online, idle, dnd or offline"))?;
             rt.block_on(c.set_presence(state));
             Value::Null
@@ -2227,7 +2261,9 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::SetAutomodFilters { server, presets, allow, spam } => {
-            anyhow::ensure!(presets.len() <= 32 && allow.len() <= 1000, "too many");
+            // Not translated: the app's own mistake.
+            anyhow::ensure!(presets.len() <= 32, "too many");
+            anyhow::ensure!(allow.len() <= 1000, no(word!("AutoMod can allow 1000 words at most.")));
             rt.block_on(c.set_automod_filters(&sid(&server), presets.into_iter().collect(), allow, spam))?;
             Value::Null
         }
@@ -2251,19 +2287,18 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             })
         }
         Req::SetVanity { server, name } => {
-            anyhow::ensure!(name.as_ref().map_or(true, |n| n.len() <= 64), "that's too long for a Signal username");
+            anyhow::ensure!(name.as_ref().map_or(true, |n| n.len() <= 64), no(word!("that's too long for a Signal username")));
             rt.block_on(c.set_vanity(&sid(&server), name.as_deref()))?;
             Value::Null
         }
         Req::ResolveVanity { name } => {
-            anyhow::ensure!(name.len() <= 300, "that isn't a server's name (they look like nightowls.01)");
+            anyhow::ensure!(name.len() <= 300, no(word!("that isn't a server's name (they look like nightowls.01)")));
             json!(rt.block_on(c.resolve_vanity(&name))?)
         }
         Req::SetListing { server, description, tags } => {
             if let Some(d) = &description {
-                anyhow::ensure!(d.trim().chars().count() <= guild_core::manifest::MAX_LISTING, "keep the description to {} characters", guild_core::manifest::MAX_LISTING);
-                anyhow::ensure!(tags.len() <= guild_core::manifest::MAX_LISTING_TAGS, "up to {} tags", guild_core::manifest::MAX_LISTING_TAGS);
-                anyhow::ensure!(tags.iter().all(|t| t.len() <= 40), "keep tags short");
+                anyhow::ensure!(d.trim().chars().count() <= guild_core::manifest::MAX_LISTING && tags.len() <= guild_core::manifest::MAX_LISTING_TAGS, no(word!("A server's listing needs a description of up to 300 characters, and has 5 tags at most.")));
+                anyhow::ensure!(tags.iter().all(|t| t.len() <= 40), no(word!("keep tags short", in "the tags of a server's listing")));
             }
             rt.block_on(c.set_listing(&sid(&server), description.as_deref().map(|d| (d, tags.as_slice()))))?;
             Value::Null
@@ -2276,16 +2311,17 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::PostListing { server, group } => json!(rt.block_on(c.post_listing(&sid(&server), &group_id(&group)?))?),
         Req::GifSearchOn => json!(c.gif_search_on()),
         Req::SetGifSearchKey { key } => {
-            anyhow::ensure!(key.as_ref().map_or(true, |k| k.len() <= 200), "that doesn't look like a GIPHY API key");
+            anyhow::ensure!(key.as_ref().map_or(true, |k| k.len() <= 200), no(word!("that doesn't look like a GIPHY API key")));
             c.set_gif_search_key(key.as_deref())?;
             json!(c.gif_search_on())
         }
         Req::SearchGifs { query, offset } => {
-            anyhow::ensure!(query.chars().count() <= 100, "search for something shorter");
-            anyhow::ensure!(offset <= 5000, "that's as far as GIF search goes");
+            anyhow::ensure!(query.chars().count() <= 100, no(word!("search for something shorter")));
+            anyhow::ensure!(offset <= 5000, no(word!("that's as far as GIF search goes")));
             to_value(rt.block_on(c.search_gifs(&query, offset))?)?
         }
         Req::GifBytes { url } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(url.len() <= 2048, "not a GIPHY address");
             Value::String(B64.encode(rt.block_on(c.gif_bytes(&url))?))
         }
@@ -2299,11 +2335,11 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::SaveFoundGif { gif } => to_value(rt.block_on(c.save_found_gif(&gif))?)?,
         Req::Discover { query } => {
-            anyhow::ensure!(query.len() <= 200, "search for something shorter");
+            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
             to_value(c.discover(&query))?
         }
         Req::AppDirectory { query } => {
-            anyhow::ensure!(query.len() <= 200, "search for something shorter");
+            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
             to_value(c.app_directory(&query))?
         }
         Req::AddApp { server, bot } => {
@@ -2323,17 +2359,21 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::SubmitModal { id, values } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(id.len() <= 100, "no such form");
+            // Not translated: the app's own mistake.
             anyhow::ensure!(values.as_ref().map_or(true, |v| v.len() <= 10 && v.values().all(|t| t.len() <= 16_000)), "too long");
             rt.block_on(c.submit_modal(&id, values))?;
             Value::Null
         }
         Req::PressButton { group, author, sent_at, id, values } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(id.len() <= 100 && values.len() <= guild_core::control::MAX_OPTIONS, "no such button");
             rt.block_on(c.pick(&group_id(&group)?, &parse_aci(&author)?, sent_at, &id, values))?;
             Value::Null
         }
         Req::UseOnMessage { group, target, command } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(guild_core::manifest::valid_command_name(&command), "that isn't a command");
             let r = MessageRef { group: group_id(&group)?, author: parse_aci(&target.author)?, sent_at: target.sent_at };
             json!(rt.block_on(c.use_on_message(&r, &command))?)
@@ -2361,6 +2401,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
                 "everyone" => OverrideTarget::Everyone,
                 "role" if !target_id.is_empty() => OverrideTarget::Role(RoleId(target_id)),
                 "member" => OverrideTarget::Member(parse_aci(&target_id)?),
+                // Not translated: the app's own mistake.
                 _ => anyhow::bail!("an override is for everyone, a role or a member"),
             };
             rt.block_on(c.set_channel_override(&sid(&server), &ChannelId(channel), target, permissions(&allow)?, permissions(&deny)?))?;
@@ -2371,6 +2412,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
                 "off" => InviteMode::Off,
                 "approval" => InviteMode::Approval,
                 "open" => InviteMode::Open,
+                // Not translated: the app's own mistake.
                 _ => anyhow::bail!("invite mode is off, approval or open"),
             };
             rt.block_on(c.set_invites(&sid(&server), mode))?;
@@ -2441,6 +2483,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::LoadOlderHistory { group, before } => json!(rt.block_on(c.load_older_history(&group_id(&group)?, before))?),
         Req::FindByUsername { username } => {
             // A username, or a signal.me username link.
+            // Not translated: the app asks find_person, which says it itself.
             anyhow::ensure!(username.len() <= 256, "that isn't a Signal username");
             json!(rt.block_on(c.find_by_username(&username))?.map(|a| a.0))
         }
@@ -2459,12 +2502,13 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::Onboarding { server } => to_value(c.onboarding(&sid(&server)))?,
         Req::AnswerOnboarding { server, answers } => {
+            // Not translated: the app's own mistake.
             anyhow::ensure!(answers.len() <= 64 && answers.values().all(|v| v.len() <= 64), "too many answers");
             rt.block_on(c.answer_onboarding(&sid(&server), answers))?;
             Value::Null
         }
         Req::OnboardingSettings { server } => {
-            anyhow::ensure!(c.manifest(&sid(&server)).is_some(), "unknown server");
+            anyhow::ensure!(c.manifest(&sid(&server)).is_some(), ClientError::NoServer);
             // The questions as set_onboarding takes them, from the view.
             let questions: Vec<OnboardingQuestion> = c
                 .onboarding(&sid(&server))
@@ -2505,7 +2549,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             })
         }
         Req::SetOnboarding { server, questions } => {
-            anyhow::ensure!(questions.len() <= guild_core::manifest::ONBOARDING_MAX_QUESTIONS, "at most 15 questions");
+            anyhow::ensure!(questions.len() <= guild_core::manifest::ONBOARDING_MAX_QUESTIONS, no(word!("Onboarding can ask 15 questions at most.")));
             rt.block_on(c.set_onboarding(&sid(&server), questions))?;
             Value::Null
         }
@@ -2612,6 +2656,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
     })
 }
 
+// Not translated: the demo's own.
 fn demo_attachments(s: &Arc<Session>, dir: &str) -> anyhow::Result<Value> {
     let (ada, grace, general) = {
         let d = s.demo.lock().unwrap();
@@ -2696,13 +2741,14 @@ fn invite_json(p: guild_core::InvitePreview) -> Value {
 /// A pasted invite link, trimmed; only Signal group links.
 fn invite_url(url: &str) -> anyhow::Result<String> {
     let url = url.trim();
-    anyhow::ensure!(url.len() <= 2048, "that link is too long");
-    anyhow::ensure!(url.starts_with("https://") && !url.contains(char::is_whitespace), "paste a https:// invite link");
+    anyhow::ensure!(url.len() <= 2048, no(word!("that link is too long")));
+    anyhow::ensure!(url.starts_with("https://") && !url.contains(char::is_whitespace), no(word!("paste a https:// invite link")));
     Ok(url.to_string())
 }
 
 /// Hedy (new to the demo) asks to join through our link, and Grace makes
 /// a server of her own whose link we can preview and join.
+// Not translated: the demo's own.
 fn demo_invites(s: &Arc<Session>) -> anyhow::Result<Value> {
     let (you, grace, net, server) = {
         let d = s.demo.lock().unwrap();
@@ -2728,6 +2774,7 @@ fn demo_invites(s: &Arc<Session>) -> anyhow::Result<Value> {
     Ok(json!({"requested": asked.requested, "link": grace.channels(&theirs.0).invite_link}))
 }
 
+// Not translated: the demo's own.
 fn demo_welcome(s: &Arc<Session>) -> anyhow::Result<Value> {
     let (you, grace) = {
         let d = s.demo.lock().unwrap();
@@ -2758,11 +2805,11 @@ const DEMO_LINUS_LINK: &str = "https://signal.me/#eu/LinusOwlNightLinusOwlNightL
 
 fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> anyhow::Result<Value> {
     let mut pending = s.pending.lock().unwrap();
-    let p = pending.as_ref().ok_or_else(|| anyhow::anyhow!("A backup can only be restored right after linking."))?;
+    let p = pending.as_ref().ok_or_else(|| no(word!("A backup can only be restored right after linking.")))?;
     if let Some((path, key)) = backup {
         let f = std::path::Path::new(path);
-        anyhow::ensure!(guild_core::files::is_absolute(f), "Pick the backup file.");
-        anyhow::ensure!(guild_core::files::is_file(f), "That copy is gone: pick the file again.");
+        anyhow::ensure!(guild_core::files::is_absolute(f), no(word!("Pick the backup file.")));
+        anyhow::ensure!(guild_core::files::is_file(f), no(word!("That copy is gone: pick the file again.", in "a backup's file")));
         std::fs::create_dir_all(&p.data_dir)?;
         Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)
             .map_err(|e| anyhow::anyhow!(guild_core::backup::not_restored(&e)))?;
@@ -2778,6 +2825,7 @@ fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> an
 
 /// Grace's server asks newcomers what brings them (required, and it gives
 /// a role and an opt-in channel) and when they're out (optional).
+// Not translated: the demo's own.
 fn demo_onboarding(s: &Arc<Session>) -> anyhow::Result<Value> {
     use guild_core::manifest::OnboardingOption;
     let grace = {
@@ -2837,6 +2885,7 @@ fn settle(f: impl Fn() -> bool) {
 /// pinned message with a link and a mention of you, a spoiler, a message
 /// request from Linus (who isn't on the server's client), and two
 /// upcoming events.
+// Not translated: the demo's own.
 fn demo_extras(s: &Arc<Session>) -> anyhow::Result<Value> {
     use guild_core::backend::{Backend, OutgoingMessage};
     let (you, ada, grace, linus, general) = {
@@ -2918,6 +2967,7 @@ fn demo_extras(s: &Arc<Session>) -> anyhow::Result<Value> {
 /// The Rust side of `sg_call`, usable from tests.
 pub fn call(h: u64, request: &str) -> String {
     let Some(s) = session(h) else {
+        // Not translated: the app's own mistake.
         return json!({"err": "unknown handle"}).to_string();
     };
     // First: it answers story_backgrounds, which stories.rs would refuse.
@@ -3013,7 +3063,7 @@ pub fn call(h: u64, request: &str) -> String {
     }
     let req: Req = match serde_json::from_str(request) {
         Ok(r) => r,
-        Err(e) => return json!({"err": format!("bad request: {e}")}).to_string(),
+        Err(e) => return json!({"err": refusal::bad_request(e).to_string()}).to_string(),
     };
     match handle(&s, req) {
         Ok(v) => json!({"ok": v}).to_string(),
@@ -3067,6 +3117,7 @@ unsafe fn from_c<'a>(p: *const c_char) -> Option<&'a str> {
 /// # Safety
 /// `config` must be a valid NUL-terminated string.
 #[no_mangle]
+// Not translated: the app's own mistake.
 pub unsafe extern "C" fn sg_start(config: *const c_char) -> u64 {
     catch_unwind(AssertUnwindSafe(|| {
         let set_err = |e: String| {
@@ -3081,7 +3132,7 @@ pub unsafe extern "C" fn sg_start(config: *const c_char) -> u64 {
         match start(cfg) {
             Ok(h) => h,
             Err(e) => {
-                set_err(e.to_string());
+                set_err(refusal::words(&e));
                 0
             }
         }
@@ -3100,12 +3151,13 @@ pub extern "C" fn sg_last_error() -> *mut c_char {
 /// # Safety
 /// `request` must be a valid NUL-terminated string. Free the result with `sg_free`.
 #[no_mangle]
+// Not translated: the app's own mistake.
 pub unsafe extern "C" fn sg_call(h: u64, request: *const c_char) -> *mut c_char {
     let out = catch_unwind(AssertUnwindSafe(|| match from_c(request) {
         Some(req) => call(h, req),
         None => json!({"err": "request is missing or not UTF-8"}).to_string(),
     }))
-    .unwrap_or_else(|_| json!({"err": "internal error (panic)"}).to_string());
+    .unwrap_or_else(|_| json!({"err": refusal::panicked().to_string()}).to_string());
     into_c(out)
 }
 
@@ -3324,7 +3376,7 @@ mod tests {
 
         // Every catalog entry should have a Twemoji image (when the assets
         // have been fetched with scripts/fetch-twemoji.sh).
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/twemoji/72x72");
+        let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../assets/twemoji/72x72");
         if dir.is_dir() {
             let missing: Vec<&str> = entries
                 .iter()
@@ -3582,7 +3634,7 @@ mod tests {
         let general = channel_named(h, &sid, "general");
         ok(h, json!({"method": "move_channel", "server": sid, "channel": general["id"], "category": one}));
         assert_eq!(layout().iter().find(|(k, _)| k.as_deref() == Some("One")).unwrap().1, ["beta", "alpha", "general"]);
-        assert!(err(h, json!({"method": "move_channel", "server": sid, "channel": a, "category": one, "before": "nope"})).contains("before"));
+        assert!(err(h, json!({"method": "move_channel", "server": sid, "channel": a, "category": one, "before": "nope"})).contains("no such channel"));
         assert!(err(h, json!({"method": "move_channel", "server": sid, "channel": a, "category": "nope"})).contains("category"));
         let cats = || layout().into_iter().filter_map(|(k, _)| k).collect::<Vec<_>>();
         let first = cats()[0].clone();
@@ -4077,7 +4129,7 @@ mod tests {
         let hits = ok(h, json!({"method": "search", "query": "has:poll", "scope": sid}));
         assert!(hits.as_array().unwrap().iter().any(|x| x["message"]["poll"]["question"] == "Snack for the 2am build?"));
         assert!(!ok(h, json!({"method": "search", "query": "owl"})).as_array().unwrap().is_empty());
-        assert!(err(h, json!({"method": "search", "query": "x".repeat(2000)})).contains("too long"));
+        assert!(err(h, json!({"method": "search", "query": "x".repeat(2000)})).contains("shorter"));
 
         // The quick switcher: switcher.rs's tests.
 
@@ -4880,6 +4932,7 @@ pub extern "system" fn Java_org_signalguilds_signal_1guilds_Tls_initVerifier<'l>
 /// Checks HTTPS from Rust on this device (see `guild_presage::tls_selftest`):
 /// one line per page. Blocks for up to about 30 s. Free with `sg_free`.
 #[no_mangle]
+// Not translated: ours.
 pub extern "C" fn sg_tls_selftest() -> *mut c_char {
     #[cfg(feature = "presage")]
     let out = catch_unwind(guild_presage::tls_selftest).unwrap_or_else(|_| "panicked".to_string());

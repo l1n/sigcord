@@ -99,7 +99,8 @@ fn what_goes_without_the_reply_says_so(cx: &mut TestAppContext) {
     });
     assert_eq!(line(&s), "View-once media can't be a reply. Your reply to Ada waits for your next message.");
     s.update(|a, w, cx| a.send(w, cx));
-    s.until("it went", |a| a.messages.last().is_some_and(|m| m.is_me && m.quote.is_none() && m.once.is_some()));
+    let last = || s.see(|a| a.messages.iter().rev().take(3).map(|m| format!("{:?} at {} mine {} quotes {} once {} sending {:?}", m.body, m.sent_at, m.is_me, m.quote.is_some(), m.once.is_some(), m.sending)).collect::<Vec<_>>().join("; "));
+    s.until_or("it went", |a| a.messages.last().is_some_and(|m| m.is_me && m.quote.is_none() && m.once.is_some()), last);
     assert_eq!(line(&s), "Replying to Ada: owls?");
     assert!(s.see(|a| a.reply.is_some()));
     // With no reply there's nothing to say.

@@ -133,7 +133,7 @@ impl GuildApp {
                         .border_color(t::border())
                         .text_xs()
                         .text_color(t::faint())
-                        .child("↑↓ to choose • tab or enter to pick • esc to close"),
+                        .child(guild_core::chat_pages::composer::WORDS.lists_keys.text()),
                 )
                 .into_any_element(),
         )

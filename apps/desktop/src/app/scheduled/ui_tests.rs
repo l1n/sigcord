@@ -224,7 +224,7 @@ fn an_edit_whose_time_came_says_so(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(waiting(&w, cx)[0].1, "hello");
     let said = |cx: &mut VisualTestContext| cx.update(|_, cx| app.read(cx).schedules.said.clone());
-    assert_eq!(said(cx).as_deref(), Some(sched::PASSED_MEANWHILE));
+    assert_eq!(said(cx).as_deref(), Some(sched::PASSED_MEANWHILE.text()));
     assert!(bounds(cx, "scheduled-said").is_some(), "by where it can be sent");
     // Closed without saving, the same: put off, and its time comes again.
     until(cx, "the box closed", |cx| bounds(cx, "scheduled-editing").is_none());
@@ -236,7 +236,7 @@ fn an_edit_whose_time_came_says_so(cx: &mut TestAppContext) {
     assert_eq!(said(cx), None);
     w.demo.you.debug_scheduled_due(id, notify::now_ms() - 1_000).unwrap();
     cx.simulate_keystrokes("escape");
-    until(cx, "told", |cx| said(cx).as_deref() == Some(sched::PASSED_MEANWHILE));
+    until(cx, "told", |cx| said(cx).as_deref() == Some(sched::PASSED_MEANWHILE.text()));
     until(cx, "the box closed again", |cx| bounds(cx, "scheduled-editing").is_none());
 
     // Deleted, after the question.
@@ -324,6 +324,6 @@ fn a_refusal_gives_the_text_back(cx: &mut TestAppContext) {
     until(cx, "refused", |cx| cx.update(|_, cx| app.read(cx).notice.is_some()));
     assert_eq!(typed(&w, cx), "/shrug");
     let said = cx.update(|_, cx| app.read(cx).notice.clone().map(|n| n.0));
-    assert_eq!(said.as_deref(), Some(sched::NO_COMMANDS));
+    assert_eq!(said.as_deref(), Some(sched::NO_COMMANDS.text()));
     assert!(waiting(&w, cx).is_empty());
 }

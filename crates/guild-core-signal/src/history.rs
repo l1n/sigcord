@@ -13,6 +13,8 @@
 //! The history comes from the answerer's copy, so it's only as honest as
 //! they are: the messages are marked imported, with who shared them.
 //! Disappearing, view-once and deleted messages are never shared.
+//!
+//! Not translated: its errors are the log's.
 
 use crate::backend::{Attachment, Quote, Sticker};
 use crate::ids::Aci;
@@ -42,6 +44,30 @@ pub struct ChannelHistory {
 }
 /// The inflated JSON of an answer stays under this.
 pub const MAX_JSON: u64 = 8 << 20;
+
+/// Leave out the oldest messages until an answer is under [`MAX_JSON`], the
+/// biggest channel's first: whoever asked would refuse one over it whole.
+/// Each file on a message takes some 500 bytes, and a bridge's copied
+/// channel can be all photos. What's left out comes as they scroll up.
+pub fn fit(channels: &mut [ChannelHistory]) {
+    fit_to(channels, MAX_JSON as usize);
+}
+
+fn fit_to(channels: &mut [ChannelHistory], max: usize) {
+    let json = |i: &HistoryItem| serde_json::to_vec(i).map_or(0, |v| v.len() + 1);
+    let sizes: Vec<Vec<usize>> = channels.iter().map(|c| c.items.iter().map(json).collect()).collect();
+    // Around a channel's messages: its group's id, and the punctuation.
+    let mut of: Vec<usize> = sizes.iter().map(|s| s.iter().sum::<usize>() + 100).collect();
+    let mut dropped = vec![0; channels.len()];
+    while of.iter().sum::<usize>() > max {
+        let Some(big) = (0..of.len()).filter(|i| dropped[*i] < sizes[*i].len()).max_by_key(|i| of[*i]) else { break };
+        of[big] -= sizes[big][dropped[big]];
+        dropped[big] += 1;
+    }
+    for (c, n) in channels.iter_mut().zip(dropped) {
+        c.items.drain(..n);
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryItem {
@@ -129,13 +155,39 @@ fn public(hex_key: &str) -> Result<PublicKey, String> {
 /// The answer's key: HKDF-SHA256 of the X25519 secret, bound to the
 /// request's id. Every answer uses a fresh key pair, so each key encrypts
 /// one message, and the nonce can be fixed.
-fn derive(secret: &PrivateKey, peer: &PublicKey, id: &str) -> Result<ChaCha20Poly1305, String> {
+fn derive(label: &str, secret: &PrivateKey, peer: &PublicKey, id: &str) -> Result<ChaCha20Poly1305, String> {
     let shared = secret.exchange(peer).map_err(|e| format!("key exchange: {e:?}"))?;
     let mut key = [0u8; 32];
     Hkdf::<Sha256>::new(None, &shared)
-        .expand(format!("signal-guilds history v1 {id}").as_bytes(), &mut key)
+        .expand(format!("{label} {id}").as_bytes(), &mut key)
         .map_err(|e| e.to_string())?;
     Ok(ChaCha20Poly1305::new(&key))
+}
+
+// Not translated: part of what's hashed.
+const LABEL: &str = "signal-guilds history v1";
+
+/// Encrypt `data` to the key of request `id`, for the use `label` names.
+/// Returns our public key (hex) and the ciphertext with its tag.
+pub(crate) fn seal_to(label: &str, asker_key: &str, id: &str, mut data: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+    let mine = PrivateKey::generate().map_err(|e| format!("no randomness: {e:?}"))?;
+    let tag = derive(label, &mine, &public(asker_key)?, id)?.encrypt_in_place(&[0; 12], id.as_bytes(), &mut data).map_err(|e| format!("{e:?}"))?;
+    data.extend_from_slice(&tag);
+    Ok((hex::encode(mine.public_key().as_bytes()), data))
+}
+
+/// What [`seal_to`] encrypted, with our request's secret.
+pub(crate) fn open_from(label: &str, secret: &[u8; 32], answer_key: &str, id: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.len() < 16 {
+        return Err("too short".into());
+    }
+    let (body, tag) = data.split_at(data.len() - 16);
+    let mut body = body.to_vec();
+    let tag: [u8; 16] = tag.try_into().expect("16 bytes");
+    derive(label, &PrivateKey::from_bytes(secret), &public(answer_key)?, id)?
+        .decrypt_in_place(&[0; 12], id.as_bytes(), &mut body, &tag)
+        .map_err(|_| "doesn't decrypt (not for us, or altered)".to_string())?;
+    Ok(body)
 }
 
 /// Encrypt `items` to the asker's key. Returns our public key (hex) and
@@ -144,24 +196,12 @@ pub fn seal(asker_key: &str, id: &str, items: &[ChannelHistory]) -> Result<(Stri
     let json = serde_json::to_vec(items).map_err(|e| e.to_string())?;
     let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
     enc.write_all(&json).map_err(|e| e.to_string())?;
-    let mut data = enc.finish().map_err(|e| e.to_string())?;
-    let mine = PrivateKey::generate().map_err(|e| format!("no randomness: {e:?}"))?;
-    let tag = derive(&mine, &public(asker_key)?, id)?.encrypt_in_place(&[0; 12], id.as_bytes(), &mut data).map_err(|e| format!("{e:?}"))?;
-    data.extend_from_slice(&tag);
-    Ok((hex::encode(mine.public_key().as_bytes()), data))
+    seal_to(LABEL, asker_key, id, enc.finish().map_err(|e| e.to_string())?)
 }
 
 /// Decrypt an answer with our request's secret.
 pub fn open(secret: &[u8; 32], answer_key: &str, id: &str, data: &[u8]) -> Result<Vec<ChannelHistory>, String> {
-    if data.len() < 16 {
-        return Err("too short".into());
-    }
-    let (body, tag) = data.split_at(data.len() - 16);
-    let mut body = body.to_vec();
-    let tag: [u8; 16] = tag.try_into().expect("16 bytes");
-    derive(&PrivateKey::from_bytes(secret), &public(answer_key)?, id)?
-        .decrypt_in_place(&[0; 12], id.as_bytes(), &mut body, &tag)
-        .map_err(|_| "doesn't decrypt (not for us, or altered)".to_string())?;
+    let body = open_from(LABEL, secret, answer_key, id, data)?;
     let mut json = vec![];
     flate2::read::DeflateDecoder::new(body.as_slice()).take(MAX_JSON + 1).read_to_end(&mut json).map_err(|e| e.to_string())?;
     if json.len() as u64 > MAX_JSON {
@@ -173,6 +213,34 @@ pub fn open(secret: &[u8; 32], answer_key: &str, id: &str, data: &[u8]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Too much for one answer: the oldest of the channel that takes the
+    /// most go first, and it's read whole.
+    #[test]
+    fn an_answer_too_big_loses_its_oldest() {
+        let photo = Attachment { id: "k".repeat(400), content_type: "image/jpeg".into(), ..Default::default() };
+        let of = |n: u64, files: usize, group: u8| ChannelHistory {
+            group: crate::ids::GroupId([group; 32]),
+            items: (0..n).map(|i| HistoryItem { author: Aci::new("a"), sent_at: i, attachments: vec![photo.clone(); files], ..Default::default() }).collect(),
+        };
+        let mut chans = [of(50, 10, 1), of(50, 1, 2), of(0, 0, 3)];
+        fit_to(&mut chans, 100_000);
+        assert_eq!(chans[1].items.len(), 50);
+        let kept = &chans[0].items;
+        assert!((10..30).contains(&kept.len()) && kept.last().unwrap().sent_at == 49, "{}", kept.len());
+        let len = serde_json::to_vec(&chans).unwrap().len();
+        assert!((90_000..=100_000).contains(&len), "{len}");
+        let all = [of(50, 10, 1), of(50, 1, 2)];
+        let mut same = all.clone();
+        fit(&mut same);
+        assert_eq!(same, all, "one that fits is left as it is");
+        // Twenty channels of nothing but photos, ten to a message.
+        let mut album: Vec<_> = (0..20).map(|g| of(200, 10, g)).collect();
+        let (secret, public) = new_key().unwrap();
+        fit(&mut album);
+        let (theirs, sealed) = seal(&public, "req1", &album).unwrap();
+        assert!(open(&secret, &theirs, "req1", &sealed).unwrap() == album);
+    }
 
     #[test]
     fn only_the_asker_reads_it() {

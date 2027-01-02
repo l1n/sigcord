@@ -2,7 +2,9 @@
 //! on this device by staying put. Visits never leave the device.
 
 use super::geo::distance_m;
+use crate::tr;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// Staying within this many metres...
 pub const VISIT_RADIUS_M: f64 = 100.0;
@@ -42,6 +44,31 @@ pub struct Place {
     pub lon: f64,
     #[serde(default = "default_radius")]
     pub radius_m: u32,
+}
+
+/// What stands in a trip's place for a name that isn't told (gates.rs).
+/// Not translated: it's sent, and read by friends ([`said`]).
+pub(super) const SOMEWHERE: &str = "somewhere";
+/// And a protected spot's name until somebody gives it one.
+/// Not translated: our other devices get it, and draw it as [`said`].
+pub(super) const A_SPOT: &str = "A spot";
+/// What a trip to a spot that was only picked on the map goes by.
+/// Not translated: it's sent, and read by friends ([`said`]).
+pub const PICKED: &str = "a spot on the map";
+
+/// A place's name as it's read here. Ours (for a home, for work, for a
+/// spot nobody named, for a place that isn't told) are kept and sent in
+/// English, whatever anyone reads (docs/design/languages-lists.md); the rest
+/// are people's own.
+pub fn said(name: &str) -> Cow<'_, str> {
+    match name {
+        "Home" => tr!("Home", in "a place on the friend map: where somebody lives").into(),
+        "Work" => tr!("Work", in "a place on the friend map: where somebody works").into(),
+        SOMEWHERE => tr!("somewhere", in "a friend's trip to a place they don't tell: On the way to somewhere").into(),
+        PICKED => tr!("a spot on the map", in "where somebody is going: On the way to a spot on the map").into(),
+        A_SPOT => tr!("A spot", in "the name of a protected area nobody named").into(),
+        _ => name.into(),
+    }
 }
 
 fn default_radius() -> u32 {
@@ -127,6 +154,15 @@ mod tests {
     use super::*;
 
     const MIN: u64 = 60_000;
+
+    #[test]
+    fn ours_are_said_in_their_language() {
+        for ours in ["Home", "Work", SOMEWHERE, A_SPOT, PICKED] {
+            assert_eq!(said(ours), ours);
+            assert_ne!(crate::lang::with(crate::lang::MADE_UP, || said(ours).into_owned()), ours);
+        }
+        assert_eq!(crate::lang::with(crate::lang::MADE_UP, || said("Café").into_owned()), "Café", "theirs are theirs");
+    }
 
     #[test]
     fn staying_ten_minutes_is_a_visit() {

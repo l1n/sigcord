@@ -5,6 +5,8 @@
 //! `signalcaptcha://<answer>` link; the app sends the token and the answer
 //! back, and sends what was held up again. So do we.
 
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// Signal's captcha page for a challenge (Signal Desktop's `challengeUrl`;
@@ -36,28 +38,55 @@ impl Challenge {
     /// Why the send didn't go, as people read it.
     pub fn text(&self) -> &'static str {
         if self.captcha() {
-            "Signal wants to check you're human"
+            tr!("Signal wants to check you're human", in "why a message wasn't sent")
         } else {
-            "Signal is limiting how fast this device sends. Try again in a while"
+            tr!("Signal is limiting how fast this device sends. Try again in a while", in "why a message wasn't sent")
         }
     }
 }
 
 /// Verify's explanation, before the check, on both apps.
-pub const VERIFY_TEXT: &str =
-    "Signal wants to check that a person is sending from this device before it takes more messages. Answer its captcha, and the messages it held up go again.";
+pub const VERIFY_TEXT: Word =
+    word!("Signal wants to check that a person is sending from this device before it takes more messages. Answer its captcha, and the messages it held up go again.");
+
+/// Its title, and its buttons before the check.
+pub const VERIFY_TITLE: Word = word!("Verify You're Human", in "a question's title: Signal checks it before it takes more messages");
+pub const CONTINUE: Word = word!("Continue", in "a button: shows Signal's check that you're human");
+pub const NOT_NOW: Word = word!("Not Now", in "a button: leaves Signal's check that you're human for later");
+
+/// A phone's, in the demo, under the explanation.
+pub const VERIFY_DEMO: Word = word!("This is the demo: its check is made up, and nothing leaves this device.");
+
+/// Everything Verify says that takes nothing, for the phone (`sg_pure`'s
+/// `verify_words`).
+#[derive(Serialize)]
+pub struct Words {
+    pub text: Word,
+    pub not_asking: Word,
+    pub title: Word,
+    #[serde(rename = "continue")]
+    pub go: Word,
+    pub not_now: Word,
+    pub demo: Word,
+}
+
+pub const WORDS: Words = Words { text: VERIFY_TEXT, not_asking: NOT_ASKING, title: VERIFY_TITLE, go: CONTINUE, not_now: NOT_NOW, demo: VERIFY_DEMO };
+
+/// A phone couldn't show Signal's page.
+pub fn not_shown(why: &str) -> String {
+    tr!("Couldn’t show the check: {why}", in "Signal's, that you're human", why = crate::lang::ended(why.trim()))
+}
 
 /// Verify pressed when Signal has no check waiting.
-pub const NOT_ASKING: &str = "Signal isn't asking for a check now. Retry the message.";
+pub const NOT_ASKING: Word = word!("Signal isn't asking for a check now. Retry the message.");
 
 /// What a check Signal took says, `sent` being how many held-up messages
 /// went again ([`crate::Client::answer_challenge`]'s answer). Each app
 /// once said it its own way ("Done." here, "Thanks:" on the phone).
 pub fn answered(sent: usize) -> String {
     match sent {
-        0 => "Done. Signal will take your messages again.".into(),
-        1 => "Done. Your message is going again.".into(),
-        n => format!("Done. Your {n} messages are going again."),
+        0 => tr!("Done. Signal will take your messages again.").into(),
+        n => tr_n!(n, "Done. Your message is going again.", "Done. Your {n} messages are going again."),
     }
 }
 
@@ -65,10 +94,11 @@ pub fn answered(sent: usize) -> String {
 /// one full stop). The computer showed only the reason in its dialog; the
 /// phone said what failed too, which reads the same in either place.
 pub fn not_verified(why: &str) -> String {
-    crate::tr!("Couldn't verify: {why}", why = crate::lang::ended(why.trim()))
+    tr!("Couldn't verify: {why}", why = crate::lang::ended(why.trim()))
 }
 
 /// The token stays out of debug output (logs, panics).
+// Not translated: for us.
 impl std::fmt::Debug for Challenge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Challenge").field("token", &"…").field("options", &self.options).finish()
@@ -101,6 +131,7 @@ pub const DEMO_ANSWER: &str = "signalcaptcha://signal-demo.sigcord.challenge.mad
 /// web view as the real one would be: a button that opens a
 /// `signalcaptcha://` link, so the same path takes the answer. Nothing on
 /// it reaches the network.
+// Not translated: only the demo's, where Signal's own page would be.
 pub const DEMO_PAGE: &str = r#"<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Demo check</title>

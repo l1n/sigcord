@@ -270,11 +270,13 @@ pub struct Fitted {
 /// sticker: a PNG, APNG or WebP of at most 512 px and 300 KB. One that
 /// already is goes as it is. Otherwise it's scaled down until it fits: a
 /// GIF becomes an APNG with its frames' own timing, and an animation too
-/// big at any reasonable size keeps its first frame.
+/// big at any reasonable size keeps its first frame. Why it can't be is for
+/// the log of whoever runs the bridge.
 pub fn fit_sticker(bytes: &[u8]) -> Result<Fitted, String> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let (w, h) = reader.into_dimensions().map_err(|e| e.to_string())?;
     if w == 0 || h == 0 {
+        // Not translated: for the bridge's log.
         return Err("an empty picture".into());
     }
     if let Some(f) = image_format(bytes) {
@@ -309,6 +311,7 @@ pub fn fit_sticker(bytes: &[u8]) -> Result<Fitted, String> {
             return Ok(Fitted { bytes: png, animated: false });
         }
         if px <= 16 {
+            // Not translated: for the bridge's log.
             return Err("too big for a sticker even at 16 px".into());
         }
         px = smaller(px);

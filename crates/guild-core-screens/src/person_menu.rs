@@ -8,11 +8,13 @@
 //! there: no roles, kicks or timeouts.
 
 use crate::admin_view::MemberActions;
+use crate::lang::{self, Word};
 use crate::menu_words;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// The row whose page is [`MemberActions::invite_to`], and its title.
-pub const INVITE_TO_SERVER: &str = "Invite to Server";
+pub const INVITE_TO_SERVER: Word = word!("Invite to Server", in "somebody's menu, and the title of what it opens: to one of yours");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonRow {
@@ -54,13 +56,14 @@ pub enum Invited {
 
 /// What an invite says, wherever it was clicked.
 pub fn invited_notice(who: &str, server: &str, how: Invited) -> String {
-    let done = format!("Invited {who} to {server}.");
-    match how {
-        Invited::Done => done,
-        Invited::Asked => format!("{done} Signal asks them first, so they're in once they accept."),
-        Invited::NotYet => format!("{done} Signal hasn't let them in yet: it may need {who} to message you first."),
-        Invited::ByAnAdmin => format!("{done} They're in once an admin's sigcord is online to add them."),
-    }
+    let done = tr!("Invited {name} to {server}.", name = who);
+    let then = match how {
+        Invited::Done => return done,
+        Invited::Asked => tr!("Signal asks them first, so they're in once they accept.", in "after: Invited Ada to Night Owls.").into(),
+        Invited::NotYet => tr!("Signal hasn't let them in yet: it may need {name} to message you first.", in "after: Invited Ada to Night Owls.", name = who),
+        Invited::ByAnAdmin => tr!("They're in once an admin's sigcord is online to add them.", in "after: Invited Ada to Night Owls.").into(),
+    };
+    lang::sentences([done, then])
 }
 
 /// The rows for what `a` says we may do. Copy ID's, with Developer Mode,
@@ -70,16 +73,16 @@ pub fn rows(a: &MemberActions, in_server: bool) -> Vec<PersonRow> {
     let red = |c: &Option<crate::admin_view::Confirm>| c.as_ref().is_some_and(|c| c.danger);
     let parts = [
         vec![
-            (true, "profile", menu_words::PROFILE, false),
-            (!a.me, "message", menu_words::MESSAGE, false),
+            (true, "profile", menu_words::PROFILE.text(), false),
+            (!a.me, "message", menu_words::MESSAGE.text(), false),
             (a.introduce, "introduce", crate::new_group::words().introduce_to, false),
-            (!a.invite_to.is_empty(), "invite", INVITE_TO_SERVER, false),
+            (!a.invite_to.is_empty(), "invite", INVITE_TO_SERVER.text(), false),
         ],
         vec![
-            (a.buzz, "buzz", crate::app_words::BUZZ, false),
+            (a.buzz, "buzz", crate::app_words::BUZZ.text(), false),
             (a.share_location.is_some(), "share_location", a.share_location.as_deref().unwrap_or_default(), false),
         ],
-        vec![(in_server, "apps", menu_words::APPS, false)],
+        vec![(in_server, "apps", menu_words::APPS.text(), false)],
         vec![(a.nickname, "nickname", l.nickname.as_str(), false), (a.transfer, "transfer", l.transfer.as_str(), false)],
         vec![
             (a.untimeout, "untimeout", l.remove_timeout.as_str(), false),
@@ -88,7 +91,7 @@ pub fn rows(a: &MemberActions, in_server: bool) -> Vec<PersonRow> {
             (a.ban, "ban", l.ban.as_str(), red(&a.ban_confirm)),
         ],
         vec![
-            (in_server && !a.me, "report", crate::report_words::REPORT, true),
+            (in_server && !a.me, "report", crate::report_words::REPORT.text(), true),
             (!a.me, "block", crate::dm_words::block_label(a.blocked), !a.blocked && crate::asks::block_confirm("").danger),
         ],
     ];

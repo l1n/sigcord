@@ -165,7 +165,7 @@ impl Engine {
         }
         let read_more = a.read_up_to > before.read_up_to && before.unread > 0;
         if read_more || (any_unread && added > 0) {
-            let refs = self.others_after(&g, before.read_up_to.max(if marked { 0 } else { read }));
+            let refs = self.unread_after(&g, before.read_up_to.max(if marked { 0 } else { read }));
             let mentions = self.mentions_among(&g, &refs);
             let a = self.activity.entry(g).or_default();
             (a.unread, a.mentions) = (refs.len() as u32, mentions);

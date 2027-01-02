@@ -23,6 +23,8 @@ pub(super) struct Saving {
     failed: bool,
     /// An earlier run may have notified of what's being taken in now.
     quiet: bool,
+    /// The store's mark is another install's still.
+    anothers: bool,
 }
 
 impl Engine {
@@ -46,8 +48,16 @@ impl Engine {
         let s = &mut self.saving;
         if id <= s.saved {
             tracing::warn!(id, saved = s.saved, "the mark of what's saved is another install's: starting over");
-            (s.saved, s.taken) = (id - 1, id - 1);
+            (s.saved, s.taken, s.anothers) = (id - 1, id - 1, true);
+            // And in the state file, whose mark counts if it's the higher.
+            self.state_dirty = true;
         }
+    }
+
+    /// The mark to put in the store in place of another install's, though
+    /// the state file is written too.
+    pub(super) fn our_mark(&mut self) -> Option<StoreOp> {
+        std::mem::take(&mut self.saving.anothers).then_some(StoreOp::Saved { up_to: self.saving.saved })
     }
 
     pub fn taken(&mut self, id: u64) {
@@ -107,6 +117,9 @@ impl Command {
             | FetchSnapshot { .. }
             | AnswerHistory { .. }
             | AdmitByCode { .. }
+            | AnswerFiles { .. }
+            | TakeFiles { .. }
+            | TakePhoneFiles { .. }
             | CrosspostChange { .. }
             | FetchHistory { .. }
             | React { .. }

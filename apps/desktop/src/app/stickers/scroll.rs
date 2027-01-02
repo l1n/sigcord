@@ -257,7 +257,7 @@ impl GuildApp {
             })));
         }
         div().flex().items_center().gap_1().px_2().py_1p5().child(strip).child(
-            cell("stk-tab-manage".into(), manage, WORDS.manage.into()).child(tw::icon("settings", px(18.)).text_color(t::muted())).on_click(cx.listener(|this, _, _, cx| {
+            cell("stk-tab-manage".into(), manage, WORDS.manage.text().into()).child(tw::icon("settings", px(18.)).text_color(t::muted())).on_click(cx.listener(|this, _, _, cx| {
                 this.stickers.manage = true;
                 cx.notify();
             })),
@@ -290,8 +290,8 @@ impl GuildApp {
                             .text_color(t::link())
                             .cursor_pointer()
                             .hover(|s| s.underline())
-                            .child("Couldn't load this pack. Click to try again.")
-                            .says("Couldn't load this pack. Click to try again.")
+                            .child(guild_core::chat_pages::stickers::WORDS.pack_failed.text())
+                            .says(guild_core::chat_pages::stickers::WORDS.pack_failed.text())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.stickers.sections.change(|s| {
                                     s.failed.remove(&key);
@@ -354,7 +354,7 @@ impl GuildApp {
 
 /// What a search found, as the one section there is.
 pub(super) fn results(found: Vec<Sticker>) -> StickerSection {
-    StickerSection { key: "results".into(), kind: SectionKind::Pack, title: WORDS.results.into(), pack: None, cover: None, stickers: Some(found) }
+    StickerSection { key: "results".into(), kind: SectionKind::Pack, title: WORDS.results.text().into(), pack: None, cover: None, stickers: Some(found) }
 }
 
 #[cfg(test)]

@@ -11,7 +11,8 @@
 use super::{geo, FriendMap, MapEvent, Out, Person};
 use crate::backend::Sticker;
 use crate::ids::{Aci, PackRef};
-use crate::tr;
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -36,7 +37,7 @@ const MAX_EMOJI: usize = 64;
 const MAX_GONE: usize = 200;
 
 /// Percent of the usual size, and what each is called.
-const SIZES: [(&str, u16); 3] = [("Small", 60), ("Medium", 100), ("Large", 160)];
+const SIZES: [(Word, u16); 3] = [(word!("Small", in "how big a sticker on the map is"), 60), (word!("Medium", in "how big a sticker on the map is"), 100), (word!("Large", in "how big a sticker on the map is"), 160)];
 const SIZE_RANGE: (u16, u16) = (50, 200);
 /// The usual size on screen, at any zoom.
 const PX: f32 = 56.0;
@@ -205,30 +206,30 @@ impl FriendMap {
     /// that friend's alone). Returns its id.
     pub fn place_sticker(&mut self, at: At, art: Art, to: BTreeSet<Aci>, size: u16, now: u64) -> Result<(u32, Vec<Out>), String> {
         if !self.state.enabled {
-            return Err("turn the map on first".into());
+            return Err(tr!("turn the map on first").into());
         }
         let (p, by, to) = match at {
-            At::Spot(lat, lon) if !geo::valid(lat, lon) => return Err("that isn't a place on Earth".into()),
+            At::Spot(lat, lon) if !geo::valid(lat, lon) => return Err(tr!("that isn't a place on Earth").into()),
             At::Spot(lat, lon) => (Some((lat, lon)), None, to),
             At::Friend(f) => (None, Some(f.clone()), BTreeSet::from([f])),
         };
         if to.is_empty() {
-            return Err("choose who sees it".into());
+            return Err(tr!("choose who sees it", in "a sticker on the map").into());
         }
         if to.len() > MAX_TO {
-            return Err(format!("a sticker can be for {MAX_TO} friends at most"));
+            return Err(tr_n!(n = MAX_TO, "a sticker can be for {n} friends at most"));
         }
         if to.iter().any(|f| !self.is_friend(f, now)) {
-            return Err("stickers are for friends on your map".into());
+            return Err(tr!("stickers are for friends on your map").into());
         }
         if let Some(p) = p {
             self.may_show_spot(p, &to)?;
         }
         if self.state.stickers.mine.iter().filter(|m| !m.gone).count() >= MAX_UP {
-            return Err(format!("you have {MAX_UP} stickers up: take one down first"));
+            return Err(tr_n!(n = MAX_UP, "you have {n} stickers up: take one down first", in "on the map"));
         }
         if last_hour(&mut self.sticker_memory.placed, now) >= PER_HOUR {
-            return Err("that's a lot of stickers: try again later".into());
+            return Err(tr!("that's a lot of stickers: try again later").into());
         }
         let (e, k) = match art {
             Art::Emoji(e) => (e, None),
@@ -238,7 +239,7 @@ impl FriendMap {
         let mut b = [0; 4];
         getrandom::fill(&mut b).map_err(|e| e.to_string())?;
         let id = u32::from_le_bytes(b);
-        let s = Wire { id, v: 1, at: now, p, z: size, e, k }.checked().ok_or("that can't be a sticker")?;
+        let s = Wire { id, v: 1, at: now, p, z: size, e, k }.checked().ok_or(tr!("that can't be a sticker"))?;
         self.sticker_memory.placed.push_back(now);
         self.state.stickers.mine.push(Mine { s, owed: to.clone(), to, by, gone: false, owed_own: true, sent: 0 });
         let mut out = vec![];
@@ -248,7 +249,7 @@ impl FriendMap {
     }
 
     fn change_sticker(&mut self, id: u32, now: u64, f: impl FnOnce(&mut Mine) -> Result<(), String>) -> Result<Vec<Out>, String> {
-        let m = self.state.stickers.mine.iter_mut().find(|m| m.s.id == id && !m.gone).ok_or("that sticker isn't up any more")?;
+        let m = self.state.stickers.mine.iter_mut().find(|m| m.s.id == id && !m.gone).ok_or(tr!("that sticker isn't up any more", in "on the map"))?;
         let before = m.clone();
         f(m)?;
         if *m == before {
@@ -266,14 +267,14 @@ impl FriendMap {
     /// Move one of ours at a spot to another.
     pub fn move_sticker(&mut self, id: u32, lat: f64, lon: f64, now: u64) -> Result<Vec<Out>, String> {
         if !geo::valid(lat, lon) {
-            return Err("that isn't a place on Earth".into());
+            return Err(tr!("that isn't a place on Earth").into());
         }
         if let Some(m) = self.state.stickers.mine.iter().find(|m| m.s.id == id) {
             self.may_show_spot(spot(lat, lon), &m.to)?;
         }
         self.change_sticker(id, now, |m| {
             if m.by.is_some() {
-                return Err("it stays by their pin".into());
+                return Err(tr!("it stays by their pin", in "why a sticker on the map can't be moved").into());
             }
             m.s.p = Some(spot(lat, lon));
             Ok(())
@@ -494,7 +495,7 @@ impl FriendMap {
                     (0.0, 0.0)
                 };
                 let where_ = match (&by, s.p) {
-                    (_, Some(_)) => "At this spot".to_string(),
+                    (_, Some(_)) => tr!("At this spot", in "where a sticker on the map is").to_string(),
                     (Some(f), None) => match name(f) {
                         // English writes a name that ends in "s" its own way.
                         name if name.ends_with('s') => tr!("By {name}' pin"),
@@ -502,15 +503,15 @@ impl FriendMap {
                     },
                     (None, None) => tr!("By your pin").into(),
                 };
-                let names = |to: &BTreeSet<Aci>| crate::lang::list(&to.iter().map(name).collect::<Vec<_>>());
+                let names = |to: &BTreeSet<Aci>| lang::list(&to.iter().map(name).collect::<Vec<_>>());
                 StickerView {
                     id: s.id,
                     mine: from.is_none(),
                     title: match (&from, to) {
-                        (Some(f), _) => format!("From {}", name(f)),
-                        (None, to) => format!("For {}", to.map(names).unwrap_or_default()),
+                        (Some(f), _) => tr!("From {name}", in "a sticker on the friend map", name = name(f)),
+                        (None, to) => tr!("For {names}", in "a sticker on the friend map", names = to.map(names).unwrap_or_default()),
                     },
-                    detail: format!("{where_} · {}", left(s.at.saturating_add(LIFE_MS).saturating_sub(now))),
+                    detail: lang::facts([where_, left(s.at.saturating_add(LIFE_MS).saturating_sub(now))]),
                     from,
                     lat: anchor.map(|a| a.0),
                     lon: anchor.map(|a| a.1),
@@ -519,16 +520,16 @@ impl FriendMap {
                     px: PX * s.z as f32 / 100.0,
                     movable: to.is_some() && s.p.is_some(),
                     hint: match (to.is_some(), s.p.is_some(), anchor.is_some()) {
-                        (true, true, _) => Some("Drag it to move it."),
-                        (_, false, false) => Some("It shows once that pin is on the map."),
+                        (true, true, _) => Some(tr!("Drag it to move it.", in "a sticker on the map")),
+                        (_, false, false) => Some(tr!("It shows once that pin is on the map.", in "a sticker by a friend's pin")),
                         _ => None,
                     },
-                    remove: if to.is_some() { "Take down" } else { "Hide" },
-                    pack_label: "See its pack",
+                    remove: if to.is_some() { tr!("Take down", in "a button: your own sticker on the map, for everyone") } else { tr!("Hide", in "a button: a friend's sticker on your map") },
+                    pack_label: tr!("See its pack", in "a button: the sticker pack a sticker is from"),
                     files: crate::emoji::twemoji_files(&s.e),
                     emoji: s.e.clone(),
                     sticker: s.k.as_ref().map(|(id, key, n)| Sticker { pack: PackRef { pack_id: id.clone(), pack_key: key.clone() }, sticker_id: *n, emoji: s.e.clone() }),
-                    sizes: if to.is_some() { SIZES.map(|(label, size)| Size { label, size, chosen: size == s.z }).to_vec() } else { vec![] },
+                    sizes: if to.is_some() { SIZES.map(|(label, size)| Size { label: label.text(), size, chosen: size == s.z }).to_vec() } else { vec![] },
                 }
             })
             .collect()
@@ -539,9 +540,9 @@ impl FriendMap {
 fn left(ms: u64) -> String {
     let min = ms.div_ceil(60_000);
     if min < 60 {
-        format!("gone in {min} min")
+        tr_n!(n = min, "gone in 1 min", "gone in {n} min", in "a sticker on the friend map, after where it is")
     } else {
-        format!("gone in {} h", min / 60)
+        tr_n!(n = min / 60, "gone in 1 h", "gone in {n} h", in "a sticker on the friend map, after where it is")
     }
 }
 
@@ -607,13 +608,17 @@ pub struct Editor {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Words {
     /// Over the list of them.
-    pub section: &'static str,
+    pub section: Word,
     /// On a spot's card, and on a friend's: opens the editor.
-    pub here: &'static str,
-    pub friend: &'static str,
+    pub here: Word,
+    pub friend: Word,
 }
 
-pub const WORDS: Words = Words { section: "Stickers", here: "Put a sticker here", friend: "Sticker" };
+pub const WORDS: Words = Words {
+    section: word!("Stickers", in "a heading over those on the map"),
+    here: word!("Put a sticker here", in "a button: at a spot on the map"),
+    friend: word!("Sticker", in "a button: puts one by a friend's pin on the map"),
+};
 
 /// How many emoji are listed before a search: ours most used, then the
 /// catalog's first.
@@ -625,16 +630,16 @@ pub fn editor(pin: Option<&str>) -> Editor {
             // English writes a name that ends in "s" its own way.
             Some(name) if name.ends_with('s') => tr!("A sticker by {name}' pin"),
             Some(name) => tr!("A sticker by {name}'s pin"),
-            None => "A sticker at this spot".into(),
+            None => tr!("A sticker at this spot", in "a title: on the map").into(),
         },
         note: match pin {
-            Some(n) => format!("Only {n} sees it, by their own pin. No location is sent with it, theirs or yours. It's gone in a day, or when you take it down."),
-            None => "The friends you pick see this spot, to about 10 metres. Your own location isn't sent with it. It's gone in a day, or when you take it down.".into(),
+            Some(name) => tr!("Only {name} sees it, by their own pin. No location is sent with it, theirs or yours. It's gone in a day, or when you take it down."),
+            None => tr!("The friends you pick see this spot, to about 10 metres. Your own location isn't sent with it. It's gone in a day, or when you take it down.", in "a sticker you're about to put on the map").into(),
         },
-        action: "Put it there",
-        nobody: "Stickers are for friends on your map. Share with one, or have them share with you, first.",
-        search: "Search emoji and stickers",
-        none: "Nothing by that name.",
+        action: tr!("Put it there", in "a button: a sticker, on the map"),
+        nobody: tr!("Stickers are for friends on your map. Share with one, or have them share with you, first."),
+        search: tr!("Search emoji and stickers", in "in an empty search field"),
+        none: tr!("Nothing by that name.", in "a search for emoji and stickers"),
     }
 }
 

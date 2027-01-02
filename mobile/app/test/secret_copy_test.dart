@@ -1,5 +1,5 @@
 // Secrets on the clipboard (docs/design/navigation.md; copied.dart, core's
-// copied.rs): the recovery key's Copy key and a new webhook's Copy go
+// copied.rs): the recovery key's Copy Key and a new webhook's Copy go
 // through the platform's copySecret (Android marks the clip sensitive, iOS
 // keeps it local and lets it expire), with core's minute to clear it; a
 // link goes through Flutter's clipboard as before. Neither secret is
@@ -12,7 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:signal_guilds/backups.dart' show RecoveryKeyDialog;
+import 'package:signal_guilds/backups.dart' show RecoveryKeyDialog, RestoreScreen;
 import 'package:signal_guilds/copied.dart';
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart';
@@ -97,9 +97,9 @@ void main() {
       setAndroidApiForTest(api);
       try {
         final store = await keyDialog(tester);
-        expect(find.byType(SelectableText), findsNothing, reason: 'its Copy key alone copies it');
+        expect(find.byType(SelectableText), findsNothing, reason: 'its Copy Key alone copies it');
         expect(find.text(_key), findsOneWidget);
-        await tester.tap(find.text('Copy key'));
+        await tester.tap(find.text('Copy Key'));
         await tester.pump();
         expect(secrets, [
           {'text': _key, 'clearAfterSecs': 60}
@@ -113,6 +113,50 @@ void main() {
     });
   }
 
+  // The restore screen's field shows the key: what's copied from it again is
+  // as secret as what was pasted in.
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('the key copied or cut from the restore screen goes as a secret on ${platform.name}', (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        await tester.pumpWidget(MaterialApp(home: RestoreScreen(guild: _Guild(), preview: true)));
+        await tester.pumpAndSettle();
+        final field = find.widgetWithText(TextField, 'Recovery key');
+        final restore = find.widgetWithText(FilledButton, 'Restore and continue');
+        expect(restore, findsOneWidget);
+        final state = tester.state<EditableTextState>(find.descendant(of: field, matching: find.byType(EditableText)));
+        Future<void> all() async {
+          state.userUpdateTextEditingValue(state.textEditingValue.copyWith(selection: const TextSelection(baseOffset: 0, extentOffset: _key.length)), SelectionChangedCause.keyboard);
+          await tester.pumpAndSettle();
+        }
+
+        await tester.enterText(field, _key);
+        await all();
+        for (final cut in [false, true]) {
+          // The menu's.
+          state.showToolbar();
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(cut ? 'Cut' : 'Copy'));
+          await tester.pumpAndSettle();
+          expect(state.textEditingValue.text, cut ? '' : _key);
+          // A keyboard's.
+          await tester.enterText(field, _key);
+          await all();
+          final key = platform == TargetPlatform.iOS ? LogicalKeyboardKey.meta : LogicalKeyboardKey.control;
+          await tester.sendKeyDownEvent(key);
+          await tester.sendKeyEvent(cut ? LogicalKeyboardKey.keyX : LogicalKeyboardKey.keyC);
+          await tester.sendKeyUpEvent(key);
+          await tester.pumpAndSettle();
+          expect(state.textEditingValue.text, cut ? '' : _key);
+        }
+        expect(secrets, List.filled(4, {'text': _key, 'clearAfterSecs': 60}));
+        expect(plain, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
   testWidgets('a new webhook’s address goes as a secret', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.5;
@@ -120,11 +164,11 @@ void main() {
     final store = _Store(_Guild());
     await tester.pumpWidget(MaterialApp(home: WebhooksScreen(store: store, server: 'srv')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('New webhook'));
+    await tester.tap(find.text('New Webhook'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Builds');
     await tester.pump();
-    await tester.tap(find.text('Create webhook'));
+    await tester.tap(find.text('Create Webhook'));
     await tester.pumpAndSettle();
     expect(find.text(_hook), findsOneWidget);
     expect(find.byType(SelectableText), findsNothing, reason: 'its Copy alone copies it');

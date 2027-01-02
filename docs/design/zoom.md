@@ -47,13 +47,15 @@ A new place where our code hands the system a length has to be turned too
 At 200% a window has half its width to lay out in: the usual one of 1320 by
 840 points is 660 by 420 there, and the rail, the channels and the member
 list left the chat 108. So parts give way (`app/narrow.rs`), by the width in
-the window's own pixels, zoomed or just small. A chat keeps 440, and:
+the window's own pixels, zoomed or just small. A chat keeps 440. What's
+beside it gets narrower first, down to the least it can be made by hand
+([navigation.md](navigation.md), The sidebar's width), and then:
 
 * a thread takes the chat's place instead of standing beside it, and what a
-  search found goes over it (under 1192 and 1172);
-* the member list is put away (under 992), and its button or ⌘U brings it
+  search found goes over it (under 1072 and 1132);
+* the member list is put away (under 912), and its button or ⌘U brings it
   over the chat;
-* the channels take turns with the chat, as on a phone (under 752): the
+* the channels take turns with the chat, as on a phone (under 712): the
   arrow in the chat's header or a server in the rail brings them, and
   picking a chat goes to it.
 

@@ -243,3 +243,11 @@ fn a_full_stop_as_the_language_has_it() {
     assert_eq!(said("th", "ลองใหม่"), "ลองใหม่");
     assert_eq!(said("tr", "ilk"), "İlk.");
 }
+
+#[test]
+fn thousands_are_told_apart() {
+    let n = |n| Grouped(n).to_string();
+    assert_eq!([n(0), n(999), n(1_000), n(12_034), n(1_000_007)], ["0", "999", "1,000", "12,034", "1,000,007"]);
+    assert_eq!(crate::tr_n!(n = Grouped(1), "1 message", "{n} messages"), "1 message");
+    assert_eq!(crate::tr_n!(n = Grouped(5_000), "1 message", "{n} messages"), "5,000 messages");
+}

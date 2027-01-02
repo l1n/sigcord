@@ -476,9 +476,12 @@ class Palette {
   /// A line across the messages themselves.
   static Color get line => onPaper ? Color(0xFF000000 | ((_look!['inks'] as Map)['line'] as int)) : divider;
 
+  /// What's hardest to read on there (Pure.readableInk's), if it does.
+  static Map<String, dynamic>? get ground => (_look?['ground'] as Map?)?.cast();
+
   static final _roles = <int, Color>{};
 
-  static Color _role(int c) => _roles[c] ??= Color(0xFF000000 | (onPaper ? Pure.readableInk(c, (_look!['ground'] as Map).cast()) : c));
+  static Color _role(int c) => _roles[c] ??= Color(0xFF000000 | (onPaper ? Pure.readableInk(c, ground!) : c));
 
   static Color get rail => current.rail;
   static Color get sidebar => current.sidebar;
@@ -567,6 +570,9 @@ ThemeData buildTheme([SigPalette? palette, TextScaler text = TextScaler.noScalin
     // Material's own purple otherwise, in every theme.
     floatingActionButtonTheme: FloatingActionButtonThemeData(backgroundColor: p.accent, foregroundColor: p.onAccent),
     snackBarTheme: SnackBarThemeData(backgroundColor: p.menu, contentTextStyle: TextStyle(color: p.text)),
+    // Off, Material draws a switch's outline and knob in the scheme's
+    // `outline`, which is the dividers' here: too near the page to be seen.
+    switchTheme: SwitchThemeData(thumbColor: _whereOff(p.muted), trackOutlineColor: _whereOff(p.muted)),
     dividerColor: p.divider,
     textTheme: base.platform == TargetPlatform.iOS ? appleTextTheme(words, text) : words,
     iconTheme: base.iconTheme.copyWith(color: p.muted),
@@ -592,6 +598,12 @@ ThemeData buildTheme([SigPalette? palette, TextScaler text = TextScaler.noScalin
     }),
   );
 }
+
+/// [c] for what's off and can be pressed; the rest as Material has it. A map
+/// equals another like it, which a function never does: the theme would be a
+/// new one each time it's built, and every chat drawn again for it.
+WidgetStateProperty<Color?> _whereOff(Color c) =>
+    WidgetStateProperty<Color?>.fromMap({~WidgetState.selected & ~WidgetState.disabled: c});
 
 bool _lined(SigPalette p) => p.outline != null || p.id == 'onyx';
 

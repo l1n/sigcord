@@ -9,7 +9,7 @@ use gpui_kit::component::WindowExt as _;
 use guild_core::zoom::{Turn, STEPS};
 
 /// The app's keys, menu actions and zoom, nothing kept.
-fn sweep(cx: &mut TestAppContext) -> Sweep {
+pub(super) fn sweep(cx: &mut TestAppContext) -> Sweep {
     let mut s = Sweep::new(cx);
     s.cx.update(|cx| {
         crate::zoom::init(None, cx);
@@ -21,7 +21,7 @@ fn sweep(cx: &mut TestAppContext) -> Sweep {
 }
 
 impl Sweep {
-    fn zoom_to(&self, percent: u16) {
+    pub(super) fn zoom_to(&self, percent: u16) {
         self.cx.update(|cx| crate::zoom::choose(percent, cx));
         self.draw();
     }
@@ -30,37 +30,37 @@ impl Sweep {
         self.cx.read(crate::zoom::percent)
     }
 
-    fn viewport(&self) -> Size<Pixels> {
+    pub(super) fn viewport(&self) -> Size<Pixels> {
         self.vcx().update(|w, _| w.viewport_size())
     }
 
-    fn keys(&self, keys: &str) {
+    pub(super) fn keys(&self, keys: &str) {
         self.vcx().simulate_keystrokes(keys);
         self.draw();
     }
 
-    fn shown_at(&self, selector: &str) -> Option<Bounds<Pixels>> {
+    pub(super) fn shown_at(&self, selector: &str) -> Option<Bounds<Pixels>> {
         self.vcx().debug_bounds(Box::leak(selector.to_string().into_boxed_str()))
     }
 
     /// The system's point that shows the window's pixel `at`.
-    fn on_screen(&self, at: Point<Pixels>) -> Point<Pixels> {
+    pub(super) fn on_screen(&self, at: Point<Pixels>) -> Point<Pixels> {
         at.map(|l| l * f32::from(self.percent()) / 100.)
     }
 
-    fn mouse_to(&self, at: Point<Pixels>, button: Option<MouseButton>) {
+    pub(super) fn mouse_to(&self, at: Point<Pixels>, button: Option<MouseButton>) {
         self.vcx().simulate_event(MouseMoveEvent { position: at, modifiers: Modifiers::default(), pressed_button: button });
         self.draw();
     }
 
-    fn press_at(&self, at: Point<Pixels>, button: MouseButton) {
+    pub(super) fn press_at(&self, at: Point<Pixels>, button: MouseButton) {
         self.mouse_to(at, None);
         self.vcx().simulate_event(MouseDownEvent { position: at, modifiers: Modifiers::default(), button, click_count: 1, first_mouse: false });
         self.vcx().simulate_event(MouseUpEvent { position: at, modifiers: Modifiers::default(), button, click_count: 1 });
         self.draw();
     }
 
-    fn middle(&self, selector: &str) -> Point<Pixels> {
+    pub(super) fn middle(&self, selector: &str) -> Point<Pixels> {
         self.on_screen(self.shown_at(selector).unwrap_or_else(|| panic!("no {selector}")).center())
     }
 }

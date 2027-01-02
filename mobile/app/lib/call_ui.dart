@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'activities.dart';
 import 'call_tiles.dart';
 import 'call_requests.dart';
+import 'call_route.dart';
 import 'calls.dart';
 import 'copied.dart';
 import 'dms.dart' show PersonAvatar;
@@ -77,7 +78,7 @@ Future<void> joinGroupCall(BuildContext context, GuildStore store, String group,
       speakers: ((ch?['speakers'] as List?) ?? const []).cast<String>(),
       moderator: ch?['stage_moderator'] == true,
       ring: ring);
-  if (!calls.inDirect) showCallScreen(context, store);
+  if (calls.inGroup) showCallScreen(context, store);
   try {
     await done;
   } catch (e) {
@@ -198,34 +199,31 @@ Future<void> joinCallLink(BuildContext context, GuildStore store, String link, S
   try {
     // In a call already, core says why not (a 1:1 call only ringing us
     // doesn't count: it's declined).
-    final busy = calls.busy;
-    final done = calls.joinLink(link, title: title);
-    if (!busy) showCallScreen(context, store);
-    await done;
+    await calls.joinLink(link, title: title, joining: () {
+      if (context.mounted) showCallScreen(context, store);
+    });
   } catch (e) {
     store.showNotice('$e');
   }
 }
 
-bool _screenOpen = false;
+CallRoute? _callRoute;
 
-/// The call screen, over everything (once).
-Future<void> showCallScreen(BuildContext context, GuildStore store) async {
-  if (_screenOpen) return;
-  _screenOpen = true;
-  try {
-    await Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
-      opaque: true,
-      transitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (_, __, ___) => CallScreen(store: store),
-      transitionsBuilder: (_, anim, __, child) => SlideTransition(
-        position: Tween(begin: const Offset(0, 0.08), end: Offset.zero).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
-        child: FadeTransition(opacity: anim, child: child),
-      ),
-    ));
-  } finally {
-    _screenOpen = false;
-  }
+/// The call screen, over everything (once), while there's a call to show or
+/// one that just ended.
+void showCallScreen(BuildContext context, GuildStore store) {
+  final calls = store.calls;
+  if (!calls.showing || (_callRoute?.isActive ?? false)) return;
+  final route = _callRoute = CallRoute(
+    calls: calls,
+    wanted: () => calls.showing,
+    screen: CallScreen(store: store),
+    transitionsBuilder: (_, anim, __, child) => SlideTransition(
+      position: Tween(begin: const Offset(0, 0.08), end: Offset.zero).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut)),
+      child: FadeTransition(opacity: anim, child: child),
+    ),
+  );
+  Navigator.of(context, rootNavigator: true).push(route);
 }
 
 /// A clock that ticks while [on].
@@ -262,7 +260,9 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
 
   /// The reactions and soundboard picker (screenshots open it).
   bool picking = screenshotFlags.remove('call-picker');
-  bool _popped = false;
+
+  /// As it last was with a call: what it fades out as, never as nobody's.
+  Widget _last = const ColoredBox(color: Color(0xFF17181B));
 
   /// The activity tray, and its lists (read when it opened).
   bool showActivities = false;
@@ -326,15 +326,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
   }
 
   void _changed() {
-    if (!mounted) return;
-    if (!calls.showing && !_popped) {
-      _popped = true;
-      // Nothing to show (it ended, or never started): back to the chat.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) Navigator.of(context).maybePop();
-      });
-    }
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   /// In a call we can send video into: connected, and (core says) not a
@@ -363,7 +355,9 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       };
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => calls.showing ? _last = _screen(context) : _last;
+
+  Widget _screen(BuildContext context) {
     final group = calls.group != null;
     final incoming = calls.ringingUs;
     return BehindBars(color: const Color(0xFF17181B), child: Scaffold(
@@ -827,11 +821,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
           label: calls.stage ? Pure.stageWords['leave'] as String : (group ? 'Leave' : 'End'),
           color: Palette.dangerFill,
           onTap: () {
-            if (calls.phase == 'ended') {
-              Navigator.of(context).maybePop();
-            } else {
-              calls.hangup();
-            }
+            // Over already: only its end is still being said.
+            calls.active ? calls.hangup() : Navigator.of(context).maybePop();
           },
         ),
       ];
@@ -847,7 +838,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
           for (final r in quickReactionsOf(store).call)
-            Semantics(button: true, label: Pure.spoken('react_with', r), child: InkResponse(
+            Semantics(button: true, label: Pure.spokenDoes('react_with', r), child: InkResponse(
               radius: 24,
               onTap: () {
                 if (group) {
@@ -1453,27 +1444,29 @@ class SpeakingRing extends StatelessWidget {
       );
 }
 
-bool _ringOpen = false;
+CallRoute? _ringRoute;
 
 /// A Signal group's call ringing us, over everything (once), until it's
-/// answered, turned down or over.
-Future<void> showGroupRing(BuildContext context, GuildStore store) async {
-  if (_ringOpen || store.calls.groupRing == null) return;
-  // Until the screen goes (it may go from under the call screen).
-  _ringOpen = true;
-  await Navigator.of(context, rootNavigator: true).push(PageRouteBuilder<void>(
-    opaque: true,
-    transitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (_, __, ___) => GroupRingScreen(store: store),
+/// answered, turned down or over (here or on another device, cancelled, a
+/// minute gone).
+void showGroupRing(BuildContext context, GuildStore store) {
+  final calls = store.calls;
+  final ring = calls.groupRing;
+  if (ring == null || (_ringRoute?.isActive ?? false)) return;
+  final route = _ringRoute = CallRoute(
+    calls: calls,
+    wanted: () => calls.groupRing?.ring == ring.ring,
+    screen: GroupRingScreen(store: store, ring: ring),
     transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
-  ));
+  );
+  Navigator.of(context, rootNavigator: true).push(route);
 }
 
-/// "{from} is calling {group}": Join or Decline. It goes when the ring
-/// does (answered or declined elsewhere, cancelled, a minute gone).
+/// "{from} is calling {group}": Join or Decline.
 class GroupRingScreen extends StatefulWidget {
-  const GroupRingScreen({super.key, required this.store});
+  const GroupRingScreen({super.key, required this.store, required this.ring});
   final GuildStore store;
+  final GroupRing ring;
   @override
   State<GroupRingScreen> createState() => _GroupRingScreenState();
 }
@@ -1481,28 +1474,24 @@ class GroupRingScreen extends StatefulWidget {
 class _GroupRingScreenState extends State<GroupRingScreen> {
   GuildStore get store => widget.store;
   CallController get calls => store.calls;
-  late final GroupRing? ring = calls.groupRing;
+  GroupRing get ring => widget.ring;
   Map<String, dynamic>? chat;
-  bool _popped = false;
 
   @override
   void initState() {
     super.initState();
     calls.addListener(_changed);
     store.addListener(_answered);
-    final r = ring;
-    if (r != null) {
-      store.channelOfGroup(r.group).then((c) {
-        if (mounted) setState(() => chat = c);
-        _answered();
-      });
-    }
+    store.channelOfGroup(ring.group).then((c) {
+      if (mounted) setState(() => chat = c);
+      _answered();
+    });
   }
 
   /// Answer on the ring's notification (once we know the chat's name).
   void _answered() {
-    if (!store.answerRing || chat == null || !mounted) return;
-    store.answerRing = false;
+    if (store.answerRing != ring.ring || chat == null || !mounted) return;
+    store.answerRing = null;
     _join();
   }
 
@@ -1510,46 +1499,25 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
   void dispose() {
     calls.removeListener(_changed);
     store.removeListener(_answered);
-    _ringOpen = false;
     super.dispose();
   }
 
   void _changed() {
-    if (!mounted) return;
-    if (calls.groupRing?.ring != ring?.ring && !_popped) {
-      _popped = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _close());
-    }
-    setState(() {});
-  }
-
-  /// Gone: popped if it's on top, else (the call screen over it) removed.
-  void _close() {
-    if (!mounted) return;
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive) return;
-    if (route.isCurrent) {
-      Navigator.of(context).pop();
-    } else {
-      Navigator.of(context).removeRoute(route);
-    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _join() async {
-    final r = ring;
-    if (r == null) return;
     final title = chat?['name'] as String? ?? 'Group call';
     final server = chat?['server'] as String?;
     // Joining answers the ring (this screen goes, under the call's).
-    await joinGroupCall(context, store, r.group, title);
+    await joinGroupCall(context, store, ring.group, title);
     // The chat too, for when the call's done.
-    store.openGroup(r.group, server: server);
+    store.openGroup(ring.group, server: server);
   }
 
   @override
   Widget build(BuildContext context) {
-    final r = ring;
-    final from = r == null ? '' : store.nameOf(r.from);
+    final from = store.nameOf(ring.from);
     // Where and who, as the desktop's card and both notifications say it.
     final sid = chat?['server'] as String?;
     final words = Pure.ringWords(
@@ -1578,15 +1546,14 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
                     child: Stack(clipBehavior: Clip.none, children: [
                       CircleAvatar(
                           radius: 64, backgroundColor: Palette.input, child: const Icon(Icons.group_rounded, size: 64, color: Colors.white)),
-                      if (r != null)
-                        Positioned(
-                          right: -4,
-                          bottom: -4,
-                          child: Container(
-                            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFF1E1F25), width: 4)),
-                            child: PersonAvatar(store: store, name: from, seed: r.from, radius: 24),
-                          ),
+                      Positioned(
+                        right: -4,
+                        bottom: -4,
+                        child: Container(
+                          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFF1E1F25), width: 4)),
+                          child: PersonAvatar(store: store, name: from, seed: ring.from, radius: 24),
                         ),
+                      ),
                     ]),
                   ),
                   const SizedBox(height: 22),

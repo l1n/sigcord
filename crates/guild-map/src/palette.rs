@@ -5,6 +5,7 @@
 
 use crate::labels::{CULTURE, FOOD, HEALTH, PARK, SHOP, STREET, TRANSIT};
 use crate::style::{LAND, NIGHT, TEXT, WATER_TEXT};
+use guild_core_base::{lang::Word, word};
 use serde::Serialize;
 
 /// Follows the app's theme: Paper by day, Night on a dark one.
@@ -184,7 +185,7 @@ fn table(m: &Mix, dark: bool) -> Vec<(u32, u32)> {
 #[derive(Clone, Debug, Serialize)]
 pub struct Palette {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: Word,
     /// Light words on dark land (the phone's bars follow).
     pub dark: bool,
     /// The style's RGB and this palette's (none: as styled).
@@ -207,13 +208,13 @@ impl Palette {
 pub fn palettes() -> Vec<Palette> {
     let own = |id, label, dark, m: &Mix| Palette { id, label, dark, colors: table(m, dark) };
     vec![
-        Palette { id: "paper", label: "Paper", dark: false, colors: vec![] },
-        own("harbour", "Harbour", false, &HARBOUR),
-        own("peach", "Peach", false, &PEACH),
-        own("ink", "Ink", false, &INK),
-        Palette { id: "night", label: "Night", dark: true, colors: NIGHT.to_vec() },
-        own("dusk", "Dusk", true, &DUSK),
-        own("deep", "Deep", true, &DEEP),
+        Palette { id: "paper", label: word!("Paper", in "the name of a light look of the map"), dark: false, colors: vec![] },
+        own("harbour", word!("Harbour", in "the name of a light look of the map"), false, &HARBOUR),
+        own("peach", word!("Peach", in "the name of a light look of the map"), false, &PEACH),
+        own("ink", word!("Ink", in "the name of a light look of the map"), false, &INK),
+        Palette { id: "night", label: word!("Night", in "the name of a dark look of the map"), dark: true, colors: NIGHT.to_vec() },
+        own("dusk", word!("Dusk", in "the name of a dark look of the map"), true, &DUSK),
+        own("deep", word!("Deep", in "the name of a dark look of the map"), true, &DEEP),
     ]
 }
 

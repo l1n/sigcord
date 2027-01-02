@@ -6,6 +6,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::WindowExt as _;
 use guild_core::poll_words;
+use guild_core::chat_pages::posts::{self, WORDS as W};
 
 /// Signal's limits, as core checks them (guild_core::limits).
 const MAX_OPTIONS: usize = guild_core::limits::POLL_MAX_OPTIONS;
@@ -108,7 +109,7 @@ impl GuildApp {
                     .font_weight(FontWeight::BOLD)
                     .text_color(t::muted())
                     .child(tw::icon("chart-bar", px(14.)).text_color(t::muted()))
-                    .child("POLL"),
+                    .child(SharedString::from(guild_core::chat_pages::message::WORDS.poll.text().into_owned())),
             )
             .child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&poll.question, px(20.)))
             .child(div().text_xs().text_color(t::muted()).child(SharedString::from(words.hint.clone())))
@@ -201,15 +202,15 @@ impl GuildApp {
                         .justify_end()
                         .gap_2()
                         .pt_3()
-                        .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+                        .child(Button::new("cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
                         .child(Button::new("post").primary().label(SharedString::from(words.send.clone())).on_click(move |_, w, cx| {
                             let (q, opts, multiple) = form2.read_with(cx, |f, cx| f.values(cx));
                             if q.is_empty() {
-                                form2.update(cx, |f, cx| f.fail("Ask a question.", cx));
+                                form2.update(cx, |f, cx| f.fail(W.ask.text(), cx));
                                 return;
                             }
                             if opts.len() < MIN_OPTIONS {
-                                form2.update(cx, |f, cx| f.fail("A poll needs at least two answers.", cx));
+                                form2.update(cx, |f, cx| f.fail(W.two_answers.text(), cx));
                                 return;
                             }
                             app2.update(cx, |a, cx| {
@@ -249,7 +250,7 @@ impl PollForm {
 impl Render for PollForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ent = cx.entity();
-        let label = |text: &'static str| div().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text);
+        let label = |text: &str| div().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text.to_string());
         let n = self.options.len();
         let words = poll_words::form(n, "", "");
         let mut answers = div().flex().flex_col().gap_1p5();
@@ -260,7 +261,7 @@ impl Render for PollForm {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(o).aria_label(format!("Answer {}", i + 1))))
+                    .child(div().flex_1().child(Input::new(o).aria_label(posts::answer(i + 1))))
                     .when(n > MIN_OPTIONS, |d| {
                         d.child(
                             div()
@@ -274,7 +275,7 @@ impl Render for PollForm {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t::hover_strong()))
                                 .child(tw::icon("x", px(16.)).text_color(t::muted()))
-                                .says_tip("Remove answer")
+                                .says_tip(W.remove_answer.text())
                                 .on_click(move |_, _, cx| {
                                     ent.update(cx, |f, cx| {
                                         f.options.remove(i);
@@ -320,9 +321,9 @@ impl Render for PollForm {
             .flex_col()
             .child(div().text_sm().text_color(t::muted()).words(words.note.clone()))
             .children(self.alone.clone().map(|line| div().debug_selector(|| "poll-alone".into()).pt_1().text_sm().text_color(t::text()).words(line)))
-            .child(label("QUESTION"))
-            .child(Input::new(&self.question).aria_label("Question"))
-            .child(label("ANSWERS"))
+            .child(label(&W.question.text()))
+            .child(Input::new(&self.question).aria_label(W.question_box.text()))
+            .child(label(&W.answers.text()))
             .child(answers)
             .child(div().pt_1().text_xs().text_color(t::faint()).words(words.count.clone()))
             .child(div().pt_3().child(Checkbox::new("poll-multiple").label(SharedString::from(words.multiple.clone())).checked(self.multiple).on_click(move |v, _, cx| {

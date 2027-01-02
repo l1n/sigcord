@@ -10,7 +10,9 @@ use guild_core::photo_quality::{self, Quality};
 #[derive(Default)]
 pub(super) struct Downloads {
     /// What core said of each file drawn, until something changes.
-    comes: HashMap<String, bool>,
+    pub(super) comes: HashMap<String, bool>,
+    /// And of those Signal has deleted (files_again.rs).
+    pub(super) gone: HashMap<String, Option<guild_core::files_again::AgainView>>,
     /// Asked for here: fetched whatever the settings say.
     asked: HashSet<String>,
     /// Fetched before they were drawn ([`GuildApp::fetch_unseen`]).
@@ -73,7 +75,8 @@ impl GuildApp {
             if m.deleted || m.view_once || self.flagged_hidden(m) {
                 continue;
             }
-            for a in &m.attachments {
+            let in_card = m.card_video.iter().filter(|v| v.sending.is_none()).flat_map(|v| &v.attachments);
+            for a in m.attachments.iter().chain(in_card) {
                 if !self.comes(a) {
                     continue;
                 }
@@ -111,6 +114,7 @@ impl GuildApp {
         for id in ids {
             self.downloads.asked.remove(id);
             self.downloads.fetched.remove(id);
+            self.downloads.gone.remove(id);
             if let Some(Loaded::Image(p, _)) = self.attachments.remove(id) {
                 pictures::forget(&p, cx);
             }
@@ -120,17 +124,9 @@ impl GuildApp {
         self.downloads_changed(cx);
     }
 
-    /// `a` in a message, if it waits to be asked for: its size and a button,
-    /// where it'll be (a picture, a GIF, a video) or beside its name (a
-    /// voice message). A plain file's own card has both already.
-    pub(super) fn waiting_file(&mut self, id: usize, a: &Attachment, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let kind = guild_core::media::kind(a);
-        if self.comes(a) || kind == Kind::File {
-            return None;
-        }
-        let max = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
-        let src = AttSrc::Remote(a.clone());
-        let button = div()
+    /// "Download · 2.5 MB": a click lets `a` be fetched.
+    pub(super) fn download_button(&mut self, id: usize, a: &Attachment, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
             .id(("att-download", id))
             .debug_selector(|| "att-download".into())
             .h(px(32.))
@@ -151,13 +147,26 @@ impl GuildApp {
             .child(SharedString::from(guild_core::auto_download::download_label(a.size)))
             .says(guild_core::auto_download::download_label(a.size))
             .on_click({
-                let src = src.clone();
+                let src = AttSrc::Remote(a.clone());
                 cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.ask_for(&src);
                     cx.notify();
                 })
-            });
+            })
+    }
+
+    /// `a` in a message, if it waits to be asked for: its size and a button,
+    /// where it'll be (a picture, a GIF, a video) or beside its name (a
+    /// voice message). A plain file's own card has both already.
+    pub(super) fn waiting_file(&mut self, id: usize, a: &Attachment, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let kind = guild_core::media::kind(a);
+        if self.comes(a) || kind == Kind::File {
+            return None;
+        }
+        let max = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
+        let src = AttSrc::Remote(a.clone());
+        let button = self.download_button(id, a, cx);
         if kind == Kind::Voice {
             return Some(
                 div()
@@ -213,7 +222,7 @@ impl GuildApp {
     pub(super) fn quality_row(&mut self, at: paste::Stage, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picked = picked_quality(self.staged(at)).unwrap_or_else(|| self.client.photo_quality());
         let choice = guild_core::data_settings::quality_choice(&staged_files(self.staged(at)), picked)?;
-        let mut row = div().px_3().pb_2().flex().items_center().gap_2().child(tw::icon("image", px(14.)).text_color(t::muted())).child(div().text_sm().text_color(t::text()).words(photo_quality::CHOICE));
+        let mut row = div().px_3().pb_2().flex().items_center().gap_2().child(tw::icon("image", px(14.)).text_color(t::muted())).child(div().text_sm().text_color(t::text()).words(photo_quality::CHOICE.text()));
         for (q, c) in Quality::ALL.into_iter().zip(choice.choices) {
             row = row.child(
                 div()

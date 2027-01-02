@@ -38,13 +38,13 @@ pub(super) fn until_drawn(s: &Sweep, selector: &'static str, drawn: bool) {
 }
 
 /// The demo with a data folder of its own, so files are kept.
-struct Kept {
-    s: Sweep,
-    dir: PathBuf,
+pub(super) struct Kept {
+    pub(super) s: Sweep,
+    pub(super) dir: PathBuf,
 }
 
 impl Kept {
-    fn new(cx: &mut TestAppContext, name: &str) -> Kept {
+    pub(super) fn new(cx: &mut TestAppContext, name: &str) -> Kept {
         let dir = std::env::temp_dir().join(format!("sigcord-data-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = Sweep::new(cx);
@@ -83,6 +83,111 @@ fn a_file_that_waits_is_fetched_by_its_button(cx: &mut TestAppContext) {
     click(s, "att-download");
     s.until("it's drawn", |x| matches!(x.attachments.get(&a.id), Some(Loaded::Image(..))));
     until_drawn(s, "att-download", false);
+}
+
+/// A photo that Signal has deleted (docs/design/files-again.md): its box
+/// has the photo's height from the start, says that members are asked and
+/// then that nobody has it, and its button asks our phone, which sends it.
+#[gpui_kit::test]
+fn a_deleted_photo_is_asked_for_and_comes(cx: &mut TestAppContext) {
+    use guild_core::backend::{PhoneAnswer, PhoneFile};
+    let mut k = Kept::new(cx, "gone");
+    k.s.open(Scene::General);
+    let you = &k.s.demo.you;
+    you.set_file_limits(guild_core::files_again::Limits { gather: 1, between: 1, nobody: 3_000, ..Default::default() });
+    let (s, size, net) = (&k.s, (1600, 1200), &k.s.demo.network);
+    let photo = guild_core::demo::photos::jpegs_of(1, size).remove(0);
+    let g = s.cx.read(|cx| s.app().read(cx).selected_gid()).unwrap();
+    let (ada, at) = (&s.demo.bots[0], guild_core::ids::now_ms());
+    let a = Attachment { width: size.0, height: size.1, ..net.put_attachment(vec![0; 64], "image/jpeg") };
+    net.post_deleted(&ada.me(), &g, at, "the view", a.clone());
+    until_drawn(s, "att-gone", true);
+    // The chat opens at its NEW line if the demo's messages came in time to
+    // be unread, and the photo is below what's seen then.
+    let target = MessageRef { group: g, author: ada.me(), sent_at: at };
+    s.update(|a, _, cx| {
+        assert!(a.reveal(&target));
+        cx.notify();
+    });
+    s.draw();
+    let tall = || f32::from(s.vcx().debug_bounds("att-gone").unwrap().size.height);
+    let (_, h) = media::fit((a.width, a.height), THUMB_MAX);
+    assert!((tall() - h).abs() < 1., "{} and not {h}: it would jump", tall());
+    until_drawn(s, "att-ask", true);
+    assert!((tall() - h).abs() < 1., "nor with its button: {} and not {h}", tall());
+    click(s, "att-ask");
+    // There's no more to press while it's being asked for.
+    until_drawn(s, "att-ask", false);
+    assert!((tall() - h).abs() < 1., "{} and not {h}", tall());
+    wait(s, "our phone is asked", || net.phone_asked() == [(you.me(), target.clone())]);
+    let up = net.put_attachment(photo, "image/jpeg");
+    net.phone_says(&you.me(), &target, PhoneAnswer::Files(vec![PhoneFile::At(up.id)]));
+    s.until("it's drawn", |x| matches!(x.attachments.get(&a.id), Some(Loaded::Image(..))));
+    until_drawn(s, "att-gone", false);
+}
+
+/// A chat as narrow as it's made (app/narrow.rs): what a deleted file says
+/// and its button stay whole in it.
+#[gpui_kit::test]
+fn a_deleted_files_button_is_whole_in_a_narrow_chat(cx: &mut TestAppContext) {
+    let mut k = Kept::new(cx, "gone-narrow");
+    k.s.open(Scene::General);
+    let (s, net) = (&k.s, &k.s.demo.network);
+    s.demo.you.set_file_limits(guild_core::files_again::Limits { gather: 1, between: 1, nobody: 1_000, ..Default::default() });
+    let g = s.see(|a| a.selected_gid()).unwrap();
+    let (ada, at) = (&s.demo.bots[0], guild_core::ids::now_ms());
+    net.post_deleted(&ada.me(), &g, at, "the list", net.put_attachment(vec![0; 64], "application/pdf"));
+    // The rail, the channels at their least, and the chat at its own.
+    let wide = 72. + 200. + 440.;
+    s.vcx().simulate_resize(size(px(wide), px(840.)));
+    s.draw();
+    until_drawn(s, "att-gone", true);
+    s.update(|a, _, cx| {
+        assert!(a.reveal(&MessageRef { group: g, author: ada.me(), sent_at: at }));
+        cx.notify();
+    });
+    until_drawn(s, "att-ask", true);
+    for part in ["att-gone", "att-ask"] {
+        let right = f32::from(s.vcx().debug_bounds(part).unwrap().right());
+        assert!(right <= wide, "{part} ends at {right}, in a window {wide} wide");
+    }
+}
+
+/// The same of a file that's here, and of one in a thread made as narrow.
+#[gpui_kit::test]
+fn a_files_button_is_whole_in_a_narrow_chat_and_thread(cx: &mut TestAppContext) {
+    use guild_core::pane_width::Pane;
+    let mut k = Kept::new(cx, "narrow");
+    k.s.open(Scene::General);
+    let (s, ada) = (&k.s, &k.s.demo.bots[0]);
+    let g = s.see(|a| a.selected_gid()).unwrap();
+    let file = k.dir.join("notes.pdf");
+    std::fs::write(&file, vec![7; 4_000]).unwrap();
+    let at = s.runtime.block_on(ada.send_attachment(&g, file.to_str().unwrap(), "the notes")).unwrap();
+    s.until("it comes", |a| a.messages.iter().any(|m| m.sent_at == at));
+    let root = MessageRef { group: g, author: ada.me(), sent_at: at };
+    let whole = |selector: &'static str, to: f32| {
+        until_drawn(s, selector, true);
+        let right = f32::from(s.vcx().debug_bounds(selector).unwrap().right());
+        assert!(right <= to, "{selector} ends at {right}, in a window {to} wide");
+    };
+    let id = s.runtime.block_on(s.demo.you.create_thread(&root, "Notes")).unwrap();
+    s.update(|a, w, cx| a.open_thread(id, w, cx));
+    s.until("the thread", |a| a.thread.as_ref().is_some_and(|t| !t.messages.is_empty()));
+    s.draw();
+    s.pull(Pane::Thread, 900.);
+    assert_eq!(s.see(|a| a.pane_width(Pane::Thread)), 360.);
+    whole("att-save-thread-notes.pdf", WINDOW.0);
+    s.update(|a, _, cx| a.close_thread(cx));
+
+    let wide = 72. + 200. + 440.;
+    s.vcx().simulate_resize(size(px(wide), px(840.)));
+    s.draw();
+    s.update(|a, _, cx| {
+        assert!(a.reveal(&root));
+        cx.notify();
+    });
+    whole("att-save-notes.pdf", wide);
 }
 
 #[gpui_kit::test]
@@ -137,6 +242,11 @@ fn the_settings_are_cores(cx: &mut TestAppContext) {
     };
     down("auto-download-Videos");
     assert!(!s.demo.you.data_settings().auto_download.on(Default::default()).contains(&Media::Videos));
+    for (selector, on) in [("data-FetchNew", (false, true)), ("data-ShareFiles", (false, false)), ("data-FetchNew", (true, false))] {
+        down(selector);
+        let d = s.demo.you.data_settings();
+        assert_eq!((d.fetch_new, d.share_files), on, "{selector}");
+    }
     down("photo-quality-1");
     assert_eq!(s.demo.you.photo_quality(), Quality::High);
     // A limit that deletes is asked about first.

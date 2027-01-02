@@ -28,8 +28,14 @@ pub use art::{Mask, Source};
 pub const MODEL_FILE: &str = "silueta.onnx";
 pub use drafts::Drafts;
 
+const NEEDS_EMOJI: Word = word!("Needs an emoji", in "a sticker in a pack that's being made: nobody has picked its emoji");
+/// Remove background doesn't take an animation.
+const STILLS_ONLY: Word = word!("Background removal works on still pictures.");
+
 use crate::ids::PackRef;
 use crate::my_profile::{ProfileError, SquareCrop};
+use crate::lang::Word;
+use crate::{lang, tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -156,58 +162,71 @@ pub enum Change {
     Remove { sticker: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MakerError {
-    #[error("That picture isn't a JPEG, PNG, WebP or GIF.")]
     NotPicture,
-    #[error("That picture is too big: pick one under 40 MB.")]
     TooBigToRead,
-    #[error("Couldn't read that picture: {0}")]
     Unreadable(String),
-    #[error("That animation has too many frames to read.")]
     TooManyFrames,
-    #[error("The cut-out didn't fit the picture. Try again.")]
     BadMask,
-    #[error("Background removal works on still pictures.")]
     Animated,
-    #[error("Remove the background first.")]
     NoMask,
-    #[error("That sticker is over Signal's 300 KB.")]
     TooBig,
-    #[error("That animation won't fit in Signal's 300 KB, even made small. Try a shorter one.")]
     AnimationTooBig,
-    #[error("Signal's animated stickers are APNG, not animated WebP.")]
     AnimatedWebp,
-    #[error("A sticker must be a PNG, APNG or WebP.")]
     NotStickerFormat,
-    #[error("A sticker must be square.")]
     NotSquare,
-    #[error("A sticker must be 10 to 512 pixels wide.")]
     WrongSize,
-    #[error("An animated sticker must loop forever.")]
     MustLoop,
-    #[error("“{0}” isn't an emoji.")]
     NotEmoji(String),
-    #[error("A sticker can have at most {EMOJI_MAX} emoji.")]
     TooManyEmoji,
-    #[error("Signal allows at most {MAX_STICKERS} stickers in a pack.")]
     Full,
-    #[error("That pack draft is gone.")]
     NoDraft,
-    #[error("That sticker is gone from the draft.")]
     NoSticker,
-    #[error("This pack is published: Signal's packs can't change.")]
     Locked,
-    #[error("Publish the pack first.")]
     NotPublished,
     /// What stops publishing, the first of [`Draft::problems`].
-    #[error("{0}")]
     NotReady(String),
-    #[error("Couldn't keep the draft: {0}")]
     Io(String),
     /// The background remover's trouble, in words.
-    #[error("{0}")]
     Cutout(String),
+}
+
+/// For the person making the pack, in their language.
+impl std::fmt::Display for MakerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            MakerError::NotPicture => tr!("That picture isn't a JPEG, PNG, WebP or GIF."),
+            MakerError::TooBigToRead => tr!("That picture is too big: pick one under 40 MB."),
+            MakerError::Unreadable(why) => return f.write_str(&lang::because(tr!("Couldn't read that picture"), why)),
+            MakerError::TooManyFrames => tr!("That animation has too many frames to read."),
+            MakerError::BadMask => tr!("The cut-out didn't fit the picture. Try again.", in "a sticker's picture, with its background removed"),
+            MakerError::Animated => STILLS_ONLY.text(),
+            MakerError::NoMask => tr!("Remove the background first."),
+            MakerError::TooBig => tr!("That sticker is over Signal's 300 KB."),
+            MakerError::AnimationTooBig => tr!("That animation won't fit in Signal's 300 KB, even made small. Try a shorter one."),
+            MakerError::AnimatedWebp => tr!("Signal's animated stickers are APNG, not animated WebP."),
+            MakerError::NotStickerFormat => tr!("A sticker must be a PNG, APNG or WebP."),
+            MakerError::NotSquare => tr!("A sticker must be square."),
+            MakerError::WrongSize => tr!("A sticker must be 10 to 512 pixels wide."),
+            MakerError::MustLoop => tr!("An animated sticker must loop forever."),
+            MakerError::NotEmoji(typed) => return f.write_str(&tr!("“{typed}” isn't an emoji.")),
+            MakerError::TooManyEmoji => return f.write_str(&tr_n!(most = EMOJI_MAX, "A sticker can have at most {most} emoji.")),
+            MakerError::Full => return f.write_str(&too_many()),
+            MakerError::NoDraft => tr!("That pack draft is gone.", in "a sticker pack that was being made"),
+            MakerError::NoSticker => tr!("That sticker is gone from the draft.", in "a sticker pack that's being made"),
+            MakerError::Locked => tr!("This pack is published: Signal's packs can't change.", in "a sticker pack"),
+            MakerError::NotPublished => tr!("Publish the pack first.", in "a sticker pack"),
+            MakerError::Io(why) => return f.write_str(&lang::because(tr!("Couldn't keep the draft", in "a sticker pack that's being made"), why)),
+            MakerError::NotReady(words) | MakerError::Cutout(words) => words,
+        })
+    }
+}
+
+impl std::error::Error for MakerError {}
+
+fn too_many() -> String {
+    tr_n!(most = MAX_STICKERS, "Signal allows at most {most} stickers in a pack.")
 }
 
 impl From<ProfileError> for MakerError {
@@ -223,7 +242,7 @@ impl From<ProfileError> for MakerError {
 
 impl From<MakerError> for crate::client_error::ClientError {
     fn from(e: MakerError) -> crate::client_error::ClientError {
-        crate::client_error::ClientError::Invalid(e.to_string())
+        crate::client_error::ClientError::said(|| e.to_string())
     }
 }
 
@@ -243,13 +262,14 @@ pub enum Problem {
 impl Problem {
     pub fn text(&self) -> String {
         match self {
-            Problem::NoTitle => "Give the pack a title.".into(),
-            Problem::TitleTooLong => format!("The title is too long: at most {TITLE_MAX} characters."),
-            Problem::NoAuthor => "Add an author: Signal shows it under the title.".into(),
-            Problem::AuthorTooLong => format!("The author is too long: at most {AUTHOR_MAX} characters."),
-            Problem::NoStickers => "Add at least one sticker.".into(),
-            Problem::TooMany => format!("Signal allows at most {MAX_STICKERS} stickers in a pack."),
-            Problem::NeedsEmoji(n) => format!("Sticker {n} needs an emoji."),
+            Problem::NoTitle => tr!("Give the pack a title.", in "a sticker pack").into(),
+            Problem::TitleTooLong => tr_n!(most = TITLE_MAX, "The title is too long: at most {most} characters.", in "a sticker pack's"),
+            Problem::NoAuthor => tr!("Add an author: Signal shows it under the title.", in "to a sticker pack").into(),
+            Problem::AuthorTooLong => tr_n!(most = AUTHOR_MAX, "The author is too long: at most {most} characters.", in "the name of who made a sticker pack"),
+            Problem::NoStickers => tr!("Add at least one sticker.").into(),
+            Problem::TooMany => too_many(),
+            // For translators: {number} is its place in the pack: the 3rd is "Sticker 3".
+            Problem::NeedsEmoji(n) => tr!("Sticker {number} needs an emoji.", number = n),
         }
     }
 }
@@ -419,16 +439,18 @@ impl Draft {
             can_add: !locked && n < MAX_STICKERS,
             can_publish: !locked && problems.is_empty(),
             problems: if locked { vec![] } else { problems },
-            publish_label: "Publish to Signal".into(),
+            publish_label: tr!("Publish to Signal", in "a button: uploads the sticker pack").into(),
             published: self.published.as_ref().map(|p| PublishedView {
                 link: p.pack.signal_art_url(),
                 pack: p.pack.clone(),
                 title: p.title.clone(),
-                note: "Published and added to your stickers. Anyone with this link can add the pack to their Signal.".into(),
+                note: tr!("Published and added to your stickers. Anyone with this link can add the pack to their Signal.").into(),
             }),
             locked,
-            rules: format!(
-                "Signal's rules: up to {MAX_STICKERS} stickers, each with an emoji. Pictures are made {SIZE} × {SIZE} and kept under 300 KB; a published pack can't change."
+            rules: tr_n!(
+                most = MAX_STICKERS,
+                "Signal's rules: up to {most} stickers, each with an emoji. Pictures are made {side} × {side} and kept under 300 KB; a published pack can't change.",
+                side = SIZE
             ),
             title_max: TITLE_MAX,
             author_max: AUTHOR_MAX,
@@ -439,12 +461,11 @@ impl Draft {
 
     /// A line in the list of drafts.
     pub fn summary(&self) -> DraftSummary {
-        let n = self.stickers.len();
-        let count = if n == 1 { "1 sticker".to_string() } else { format!("{n} stickers") };
+        let state = if self.published.is_some() { tr!("published", in "a sticker pack of yours, after how many stickers it has") } else { tr!("draft", in "a sticker pack of yours that isn't published, after how many stickers it has") };
         DraftSummary {
             id: self.id.clone(),
             heading: heading(&self.title),
-            line: if self.published.is_some() { format!("{count} · published") } else { format!("{count} · draft") },
+            line: lang::facts([tr_n!(n = self.stickers.len(), "1 sticker", "{n} stickers"), state.into()]),
             cover: self.cover_id().map(str::to_string),
             published: self.published.is_some(),
             updated_ms: self.updated_ms,
@@ -455,11 +476,10 @@ impl Draft {
     /// Delete's question: the draft goes from this device; a published
     /// pack stays on Signal for anyone with its link.
     fn delete_confirm(&self) -> crate::confirm::Confirm {
-        let mut body = format!("Are you sure you want to delete {}? Its pictures and choices are deleted from this device.", heading(&self.title));
-        if self.published.is_some() {
-            body.push_str(" The pack stays on Signal: people with its link can still add it.");
-        }
-        crate::confirm::Confirm { title: "Delete Sticker Pack".into(), body, action: "Delete".into(), danger: true, reason: None }
+        let sure = tr!("Are you sure you want to delete {pack}? Its pictures and choices are deleted from this device.", pack = heading(&self.title));
+        let stays = if self.published.is_some() { tr!("The pack stays on Signal: people with its link can still add it.") } else { "" };
+        let body = lang::sentences([sure.as_str(), stays]);
+        crate::confirm::Confirm { title: tr!("Delete Sticker Pack", in "the heading of a question").into(), body, action: crate::asks::DELETE.text().into(), danger: true, reason: None }
     }
 }
 
@@ -476,13 +496,13 @@ fn cut(s: &mut DraftSticker, on: bool) {
 
 fn heading(title: &str) -> String {
     match title.trim() {
-        "" => "Untitled pack".into(),
+        "" => tr!("Untitled pack", in "a sticker pack that's being made, and has no title yet").into(),
         t => t.into(),
     }
 }
 
 fn count_line(n: usize) -> String {
-    format!("{n} of {MAX_STICKERS} stickers")
+    tr_n!(most = MAX_STICKERS, "{n} of {most} stickers", in "how many a sticker pack has, and how many it may have")
 }
 
 fn sticker_view(s: &DraftSticker, i: usize, n: usize, cover: bool, locked: bool) -> StickerView {
@@ -506,17 +526,23 @@ fn sticker_view(s: &DraftSticker, i: usize, n: usize, cover: bool, locked: bool)
             can: can_cut,
             on: s.edit.cutout,
             kept: s.has_mask,
-            label: if s.edit.cutout { "Undo remove background".into() } else { "Remove background".into() },
-            note: s.animated.then(|| "Background removal works on still pictures.".into()),
+            label: if s.edit.cutout { tr!("Undo remove background", in "a button: a sticker's picture has its background again") } else { tr!("Remove background", in "a button: cuts out what a sticker's picture is of") }.into(),
+            note: s.animated.then(|| STILLS_ONLY.text().into()),
         },
         frames: vec![
-            choice("whole", "Whole picture", true),
-            choice("square", "Crop square", true),
-            choice("subject", "Fit the cut-out", s.edit.cutout),
+            choice("whole", tr!("Whole picture", in "how a picture fills its sticker"), true),
+            choice("square", tr!("Crop square", in "how a picture fills its sticker: a square of it"), true),
+            choice("subject", tr!("Fit the cut-out", in "how a picture fills its sticker: what's left once the background is removed, as large as it goes"), s.edit.cutout),
         ],
-        padding_label: format!("Space around: {}%", (s.edit.padding * 100.0).round() as u32),
-        outline_label: "White outline".into(),
-        problem: s.emoji.is_empty().then(|| "Needs an emoji".into()),
+        padding_label: tr!("Space around: {percent}%", in "round a sticker's picture", percent = (s.edit.padding * 100.0).round() as u32),
+        outline_label: tr!("White outline", in "a switch: a white line round what a sticker shows").into(),
+        spoken: lang::said([
+            tr!("Sticker {number}", in "one of a pack that's being made", number = i + 1),
+            s.emoji.join(" "),
+            if cover { tr!("cover", in "what a screen reader says of a sticker: it stands for its pack").into() } else { String::new() },
+            if s.emoji.is_empty() { NEEDS_EMOJI.to_string() } else { String::new() },
+        ]),
+        problem: s.emoji.is_empty().then(|| NEEDS_EMOJI.to_string()),
         can_move_up: !locked && i > 0,
         can_move_down: !locked && i + 1 < n,
     }
@@ -594,37 +620,37 @@ impl Labels {
     fn new() -> Self {
         let s = |t: &str| t.to_string();
         Labels {
-            title: s("Title"),
-            title_hint: s("Name your pack"),
-            author: s("Author"),
-            add: s("Add pictures"),
-            empty: s("Add pictures to make stickers: photos, drawings, GIFs or animated PNGs."),
-            pick_one: s("Choose a sticker to edit it."),
-            emoji: s("Emoji"),
-            add_emoji: s("Add emoji"),
-            frame: s("Frame"),
-            zoom: s("Zoom"),
-            across: s("Left ↔ right"),
-            down: s("Up ↕ down"),
-            cover: s("Cover"),
-            set_cover: s("Make it the cover"),
-            earlier: s("Move earlier"),
-            later: s("Move later"),
-            remove: s("Remove sticker"),
-            light: s("On light"),
-            dark: s("On dark"),
-            publishing: s("Publishing…"),
-            copy_link: s("Copy link"),
-            copied: s("Link copied."),
-            view_pack: s("View pack"),
-            servers: s("Add it to a server's stickers"),
-            delete: s("Delete"),
-            adding: s("Adding pictures…"),
+            title: s(tr!("Title", in "over the box for a sticker pack's name")),
+            title_hint: s(tr!("Name your pack", in "in the empty box for a sticker pack's name")),
+            author: s(tr!("Author", in "over the box for who made a sticker pack")),
+            add: s(tr!("Add pictures", in "a button: each becomes a sticker")),
+            empty: s(tr!("Add pictures to make stickers: photos, drawings, GIFs or animated PNGs.")),
+            pick_one: s(tr!("Choose a sticker to edit it.")),
+            emoji: s(tr!("Emoji", in "over the emoji a sticker stands for")),
+            add_emoji: s(tr!("Add emoji", in "a button: another that a sticker stands for")),
+            frame: s(tr!("Frame", in "over the choices of how a picture fills its sticker")),
+            zoom: s(tr!("Zoom", in "a slider: how large the picture is in its sticker")),
+            across: s(tr!("Left ↔ right", in "a slider: where in the picture a sticker's square is")),
+            down: s(tr!("Up ↕ down", in "a slider: where in the picture a sticker's square is")),
+            cover: s(tr!("Cover", in "on a sticker: it stands for its pack")),
+            set_cover: s(tr!("Make it the cover", in "a button: this sticker stands for its pack")),
+            earlier: s(tr!("Move earlier", in "a button: a sticker, one place towards the first of its pack")),
+            later: s(tr!("Move later", in "a button: a sticker, one place towards the last of its pack")),
+            remove: s(tr!("Remove sticker", in "a button: takes it out of the pack that's being made")),
+            light: s(tr!("On light", in "under a sticker as it looks on a light background")),
+            dark: s(tr!("On dark", in "under a sticker as it looks on a dark background")),
+            publishing: s(tr!("Publishing…", in "a sticker pack is being uploaded")),
+            copy_link: s(tr!("Copy link", in "a button: a sticker pack's link")),
+            copied: s(tr!("Link copied.")),
+            view_pack: s(tr!("View pack", in "a button: shows the sticker pack that was published")),
+            servers: s(tr!("Add it to a server's stickers", in "a heading over servers: where to add the sticker pack")),
+            delete: crate::asks::DELETE.to_string(),
+            adding: s(tr!("Adding pictures…")),
             // A picture takes 1-2 s on a Mac and 2-6 s on a phone: long
             // enough that it has to say it's still working.
-            cutout_loading: s("Getting the background remover ready: the first time takes a few seconds…"),
-            cutout_working: s("Removing the background: this takes a few seconds…"),
-            cutout_missing: s("The background remover is missing from this copy of the app."),
+            cutout_loading: s(tr!("Getting the background remover ready: the first time takes a few seconds…")),
+            cutout_working: s(tr!("Removing the background: this takes a few seconds…")),
+            cutout_missing: s(tr!("The background remover is missing from this copy of the app.")),
         }
     }
 }
@@ -644,10 +670,10 @@ pub struct DraftList {
 impl DraftList {
     pub fn new(drafts: Vec<DraftSummary>) -> Self {
         DraftList {
-            heading: "Create sticker pack".into(),
-            note: "Packs you make here are published to Signal: anyone with the link can add them, in Signal or here.".into(),
-            new_label: "New pack".into(),
-            empty: "No packs yet.".into(),
+            heading: tr!("Create sticker pack", in "a heading").into(),
+            note: tr!("Packs you make here are published to Signal: anyone with the link can add them, in Signal or here.").into(),
+            new_label: tr!("New pack", in "a button: begins a sticker pack").into(),
+            empty: tr!("No packs yet.", in "a list of the sticker packs you've made").into(),
             drafts,
             model_file: MODEL_FILE.into(),
         }
@@ -670,6 +696,9 @@ pub struct StickerView {
     pub frames: Vec<FrameChoice>,
     pub padding_label: String,
     pub outline_label: String,
+    /// How a screen reader says it: "Sticker 3, 🎉, cover".
+    #[serde(default)]
+    pub spoken: String,
     /// What it still needs ("Needs an emoji").
     pub problem: Option<String>,
     pub can_move_up: bool,
@@ -737,7 +766,7 @@ pub struct PackServer {
 
 impl PackServer {
     pub fn new(id: String, name: String, has_it: bool) -> Self {
-        let label = if has_it { format!("In {name}") } else { format!("Add to {name}") };
+        let label = if has_it { tr!("In {server}", in "a server whose stickers have this pack already", server = name) } else { crate::views::sticker_pack::add_to(&name) };
         PackServer { id, name, has_it, label }
     }
 }

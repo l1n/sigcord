@@ -58,7 +58,7 @@ fn the_demos_own_line_fits_the_user_panel(cx: &mut TestAppContext) {
     let mut s = Sweep::new(cx);
     s.open(Scene::General);
     let line = s.demo.you.my_presence_view().line;
-    assert_eq!(line, guild_core::presence::DEMO_LINE);
+    assert_eq!(line, guild_core::presence::DEMO_LINE.text());
     let room = s.vcx().debug_bounds("self-line").expect("the line under our name").size.width;
     let words = s.vcx().update(|w, _| {
         let run = w.text_style().to_run(line.len());

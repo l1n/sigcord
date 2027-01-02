@@ -508,7 +508,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(t::hover_strong()))
                             .child(tw::emoji(&e, px(28.)))
-                            .says(guild_core::spoken::words().react_with.replace("{}", &e))
+                            .says(guild_core::spoken::does(guild_core::spoken::Does::ReactWith, &e))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.call.state.live.is_some() {
                                     this.react_in_call(&e, cx)
@@ -528,7 +528,9 @@ impl GuildApp {
                         div()
                             .id(("call-sound", i))
                             .w(px(144.))
-                            .h(px(36.))
+                            // A longer language's name wraps in it.
+                            .min_h(px(36.))
+                            .py_1()
                             .px_2()
                             .rounded(px(6.))
                             .bg(t::hover_strong())
@@ -538,8 +540,8 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|st| st.bg(t::selected()))
                             .child(tw::emoji(e, px(20.)))
-                            .child(div().text_sm().text_color(t::text_strong()).child(s.name))
-                            .says(s.name)
+                            .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(s.name.text()))
+                            .says(s.name.text())
                             .on_click(cx.listener(move |this, _, _, cx| this.react_in_call(e, cx))),
                     );
                 }
@@ -603,7 +605,7 @@ impl GuildApp {
                                     .flex_1()
                                     .min_w(px(0.))
                                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&a.name, px(14.))))
-                                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("{} · {}", a.app, a.host), px(13.)))),
+                                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&guild_core::lang::facts([&a.app, &a.host]), px(13.)))),
                             )
                             .says_tip(a.url.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.start_activity(bot.clone(), name.clone(), true, cx))),
@@ -615,12 +617,6 @@ impl GuildApp {
         div().absolute().bottom(px(CONTROLS_H - 4.)).left_0().right_0().flex().justify_center().child(body).into_any_element()
     }
 
-    /// The width the chat column has.
-    fn chat_width(&self, window: &Window, full: bool) -> f32 {
-        let right = if !full && self.selected_server != HOME { 240. } else { 0. };
-        (f32::from(title_bar::room(window).size.width) - self.left_width() - right).max(320.)
-    }
-
     /// The main area's call view: a voice channel's or a call link's.
     pub(super) fn render_call_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.call.state.live.as_ref() else { return div().into_any_element() };
@@ -629,7 +625,7 @@ impl GuildApp {
         let connecting = !matches!(l.phase, GroupCallPhase::Joined);
         let link = self.call.links.get(&g).map(|i| i.link.clone());
         let (name, _, _) = self.call_place(&g);
-        let w = self.chat_width(window, true);
+        let w = self.width_there().max(320.);
         let h = f32::from(title_bar::room(window).size.height);
         let stage_kind = self.stage_kind(&g);
         let header = div()
@@ -707,8 +703,8 @@ impl GuildApp {
 
     /// At the top of a chat: a 1:1 call with video, or the group chat's
     /// call when we're in it.
-    pub(super) fn render_call_top(&mut self, ch: &ChannelView, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let w = self.chat_width(window, false);
+    pub(super) fn render_call_top(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let w = self.width_there().max(320.);
         if ch.kind == "dm" {
             let l = self.call.state.direct.live.as_ref().filter(|l| l.connected_at.is_some())?;
             if dm::dm_peer(&ch.group).as_ref() != Some(&l.peer) || !(l.remote_video || self.call.local.is_some()) {

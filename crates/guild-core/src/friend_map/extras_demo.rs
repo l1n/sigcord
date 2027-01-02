@@ -1,5 +1,7 @@
 //! The demo's past, for what's around the map: months of walks and trips,
 //! days with Ada and Grace, and what they're listening to. All made up.
+//!
+//! Not translated: the demo's own.
 
 use super::listening::Playing;
 use super::{footprint, Fix, FriendMap};

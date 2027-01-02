@@ -9,12 +9,13 @@ use gpui_kit::component::WindowExt as _;
 use guild_core::emoji::{catalog, category_name, CatalogEntry, CATEGORIES};
 use guild_core::emoji_use::{QuickSource, RecentEmoji};
 use std::sync::LazyLock;
+use guild_core::chat_pages::emoji::{self, WORDS as W};
 
 impl GuildApp {
     /// The hover bar's quick reactions, before Add Reaction, as Signal's
     /// row of six: a click puts one on, or takes ours back.
     pub(super) fn quick_bar(&mut self, ix: usize, mref: &MessageRef, m: &MessageView, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let words = guild_core::spoken::words();
+        use guild_core::spoken::{does, Does};
         let mut bar: Vec<AnyElement> = self
             .client
             .quick_reactions()
@@ -35,7 +36,7 @@ impl GuildApp {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::emoji(&e, px(18.)))
                     .tooltip_text(tip)
-                    .says(if mine { words.take_back } else { words.react_with }.replace("{}", &e))
+                    .says(does(if mine { Does::TakeBack } else { Does::ReactWith }, &e))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_reaction(target.clone(), emoji.clone(), !mine, cx)))
                     .into_any_element()
             })
@@ -72,7 +73,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("pencil", px(18.)).text_color(t::muted()))
-            .says_tip("Customize Reactions")
+            .says_tip(W.customize.text())
             .on_click(cx.listener(|this, _, w, cx| this.open_customize_reactions(w, cx)))
             .into_any_element()
     }
@@ -88,29 +89,29 @@ impl GuildApp {
         window.open_dialog(cx, move |d, _, _| {
             let (e2, app2) = (editor.clone(), app.clone());
             let app3 = app.clone();
-            let save = Button::new("quick-save").primary().label("Save").on_click(move |_, w, cx| {
+            let save = Button::new("quick-save").primary().label(guild_core::button_words::SAVE.text()).on_click(move |_, w, cx| {
                 let slots = e2.read(cx).slots.clone();
                 app2.update(cx, |a, cx| match a.client.set_quick_reactions(slots) {
                     Ok(()) => cx.notify(),
-                    Err(e) => a.notify_error(e.to_string(), cx),
+                    Err(e) => a.notify_error(moderation::error_text(&e), cx),
                 });
                 w.close_dialog(cx);
             });
-            let reset = Button::new("quick-reset").ghost().label("Reset").on_click(move |_, w, cx| {
+            let reset = Button::new("quick-reset").ghost().label(W.reset.text()).on_click(move |_, w, cx| {
                 app3.update(cx, |a, cx| match a.client.reset_quick_reactions() {
                     Ok(()) => cx.notify(),
-                    Err(e) => a.notify_error(e.to_string(), cx),
+                    Err(e) => a.notify_error(moderation::error_text(&e), cx),
                 });
                 w.close_dialog(cx);
             });
-            d.title("Customize Reactions").w(px(420.)).child(editor.clone()).footer(
+            d.title(W.customize.text()).w(px(420.)).child(editor.clone()).footer(
                 div()
                     .flex()
                     .gap_2()
                     .pt_3()
                     .child(reset)
                     .child(div().flex_1())
-                    .child(Button::new("quick-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+                    .child(Button::new("quick-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
                     .child(save),
             )
         });
@@ -166,11 +167,6 @@ impl Render for QuickEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static CATALOG: LazyLock<Vec<CatalogEntry>> = LazyLock::new(catalog);
         const TAB_ICONS: [&str; 8] = ["face-slightly-smiling", "leaf", "pizza", "gamepad-2", "plane", "lightbulb", "heart", "flag"];
-        let note = match self.source {
-            QuickSource::Signal => "From your Signal account.",
-            QuickSource::Here => "Chosen on this computer.",
-            QuickSource::Default => "Signal's defaults.",
-        };
         let mut slots = div().flex().justify_center().gap_2().pt_1().pb_2();
         for (i, e) in self.slots.iter().enumerate() {
             let on = self.selected == i;
@@ -241,11 +237,9 @@ impl Render for QuickEditor {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).words("Pick a reaction, then the emoji to put in its place. They show when you hover a message and in calls."))
+            .child(div().text_sm().text_color(t::muted()).words(guild_core::lang::sentences([W.pick.text(), W.where_shown.text()])))
             .child(slots)
-            .child(div().pb_2().text_xs().text_color(t::faint()).words(format!(
-                "{note} Saved on this computer only: sigcord can't change the list your phone keeps in Signal yet, and a change there takes over again."
-            )))
+            .child(div().pb_2().text_xs().text_color(t::faint()).words(emoji::quick_note(self.source, false)))
             .child(tabs)
             .child(grid)
     }

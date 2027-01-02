@@ -27,6 +27,7 @@ import 'package:flutter/services.dart';
 import 'attachments.dart';
 import 'downloads.dart';
 import 'image_viewer.dart';
+import 'native.dart' show NativeError;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -124,7 +125,8 @@ class Videos {
         final p = await store.guild.call('play_file', {'attachment': a}) as String?;
         if (p != null) Downloads.of(store).here(a);
         return p;
-      } catch (_) {
+      } catch (e) {
+        if (e is NativeError && e.code == 'gone') await Downloads.of(store).look(id);
         // Try again next time (the network may be back).
         Future.microtask(() => _files.remove(id));
         return null;
@@ -434,7 +436,7 @@ mixin _GifSlot<T extends StatefulWidget> on State<T> {
   /// Under Reduce Motion, ▶ over it; a tap starts it.
   Widget slot(Widget child) {
     if (!_still || _started) return child;
-    return Semantics(button: true, label: 'Play', child: GestureDetector(
+    return Semantics(button: true, label: Pure.chat('media', 'play'), child: GestureDetector(
       onTap: () {
         setState(() => _started = true);
         GifHub.instance._plan();
@@ -509,11 +511,16 @@ class _GifImageSlotState extends State<GifImageSlot> with _GifSlot<GifImageSlot>
 
 /// Signal's GIF (a silent looping video) in the chat.
 class InlineGifVideo extends StatefulWidget {
-  const InlineGifVideo({super.key, required this.store, required this.a, this.msg, required this.fallback});
+  const InlineGifVideo({super.key, required this.store, required this.a, this.msg, required this.fallback, this.still, this.onRead});
   final GuildStore store;
   final Json a;
   final Json? msg;
   final Widget fallback;
+
+  /// In a link's card (card_video.dart), which has a still and the box; told
+  /// when the file is read, as it says its size.
+  final Widget? still;
+  final ValueChanged<Size?>? onRead;
   @override
   State<InlineGifVideo> createState() => _InlineGifVideoState();
 }
@@ -533,6 +540,7 @@ class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGif
           _got = v;
           _done = true;
         });
+        widget.onRead?.call(v?.$2?.size);
       }
     });
   }
@@ -561,10 +569,11 @@ class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGif
   Widget build(BuildContext context) {
     if (_done && _got == null) return widget.fallback;
     final info = _got?.$2;
+    final inCard = widget.still != null;
     final box = chatBox(context, info?.size ?? _sent(widget.a));
     final poster = info?.poster == null ? null : Image.memory(info!.poster!, fit: BoxFit.cover, gaplessPlayback: true);
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: EdgeInsets.only(top: inCard ? 0 : 6),
       child: Semantics(button: true, child: GestureDetector(
         onTap: () => viewAttachment(context, widget.store, widget.a, msg: widget.msg, thumb: info?.poster),
         child: Semantics(
@@ -574,12 +583,12 @@ class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGif
             borderRadius: BorderRadius.circular(8),
             child: SizedBox(
               key: ValueKey('gif-video-${widget.a['id']}'),
-              width: box.width,
-              height: box.height,
+              width: inCard ? null : box.width,
+              height: inCard ? null : box.height,
               child: ColoredBox(
                 color: Palette.on(context).sidebar,
                 child: slot(Stack(fit: StackFit.expand, children: [
-                  PlayerView(controller: _ctl, poster: poster),
+                  PlayerView(controller: _ctl, poster: poster ?? widget.still),
                   if (gifLabelOn(context, box)) _badge('GIF', top: true),
                 ])),
               ),
@@ -601,11 +610,18 @@ Size? _sent(Json a) {
 /// A video in the chat: its first frame, length and ▶; a tap opens the
 /// viewer, where it plays.
 class InlineVideo extends StatefulWidget {
-  const InlineVideo({super.key, required this.store, required this.a, this.msg, required this.fallback});
+  const InlineVideo({super.key, required this.store, required this.a, this.msg, required this.fallback, this.still, this.onRead, this.title});
   final GuildStore store;
   final Json a;
   final Json? msg;
   final Widget fallback;
+
+  /// In a link's card (card_video.dart), which has a still and the box, and
+  /// is told when the file is read; and what the card says it is, rather than
+  /// the file's name.
+  final Widget? still;
+  final ValueChanged<Size?>? onRead;
+  final String? title;
   @override
   State<InlineVideo> createState() => _InlineVideoState();
 }
@@ -615,37 +631,47 @@ class _InlineVideoState extends State<InlineVideo> {
   late final _here = Videos.here(widget.a);
 
   @override
+  void initState() {
+    super.initState();
+    _of.then((v) {
+      if (mounted) widget.onRead?.call(v?.$2?.size);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) => FutureBuilder<(String, VideoInfo?)?>(
         future: _of,
         initialData: _here,
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.done && snap.data == null) return widget.fallback;
           final info = snap.data?.$2;
+          final inCard = widget.still != null;
           final box = chatBox(context, info?.size ?? _sent(widget.a));
           final loading = snap.data == null && snap.connectionState != ConnectionState.done;
           final length = info != null && info.length > Duration.zero ? Pure.clock(info.length.inMilliseconds) : null;
           return Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: EdgeInsets.only(top: inCard ? 0 : 6),
             child: Semantics(button: true, child: GestureDetector(
               onTap: () => viewAttachment(context, widget.store, widget.a, msg: widget.msg, thumb: info?.poster),
               child: Semantics(
-                label: 'Video ${attachmentName(widget.a)}${length == null ? '' : ', $length'}',
+                label: Pure.chatLine('video', {'name': widget.title ?? attachmentName(widget.a), 'length': length}),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: SizedBox(
                     key: ValueKey('video-${widget.a['id']}'),
-                    width: box.width,
-                    height: box.height,
+                    width: inCard ? null : box.width,
+                    height: inCard ? null : box.height,
                     child: ColoredBox(
                       color: Colors.black,
                       child: Stack(fit: StackFit.expand, children: [
+                        if (widget.still case final still?) still,
                         if (info?.poster != null) Image.memory(info!.poster!, fit: BoxFit.cover, gaplessPlayback: true),
                         Center(
                           child: loading
                               ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70))
                               : const _PlayCircle(),
                         ),
-                        _badge(length ?? 'Video', icon: Icons.movie_outlined),
+                        _badge(length ?? Pure.chat('media', 'video'), icon: Icons.movie_outlined),
                       ]),
                     ),
                   ),
@@ -728,10 +754,10 @@ class _VideoStageState extends State<VideoStage> {
   Widget build(BuildContext context) {
     final poster = _info?.poster ?? widget.thumb;
     if (_failed) {
-      return const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.videocam_off_outlined, size: 56, color: Colors.white54),
-        SizedBox(height: 8),
-        Text('Couldn’t play this video', key: ValueKey('viewer-video-failed'), style: TextStyle(color: Colors.white70)),
+      return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.videocam_off_outlined, size: 56, color: Colors.white54),
+        const SizedBox(height: 8),
+        Text(Pure.chat('media', 'not_played'), key: const ValueKey('viewer-video-failed'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
       ]));
     }
     final size = _info?.size;
@@ -745,7 +771,7 @@ class _VideoStageState extends State<VideoStage> {
           listenable: _ctl!,
           builder: (context, _) => _ctl!.playing || !_ctl!.ready
               ? const SizedBox()
-              : Center(child: Semantics(button: true, label: 'Play', child: GestureDetector(key: const ValueKey('viewer-video-big-play'), onTap: _ctl!.play, child: const _PlayCircle(size: 72)))),
+              : Center(child: Semantics(button: true, label: Pure.chat('media', 'play'), child: GestureDetector(key: const ValueKey('viewer-video-big-play'), onTap: _ctl!.play, child: const _PlayCircle(size: 72)))),
         ),
     ]);
   }
@@ -776,7 +802,7 @@ class _VideoControlsState extends State<VideoControls> {
             child: Row(children: [
               IconButton(
                 key: const ValueKey('viewer-video-play'),
-                tooltip: c.playing ? 'Pause' : 'Play',
+                tooltip: c.playing ? Pure.chat('media', 'pause') : Pure.chat('media', 'play'),
                 icon: Icon(c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white),
                 onPressed: c.texture == null ? null : c.toggle,
               ),
@@ -812,7 +838,7 @@ class _VideoControlsState extends State<VideoControls> {
               ),
               IconButton(
                 key: const ValueKey('viewer-video-mute'),
-                tooltip: c.muted ? 'Unmute' : 'Mute',
+                tooltip: Pure.chat('media', c.muted ? 'unmute' : 'mute'),
                 icon: Icon(c.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white),
                 onPressed: c.texture == null ? null : () => c.setMuted(!c.muted),
               ),

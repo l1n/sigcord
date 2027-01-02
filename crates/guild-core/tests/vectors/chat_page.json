@@ -1,0 +1,402 @@
+{
+ "about": "The words of a chat's own screens, by page: the messages, the box to write in, finding, Home, a plain group, pictures and videos, voice messages, emoji, GIFs, stickers, bots and forum posts. Headings come in capitals. A page nobody knows gives null.",
+ "core": "guild_core::chat_pages::page",
+ "pure": "chat_page",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "page": "bots"
+   },
+   "out": {
+    "app": "APP",
+    "apps": "APPS",
+    "built_in": "BUILT-IN",
+    "form": "Form",
+    "join": "Join",
+    "keys": "↑↓ to choose • tab or enter to pick • a bot's app answers while it's running",
+    "link_code": "Link code",
+    "link_code_note": "On your phone open Signal → Settings → Linked devices → Link new device, and scan this. It works for a minute or two after it was sent.",
+    "send_picks": "Send",
+    "sending": "Sending…",
+    "submit": "Submit"
+   }
+  },
+  {
+   "in": {
+    "page": "composer"
+   },
+   "out": {
+    "cancel_edit": "Cancel edit",
+    "caption": "Add a caption",
+    "date": "DATE",
+    "dismiss": "Dismiss",
+    "editing": "Editing message",
+    "empty": "Message",
+    "lists_keys": "↑↓ to choose • tab or enter to pick • esc to close",
+    "may_not": "You don't have permission to send messages in this channel.",
+    "no_folders": "Folders can't be sent: drop the files in them instead",
+    "paste_image": "Paste image",
+    "save_edit": "Save edit",
+    "send": "Send",
+    "send_message": "Send Message",
+    "time": "TIME",
+    "upload": "Upload"
+   }
+  },
+  {
+   "in": {
+    "page": "emoji"
+   },
+   "out": {
+    "animated": "Animated",
+    "customize": "Customize Reactions",
+    "none_note": "Try another word, like “heart” or “owl”. Esc clears the search.",
+    "pick": "Pick a reaction, then the emoji to put in its place.",
+    "reset": "Reset",
+    "server": "Server",
+    "servers": "SERVER EMOJI",
+    "where_shown": "They show when you hover a message and in calls."
+   }
+  },
+  {
+   "in": {
+    "page": "find"
+   },
+   "out": {
+    "all_chats": "Everywhere",
+    "channels": "Channels",
+    "clear": "Clear",
+    "everywhere": "Search everywhere",
+    "here": "Search this server",
+    "inbox": "Inbox",
+    "jump": "Jump",
+    "loading": "Loading…",
+    "mentions": "Mentions",
+    "no_chats": "No chats match",
+    "options": "SEARCH OPTIONS",
+    "people": "People",
+    "read_all": "Mark all read",
+    "recent": "RECENT AND UNREAD",
+    "search": "Search",
+    "search_chats": "Search chats and channels",
+    "searching": "Searching…",
+    "servers": "Servers",
+    "share_to": "Share to…",
+    "this_server": "This server",
+    "tip": "PROTIP: Start searches with @, #, ! or * to narrow results: people, channels, voice channels or servers.",
+    "voice": "Voice",
+    "where_to": "Where would you like to go?"
+   }
+  },
+  {
+   "in": {
+    "page": "gifs"
+   },
+   "out": {
+    "favourite": "Favourite GIF",
+    "heading": "GIF SEARCH",
+    "hide_key": "Hide key",
+    "is_off": "Removed. GIF search is off.",
+    "is_on": "Saved. GIF search is on.",
+    "key": "Your GIPHY API key",
+    "load_more": "Load more",
+    "none": "No GIFs found. Try another word.",
+    "not_removed": "Couldn't remove it",
+    "not_saved": "Couldn't save it",
+    "off": "Off",
+    "off_mark": "OFF",
+    "on": "On, with your GIPHY API key",
+    "on_mark": "ON",
+    "page": "GIF search",
+    "powered": "Powered by GIPHY",
+    "privacy": "Searches go straight to GIPHY, which sees your IP address and what you search for.",
+    "proxy": "Signal's apps send them through Signal's proxy instead.",
+    "remove": "Remove",
+    "remove_key": "Remove key",
+    "replace": "A key is saved; paste a new one to replace it.",
+    "search_tab": "Search",
+    "searching": "Searching…",
+    "send": "Send",
+    "show_key": "Show key",
+    "title": "Search GIFs with GIPHY",
+    "try_again": "Try Again"
+   }
+  },
+  {
+   "in": {
+    "page": "group"
+   },
+   "out": {
+    "add": "Add",
+    "add_note": "Signal adds them at once, or invites them if it can't yet.",
+    "add_people": "Add people",
+    "added": "Added",
+    "admin": "Admin",
+    "all_here": "Everyone you know is already here.",
+    "approve": "Approve",
+    "approve_new": "Approve new members",
+    "approve_new_note": "An admin lets in people who join by the link",
+    "cancel_invite": "Cancel invite",
+    "change_photo": "Change photo",
+    "choose_photo": "Choose a group photo",
+    "copy": "Copy",
+    "deny": "Deny",
+    "description": "Description",
+    "edit": "Edit",
+    "edit_title": "Edit group",
+    "gone": "You're no longer in this group.",
+    "invited": "Invited",
+    "leave": "Leave group",
+    "link": "GROUP LINK",
+    "link_copied": "Group link copied.",
+    "loading": "Loading contacts…",
+    "make_admin": "Make admin",
+    "members": "MEMBERS",
+    "name": "Group name (required)",
+    "nobody": "No one matches.",
+    "permissions": "PERMISSIONS",
+    "remove": "Remove",
+    "remove_admin": "Remove as admin",
+    "remove_from_group": "Remove from group",
+    "remove_photo": "Remove photo",
+    "requests": "REQUESTS TO JOIN",
+    "reset_link": "Reset link",
+    "saving": "Saving…",
+    "search": "Search contacts",
+    "share": "Share",
+    "share_link": "Share a link that adds people to this group",
+    "you": "You"
+   }
+  },
+  {
+   "in": {
+    "page": "home"
+   },
+   "out": {
+    "archived": "Archived chats",
+    "block_note": "Nothing from them shows, in any chat",
+    "blocked": "Blocked",
+    "blocked_note": "Nothing from these people shows, in any chat or server.",
+    "blocked_title": "Blocked",
+    "delete_note": "Removes it and its history from this device",
+    "direct": "Direct messages",
+    "direct_heading": "DIRECT MESSAGES",
+    "disappearing": "Disappearing messages",
+    "disappearing_heading": "DISAPPEARING MESSAGES",
+    "disappearing_note": "New messages in this chat disappear for both of you this long after they’re seen.",
+    "find": "Find or start a conversation",
+    "hide": "Hide",
+    "muted": "Muted",
+    "no_blocked": "No one is blocked. People you block can’t message or call you, and nothing from them shows.",
+    "no_safety": "No safety number yet.",
+    "none": "No direct messages yet.",
+    "options": "Chat options",
+    "pinned": "Pinned in Signal",
+    "plain_heading": "SIGNAL CHATS",
+    "plain_note": "Direct messages and groups that aren't servers leave Home, never notify, and never count towards a badge. Only on this computer: Signal and your phone don't change.",
+    "plain_title": "Hide and mute plain Signal chats",
+    "request": "Message request",
+    "safety_dismiss": "Dismiss",
+    "safety_view": "View",
+    "show_them": "Show them",
+    "signal": "Signal",
+    "stay_muted": "Plain chats stay muted."
+   }
+  },
+  {
+   "in": {
+    "page": "media"
+   },
+   "out": {
+    "cant_show": "Can’t show this image",
+    "close": "Close",
+    "copied": "Copied",
+    "copy_picture": "Copy picture",
+    "fit": "Fit",
+    "gif_still": "Play GIF (Reduce Motion is on)",
+    "hidden": "Hidden while your screen is being recorded or shared",
+    "image_not_opened": "Couldn't open the image",
+    "in_viewer": "Open in your picture viewer",
+    "loading": "Loading…",
+    "more": "More",
+    "mute": "Mute",
+    "next": "Next",
+    "not_full": "Couldn't load the full-size picture",
+    "not_image": "Couldn’t load the image",
+    "not_loaded": "Couldn't load this picture",
+    "not_played": "Couldn't play this video",
+    "once_photo": "View-once photo",
+    "once_video": "View-once video",
+    "open": "Open",
+    "open_link": "Open link",
+    "opens_once": "Opens once",
+    "pause": "Pause",
+    "play": "Play",
+    "previous": "Previous",
+    "retry": "Retry",
+    "save": "Save",
+    "save_as": "Save…",
+    "save_it": "This video can't be played here: save it",
+    "saved_android": "Saved to Pictures/sigcord",
+    "saved_ios": "Saved to Photos",
+    "share": "Share",
+    "tap_to_retry": "Tap to retry",
+    "unmute": "Unmute",
+    "unreachable": "Can’t load on this network",
+    "unreachable_said": "Can’t load this picture on this network. Tap to retry",
+    "video": "Video",
+    "video_not_opened": "Couldn't open the video",
+    "view_once": "View once",
+    "view_once_off": "View once: off",
+    "view_once_on": "View once: on",
+    "zoom_in": "Zoom in",
+    "zoom_out": "Zoom out"
+   }
+  },
+  {
+   "in": {
+    "page": "message"
+   },
+   "out": {
+    "all_shared": "That's everything shared so far",
+    "asking_older": "Asking for earlier messages…",
+    "attachment": "(attachment or sticker)",
+    "copied": "Copied",
+    "copy_number": "Copy number",
+    "deleted": "This message was deleted.",
+    "dismiss": "Dismiss message",
+    "edited": "(edited)",
+    "in_common": "IN COMMON",
+    "join_call": "Join",
+    "jump": "Jump",
+    "live": "LIVE",
+    "message_them": "Message",
+    "new": "NEW",
+    "no_channel": "No channel selected",
+    "no_chat": "No chat open",
+    "no_pins": "This channel doesn't have any pinned messages... yet.",
+    "not_in_thread": "That message isn't in the thread any more.",
+    "notifications": "NOTIFICATIONS",
+    "number_copied": "Number copied",
+    "only_you": "Only you can see this",
+    "original_deleted": "Original message was deleted",
+    "pick_channel": "Pick a channel",
+    "pinned": "Pinned",
+    "poll": "POLL",
+    "react": "React",
+    "reaction_failed": "That reaction couldn't be shown.",
+    "reading": "READING",
+    "shared_before": "Earlier messages, shared from before you joined",
+    "show_profile": "Show profile",
+    "spoiler": "Spoiler, tap to reveal",
+    "super_note": "Super reaction: it glows for everyone",
+    "super_on": "Super reaction: on. Pick an emoji to send one.",
+    "super_reaction": "Super reaction",
+    "super_short": "Super",
+    "unpin": "Unpin"
+   }
+  },
+  {
+   "in": {
+    "page": "posts"
+   },
+   "out": {
+    "add_tag": "Add a tag",
+    "add_tag_button": "Add tag",
+    "all": "All",
+    "answers": "ANSWERS",
+    "archived": "Archived",
+    "ask": "Ask a question.",
+    "date": "YYYY-MM-DD",
+    "date_optional": "YYYY-MM-DD (optional)",
+    "not_media": "A media post is a picture or a video.",
+    "question": "QUESTION",
+    "question_box": "Question",
+    "remove_answer": "Remove answer",
+    "threads": "Threads",
+    "two_answers": "A poll needs at least two answers."
+   }
+  },
+  {
+   "in": {
+    "page": "stickers"
+   },
+   "out": {
+    "add": "Add pack",
+    "add_note": "Everyone here gets it in their sticker picker. It stays the pack’s owner’s: they can’t be stopped from changing it.",
+    "add_pictures": "Add pictures",
+    "author_name": "Your name",
+    "by_link": "ADD A PACK BY ITS LINK",
+    "by_link_note": "Opens the pack. Add puts it in your Signal's stickers, on all your devices.",
+    "choose_square": "Choose the square",
+    "click_to_send": "Click to send",
+    "copied": "Copied",
+    "copy_link": "Copy link",
+    "create": "Create sticker pack",
+    "for_everyone": "Added for everyone here",
+    "holds_emoji": "Holds this server's emoji",
+    "installed": "Installed in your Signal",
+    "link": "The pack's link",
+    "link_heading": "LINK",
+    "link_tip": "The pack's signal.art link",
+    "loading": "Loading…",
+    "move_down": "Move down",
+    "move_up": "Move up",
+    "none": "No sticker packs yet.",
+    "none_yet_note": "Sticker packs you install in Signal show here, from your phone. Click a sticker someone sent to add its pack, or add one by its link in Manage.",
+    "not_a_picture": "That isn't a picture file.",
+    "not_standard": "Signal's stickers take standard emoji.",
+    "open": "Open",
+    "pack": "Sticker pack",
+    "pack_failed": "Couldn't load this pack. Click to try again.",
+    "pack_name": "Name in the sticker picker",
+    "packs": "‹ Packs",
+    "point_at": "Point at a sticker to see it big. Click to send.",
+    "remove": "Remove",
+    "remove_emoji": "Remove",
+    "share": "Share",
+    "stickers": "STICKERS",
+    "this_servers": "THIS SERVER'S",
+    "title": "Sticker packs",
+    "title_hint": "Name your pack",
+    "try_again": "Try again",
+    "untitled": "Stickers",
+    "use_square": "Use square",
+    "yours": "YOURS, IN EVERY CHAT"
+   }
+  },
+  {
+   "in": {
+    "page": "voice"
+   },
+   "out": {
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "hold": "Hold to record a voice message",
+    "hold_again": "Hold the mic button to record a voice message.",
+    "hold_how": "Hold the mic button to record, release to send.",
+    "mic_off": "Microphone access is off. Turn it on in Settings to record.",
+    "mic_on": "Microphone on. Hold the mic button to record.",
+    "pause": "Pause",
+    "pause_message": "Pause voice message",
+    "play": "Play",
+    "play_message": "Play voice message",
+    "record": "Record a Voice Message",
+    "release": "Release to cancel",
+    "save": "Save voice message",
+    "send": "Send",
+    "slide": "‹ Slide left to cancel",
+    "stop": "Stop",
+    "stop_recording": "Stop Recording",
+    "voice_message": "Voice message"
+   }
+  },
+  {
+   "in": {
+    "page": "nowhere"
+   },
+   "out": null
+  }
+ ]
+}

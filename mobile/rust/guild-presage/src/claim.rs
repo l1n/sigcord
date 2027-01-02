@@ -17,6 +17,8 @@
 //! of a claimed database waits a while for the first to finish stopping,
 //! then is refused.
 
+use guild_core::lang::Reason;
+use guild_core::word;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -77,7 +79,7 @@ pub(crate) async fn claim(db: &Path, wait: Duration) -> anyhow::Result<Claim> {
             return Ok(c);
         }
         if started.elapsed() >= wait {
-            anyhow::bail!("this Signal account is already open in this app");
+            anyhow::bail!(Reason(word!("this Signal account is already open in this app").into()));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }

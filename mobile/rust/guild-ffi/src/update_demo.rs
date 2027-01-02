@@ -8,8 +8,11 @@
 //! demo_update_group → {link, publisher, group}   (made once per demo world)
 //! demo_update_post {body, path?} → sent_at      (the publisher posts body, with the file)
 //! ```
+//!
+//! Not translated: the demo's own.
 
 use crate::Session;
+use crate::refusal::panicked;
 use guild_core::backend::{Backend, GroupChange, OutgoingMessage};
 use guild_core::mock::MockBackend;
 use guild_core::GroupId;
@@ -39,7 +42,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
         let at = s.rt.block_on(publisher.send(&g, OutgoingMessage { body, attachments, ..Default::default() }))?;
         Ok(json!(at))
     }))
-    .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error (panic)")));
+    .unwrap_or_else(|_| Err(panicked()));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
         Err(e) => json!({"err": e.to_string()}).to_string(),

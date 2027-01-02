@@ -35,6 +35,9 @@ page (`data_settings::Page`), its rows and its words; the apps draw them.
   not have them.
 * **The little pictures round a message aren't asked about**: stickers,
   profile photos, link previews, a contact card's photo.
+* **A shared post's video goes by the same choices**, when our own app fetches
+  it to send it along with the card: [Card videos](card-videos.md), "What it
+  may cost".
 
 ### Photo quality
 
@@ -71,7 +74,8 @@ page (`data_settings::Page`), its rows and its words; the apps draw them.
 * **Deleting asks first**, and the question says it's this device only, that
   the message stays, and whether each can be had again: Signal's servers keep
   a file for about 45 days, and what came from a Signal backup is nowhere
-  else. Copies made for a player or another app go with it.
+  else. (After that someone else may still have it: files-again.md. It isn't
+  promised here, as nobody may.) Copies made for a player or another app go with it.
 * **Deleted, it stays gone** (`LET_GO`): the chat shows it with its size and
   the button, on Wi-Fi too. Otherwise the next scroll would fetch it all
   again.

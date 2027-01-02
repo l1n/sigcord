@@ -124,6 +124,7 @@ pub fn safe_name(name: Option<&str>, content_type: &str) -> String {
 }
 
 pub fn downloads_dir() -> PathBuf {
+    // Not translated: the folder's name on the disk.
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_else(std::env::temp_dir)
 }
 
@@ -131,6 +132,7 @@ pub fn downloads_dir() -> PathBuf {
 /// extension comes from the bytes, never from the sender's file name, so a
 /// file called `x.command` can't be made to run.
 pub fn viewer_copy(id: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    // Not translated: as the system says its own reasons.
     let f = image_format(bytes).ok_or_else(|| std::io::Error::other("not an image"))?;
     let dir = std::env::temp_dir().join("signal-guilds-attachments");
     std::fs::create_dir_all(&dir)?;

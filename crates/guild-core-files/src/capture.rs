@@ -4,6 +4,7 @@
 //! (docs/design/desktop-capture.md); what's asked for, and the words, are
 //! here, so a reason reads the same wherever it's met.
 
+use crate::{lang, tr};
 use crate::desktop_os::DesktopOs;
 
 mod share_list;
@@ -117,21 +118,21 @@ pub enum CameraTrouble {
 impl CameraTrouble {
     pub fn words(&self, os: DesktopOs) -> String {
         match (self, os) {
-            (CameraTrouble::None, _) => "No camera was found. Connect one, then try again.".into(),
-            (CameraTrouble::Busy, _) => "Another app is using the camera. Close it there, then try again.".into(),
-            (CameraTrouble::NotAllowed, DesktopOs::Mac) => "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera.".into(),
+            (CameraTrouble::None, _) => tr!("No camera was found. Connect one, then try again.").into(),
+            (CameraTrouble::Busy, _) => tr!("Another app is using the camera. Close it there, then try again.").into(),
+            (CameraTrouble::NotAllowed, DesktopOs::Mac) => tr!("Camera access is off. Turn it on in System Settings → Privacy & Security → Camera.", in "macOS: Settings' own words, as the system has them in your language").into(),
             (CameraTrouble::NotAllowed, DesktopOs::Windows) => {
-                "Camera access is off for sigcord. In Settings › Privacy & security › Camera, turn on Camera access and Let desktop apps access your camera, then try again.".into()
+                tr!("Camera access is off for sigcord. In Settings › Privacy & security › Camera, turn on Camera access and Let desktop apps access your camera, then try again.", in "Windows: Settings' own words, as the system has them in your language").into()
             }
             (CameraTrouble::NotAllowed, DesktopOs::Linux) => {
-                "This account may not use the camera. On most systems it has to be in the \"video\" group: add it, sign out and in again, then try again.".into()
+                tr!("This account may not use the camera. On most systems it has to be in the \"video\" group: add it, sign out and in again, then try again.", in "Linux: video is the group's own name").into()
             }
-            (CameraTrouble::NotAllowed, DesktopOs::Web) => "Your browser didn't let this page use the camera. Allow it in the page's settings, then try again.".into(),
-            (CameraTrouble::Unplugged, _) => "The camera was unplugged, so it's off.".into(),
-            (CameraTrouble::NoPicture, _) => "The camera isn't giving a picture. Check its cover or switch, or plug it in again.".into(),
-            (CameraTrouble::Unreadable, _) => "sigcord can't read this camera's kind of picture yet. Try another camera.".into(),
-            (CameraTrouble::NoMedia, _) => "This Windows has no Media Foundation, which reads cameras. Add the Media Feature Pack in Settings › System › Optional features, then try again.".into(),
-            (CameraTrouble::Failed(e), _) => format!("Couldn't open the camera: {e}"),
+            (CameraTrouble::NotAllowed, DesktopOs::Web) => tr!("Your browser didn't let this page use the camera. Allow it in the page's settings, then try again.").into(),
+            (CameraTrouble::Unplugged, _) => tr!("The camera was unplugged, so it's off.").into(),
+            (CameraTrouble::NoPicture, _) => tr!("The camera isn't giving a picture. Check its cover or switch, or plug it in again.").into(),
+            (CameraTrouble::Unreadable, _) => tr!("sigcord can't read this camera's kind of picture yet. Try another camera.").into(),
+            (CameraTrouble::NoMedia, _) => tr!("This Windows has no Media Foundation, which reads cameras. Add the Media Feature Pack in Settings › System › Optional features, then try again.", in "Windows: Settings' own words, as the system has them in your language").into(),
+            (CameraTrouble::Failed(e), _) => lang::because(tr!("Couldn't open the camera"), e),
         }
     }
 }
@@ -156,17 +157,21 @@ impl ScreenTrouble {
     pub fn words(&self) -> Option<String> {
         Some(match self {
             ScreenTrouble::Cancelled => return None,
-            ScreenTrouble::Ended => "Your screen isn't shared any more.".into(),
-            ScreenTrouble::NoPortal => "Your desktop has nothing that can share its screen. Under Wayland that's its portal: install xdg-desktop-portal and the one for your desktop, then sign in again.".into(),
-            ScreenTrouble::NoPipeWire => "Sharing your screen needs PipeWire, which isn't on this computer. Install it (the package is pipewire, or libpipewire-0.3-0), then restart sigcord.".into(),
-            ScreenTrouble::Failed(e) => format!("Couldn't share your screen: {e}"),
+            ScreenTrouble::Ended => tr!("Your screen isn't shared any more.").into(),
+            ScreenTrouble::NoPortal => tr!("Your desktop has nothing that can share its screen. Under Wayland that's its portal: install xdg-desktop-portal and the one for your desktop, then sign in again.").into(),
+            ScreenTrouble::NoPipeWire => tr!("Sharing your screen needs PipeWire, which isn't on this computer. Install it (the package is pipewire, or libpipewire-0.3-0), then restart sigcord.").into(),
+            ScreenTrouble::Failed(e) => lang::because(tr!("Couldn't share your screen"), e),
         })
     }
 }
 
 /// Over the camera check in Settings.
 pub fn check_note(os: DesktopOs) -> String {
-    format!("See how you look before a call. The picture stays on {}.", os.this_one())
+    match os {
+        DesktopOs::Mac => tr!("See how you look before a call. The picture stays on this Mac."),
+        _ => tr!("See how you look before a call. The picture stays on this computer."),
+    }
+    .into()
 }
 
 #[cfg(test)]

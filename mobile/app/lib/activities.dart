@@ -8,6 +8,7 @@
 import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -43,12 +44,12 @@ class ActivityCard extends StatelessWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(a['name'] as String? ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-              Text('An activity by ${a['app']} · ${a['host']}',
+              Text(Pure.chatLine('activity', {'app': a['app'] ?? '', 'site': a['host'] ?? ''}),
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
             ]),
           ),
           const SizedBox(width: 8),
-          FilledButton(onPressed: url.isEmpty ? null : () => (onJoin ?? openActivity)(url), child: const Text('Join')),
+          FilledButton(onPressed: url.isEmpty ? null : () => (onJoin ?? openActivity)(url), child: Text(Pure.chat('bots', 'join'))),
         ]),
       ),
     );
@@ -99,7 +100,7 @@ class ActivityTray extends StatelessWidget {
                 dense: true,
                 leading: _rocket(32, 18),
                 title: Text(a['name'] as String? ?? '', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
-                subtitle: Text('${a['app']} · ${a['host']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(Pure.facts([a['app'] as String?, a['host'] as String?]), maxLines: 1, overflow: TextOverflow.ellipsis),
                 onTap: () => onStart(a),
               ),
           ]),

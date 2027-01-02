@@ -9,8 +9,10 @@
 
 use crate::confirm::Confirm;
 use crate::ids::{GroupId, MessageRef, ServerId};
+use crate::lang::{self, Word};
 use crate::notify_fold::Shown;
 use crate::when::{self, Local};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// How late one still goes by itself. The one place that says so: the
@@ -112,7 +114,7 @@ impl Scheduled {
     /// Why it isn't going by itself, if it isn't: it couldn't, or its time
     /// came while it was open to be changed.
     pub fn stopped(&self, now: u64) -> Option<&str> {
-        self.missed.as_deref().or_else(|| (self.open && self.due <= now).then_some(WHILE_OPEN))
+        self.missed.as_deref().or_else(|| (self.open && self.due <= now).then(|| WHILE_OPEN.text()))
     }
 }
 
@@ -173,9 +175,9 @@ pub fn ends_at(e: &crate::client_error::ClientError, now: u64) -> Option<u64> {
 /// Why it can't go at `due`, if it can't.
 pub fn time_refusal(now: u64, due: u64) -> Option<&'static str> {
     if due <= now {
-        Some("That time has passed. Pick a later one.")
+        Some(tr!("That time has passed. Pick a later one."))
     } else if due - now > AHEAD_MS {
-        Some("Pick a time within a year from now.")
+        Some(tr!("Pick a time within a year from now."))
     } else {
         None
     }
@@ -236,7 +238,7 @@ pub fn offers(now: Local, probes: &[Local], clock24: bool) -> Vec<Offer> {
 pub fn label(at: Local, now: Local, clock24: bool) -> String {
     let secs = (at.ms / 1000) as i64 + i64::from(at.offset);
     if at.day() == now.day() && secs.rem_euclid(86_400) / 3600 >= NIGHT {
-        crate::tr!("Tonight at {time}", time = when::time_of_day(at, clock24))
+        tr!("Tonight at {time}", time = when::time_said(at, clock24))
     } else {
         when::when_label(at, now, clock24)
     }
@@ -251,57 +253,60 @@ pub fn first_pick(now_ms: u64) -> u64 {
 
 // ------------------------------------------------------------------ words
 
-pub const SCHEDULE: &str = "Schedule message";
-pub const PICK: &str = "Pick Date & Time";
-pub const TITLE: &str = "Scheduled messages";
-pub const SEE_ALL: &str = "See all";
+pub const SCHEDULE: Word = word!("Schedule message", in "a heading over times to choose from: when the message written is sent");
+pub const PICK: Word = word!("Pick Date & Time");
+pub const TITLE: Word = word!("Scheduled messages");
+pub const SEE_ALL: Word = word!("See all", in "a button: the scheduled messages of this chat");
 /// The picker's button.
-pub const SCHEDULE_SEND: &str = "Schedule send";
-pub const EDITING: &str = "Edit scheduled message";
+pub const SCHEDULE_SEND: Word = word!("Schedule send", in "a button under the time picked: the message is sent then");
+pub const EDITING: Word = word!("Edit scheduled message");
 /// The picker for one that's waiting already.
-pub const RESCHEDULE: &str = "Reschedule";
-pub const SAVE: &str = "Save";
+pub const RESCHEDULE: Word = word!("Reschedule", in "a heading over a date and a time: when a scheduled message is sent instead");
+pub const SAVE: Word = word!("Save", in "a button: keeps what was changed of a scheduled message");
 /// The list with nothing in it, the last one sent while it was open.
-pub const NONE: &str = "Nothing is scheduled here.";
+pub const NONE: Word = word!("Nothing is scheduled here.");
 /// Core refuses what it can't put off: these happen at once.
-pub const NO_COMMANDS: &str = "Commands and typed shortcuts can't be scheduled, only messages.";
-pub const NOTHING: &str = "Write something to schedule first.";
-pub const JUST_WENT: &str = "That message has just been sent or deleted.";
-pub const IN_A_POST: &str = "Messages go in a post here: open one to schedule a message in it.";
+pub const NO_COMMANDS: Word = word!("Commands and typed shortcuts can't be scheduled, only messages.");
+pub const NOTHING: Word = word!("Write something to schedule first.");
+pub const JUST_WENT: Word = word!("That message has just been sent or deleted.");
+pub const IN_A_POST: Word = word!("Messages go in a post here: open one to schedule a message in it.", in "a forum channel, where every conversation is a post");
+
+// Why one wasn't sent: under it, after "Not sent:", and in a notification.
+// A record keeps it as it was said then, in the language of that day.
 
 /// Its time came while it was open to be changed: it waits for them.
-pub const WHILE_OPEN: &str = "Its time came while you were changing it.";
+pub const WHILE_OPEN: Word = word!("Its time came while you were changing it.", in "why a scheduled message wasn't sent");
 /// It was open to be changed when the app closed: what they'd changed is
 /// lost, and what it said before may be just what they didn't want sent.
-pub const CUT_OFF: &str = "You were changing it when sigcord closed.";
+pub const CUT_OFF: Word = word!("You were changing it when sigcord closed.", in "why a scheduled message wasn't sent");
 /// The app closed before it had its own copies of the files picked: they
 /// were the app's to lose.
-pub const CUT_COPYING: &str = "sigcord closed while copying its files. Add them again.";
+pub const CUT_COPYING: Word = word!("sigcord closed while copying its files. Add them again.", in "why a scheduled message wasn't sent");
 /// Its 1:1 chat was deleted after it was scheduled, on another device of
 /// ours (here, it goes with the chat).
-pub const CHAT_DELETED: &str = "You've deleted this chat since.";
+pub const CHAT_DELETED: Word = word!("You've deleted this chat since.", in "why a scheduled message wasn't sent");
 /// It went, and the send failed: the chat has it, with Retry.
-pub const FAILED: &str = "Open the chat to try again.";
+pub const FAILED: Word = word!("Open the chat to try again.", in "in place of why a scheduled message wasn't sent");
 /// The app died as it went: like any send then, it isn't sent again by
 /// itself (it may have gone).
-pub const MAYBE: &str = "sigcord closed while sending it. Open the chat to try again.";
+pub const MAYBE: Word = word!("sigcord closed while sending it. Open the chat to try again.", in "why a scheduled message wasn't sent");
 /// Why one that's too late didn't go.
-pub const LATE: &str = "sigcord wasn't open and connected at the time.";
+pub const LATE: Word = word!("sigcord wasn't open and connected at the time.", in "why a scheduled message wasn't sent");
 /// It was in a server or channel that isn't there for us any more.
-pub const CHANNEL_GONE: &str = "The channel is gone, or you can't see it any more.";
-pub const GROUP_GONE: &str = "You're no longer in this group.";
-pub const THREAD_GONE: &str = "The thread is gone.";
+pub const CHANNEL_GONE: Word = word!("The channel is gone, or you can't see it any more.", in "why a scheduled message wasn't sent");
+pub const GROUP_GONE: Word = word!("You're no longer in this group.", in "why a scheduled message wasn't sent");
+pub const THREAD_GONE: Word = word!("The thread is gone.", in "why a scheduled message wasn't sent");
 
 pub fn left_server(name: &str) -> String {
     if name.is_empty() {
-        "You're no longer in this server.".into()
+        tr!("You're no longer in this server.", in "why a scheduled message wasn't sent").into()
     } else {
-        format!("You're no longer in {name}.")
+        tr!("You're no longer in {server}.", in "why a scheduled message wasn't sent", server = name)
     }
 }
 
 pub fn blocked(name: &str) -> String {
-    format!("You've blocked {name}.")
+    tr!("You've blocked {name}.", in "why a scheduled message wasn't sent")
 }
 
 /// How the app can send while nobody's using it.
@@ -326,25 +331,27 @@ pub fn grace_words() -> String {
 
 fn ms_words(ms: u64) -> String {
     match (ms / 3_600_000, ms / 60_000) {
-        (1, 60) => "an hour".into(),
-        (h, m) if h > 0 && m % 60 == 0 => format!("{h} hours"),
-        (_, m) => format!("{m} minutes"),
+        // For translators: the sentences it goes in have it as {late}.
+        (1, 60) => tr!("an hour", in "a length of time within a sentence, as in: More than an hour late, it waits here").into(),
+        (h, m) if h > 0 && m % 60 == 0 => tr_n!(n = h, "1 hour", "{n} hours"),
+        (_, m) => tr_n!(n = m, "1 minute", "{n} minutes"),
     }
 }
 
 /// Said where a time is picked: what has to be so for it to go.
 pub fn device_note(runs: Runs) -> String {
     let late = grace_words();
+    // For translators: {late} is a length of time: "an hour", "30 minutes".
     match runs {
-        Runs::Computer => format!("It's sent from this computer, which has to be awake then, with sigcord open and connected. More than {late} late, it waits here and asks you first."),
-        Runs::Phone => format!("It's sent from this phone, which has to be on and connected then. More than {late} late, it waits here and asks you first."),
-        Runs::Open => format!("sigcord can only send while it's open here, so you'll get a reminder at the time. Open it within {late} and the message goes."),
-        Runs::Unreminded => format!("sigcord can only send while it's open here, and with its notifications off nothing can remind you. Open it within {late} of the time and the message goes."),
+        Runs::Computer => tr!("It's sent from this computer, which has to be awake then, with sigcord open and connected. More than {late} late, it waits here and asks you first."),
+        Runs::Phone => tr!("It's sent from this phone, which has to be on and connected then. More than {late} late, it waits here and asks you first."),
+        Runs::Open => tr!("sigcord can only send while it's open here, so you'll get a reminder at the time. Open it within {late} and the message goes."),
+        Runs::Unreminded => tr!("sigcord can only send while it's open here, and with its notifications off nothing can remind you. Open it within {late} of the time and the message goes."),
     }
 }
 
 /// Said when changing one is over and its time came meanwhile.
-pub const PASSED_MEANWHILE: &str = "Its time came while you were changing it, so it hasn't been sent. Send it now or pick another time.";
+pub const PASSED_MEANWHILE: Word = word!("Its time came while you were changing it, so it hasn't been sent. Send it now or pick another time.", in "a scheduled message");
 
 /// What the person is about to do that scheduled messages don't come
 /// along with, or can't go during.
@@ -366,37 +373,53 @@ pub enum Leaving {
 /// always asks; this adds to its words).
 pub fn leaving_confirm(leaving: Leaving, count: usize) -> Option<Confirm> {
     let one = count == 1;
-    let them = if one { "1 scheduled message".to_string() } else { format!("{count} scheduled messages") };
     if leaving == Leaving::Relink {
         let mut c = crate::asks::link_again_confirm();
         if count > 0 {
-            let (verb, it) = if one { ("stays", "it") } else { ("stay", "they") };
-            c.body = format!("{} {them} {verb} too, but can't be sent until this is linked again; more than {} late, {it} {} and you're asked first.", c.body, grace_words(), if one { "waits" } else { "wait" });
+            // For translators: {late} is a length of time: "an hour", "30 minutes".
+            let too = tr_n!(
+                count,
+                "1 scheduled message stays too, but can't be sent until this is linked again; more than {late} late, it waits and you're asked first.",
+                "{count} scheduled messages stay too, but can't be sent until this is linked again; more than {late} late, they wait and you're asked first.",
+                late = grace_words()
+            );
+            c.body = lang::sentences([c.body, too]);
         }
         return Some(c);
     }
     if count == 0 || leaving == Leaving::Moved {
         return None;
     }
-    let (isnt, wont, it, stays) = if one { ("isn't", "won't", "It", "stays") } else { ("aren't", "won't", "They", "stay") };
-    let are = if one { "is" } else { "are" };
+    // For translators: each has two forms, for one scheduled message and for several.
     Some(match leaving {
         Leaving::Backup => Confirm {
-            title: format!("{them} {isnt} in the backup"),
-            body: format!("{it} {stays} on this device and {are} still sent from here. Restoring the backup somewhere else doesn't bring {} back.", if one { "it" } else { "them" }),
-            action: "Back Up".into(),
+            title: tr_n!(count, "1 scheduled message isn't in the backup", "{count} scheduled messages aren't in the backup"),
+            body: if one {
+                tr!("It stays on this device and is still sent from here. Restoring the backup somewhere else doesn't bring it back.")
+            } else {
+                tr!("They stay on this device and are still sent from here. Restoring the backup somewhere else doesn't bring them back.")
+            }
+            .into(),
+            action: tr!("Back Up", in "a button: makes the backup, without the scheduled messages").into(),
             danger: false,
             reason: None,
         },
         _ => Confirm {
-            title: format!("{them} {wont} come along"),
-            body: format!("{it} {are} kept in this copy of sigcord, which stops once you've moved, so {} won't be sent. Send {them_} now or copy what {it_} {} first.", if one { "it" } else { "they" }, if one { "says" } else { "say" }, them_ = if one { "it" } else { "them" }, it_ = if one { "it" } else { "they" }),
-            action: "Move Anyway".into(),
+            title: tr_n!(count, "1 scheduled message won't come along", "{count} scheduled messages won't come along", in "when sigcord's new copy takes over from this one"),
+            body: if one {
+                tr!("It is kept in this copy of sigcord, which stops once you've moved, so it won't be sent. Send it now or copy what it says first.")
+            } else {
+                tr!("They are kept in this copy of sigcord, which stops once you've moved, so they won't be sent. Send them now or copy what they say first.")
+            }
+            .into(),
+            action: MOVE_ANYWAY.text().into(),
             danger: true,
             reason: None,
         },
     })
 }
+
+const MOVE_ANYWAY: Word = word!("Move Anyway", in "a button: sigcord's new copy takes over from this one, though some messages don't come along");
 
 /// Asked before the move ([`Leaving::Move`]) with messages that haven't gone
 /// (on their way, or failed: outbox.rs): this copy keeps them, and stops.
@@ -406,17 +429,18 @@ pub fn leaving_unsent(ask: Option<Confirm>, unsent: usize) -> Option<Confirm> {
     match ask {
         _ if unsent == 0 => ask,
         Some(mut c) => {
-            c.body += &if one { " A message that hasn't been sent stays here too.".to_string() } else { format!(" {unsent} messages that haven't been sent stay here too.") };
+            c.body = lang::sentences([c.body, tr_n!(unsent, "A message that hasn't been sent stays here too.", "{unsent} messages that haven't been sent stay here too.", in "in this copy of sigcord, when its new one takes over")]);
             Some(c)
         }
         None => Some(Confirm {
-            title: if one { "1 message hasn't been sent".into() } else { format!("{unsent} messages haven't been sent") },
+            title: tr_n!(unsent, "1 message hasn't been sent", "{unsent} messages haven't been sent"),
             body: if one {
-                "It's still on its way or couldn't go. It is kept in this copy of sigcord, which stops once you've moved. Wait until it's sent, or send it again first.".into()
+                tr!("It's still on its way or couldn't go. It is kept in this copy of sigcord, which stops once you've moved. Wait until it's sent, or send it again first.")
             } else {
-                "They're still on their way or couldn't go. They are kept in this copy of sigcord, which stops once you've moved. Wait until they're sent, or send them again first.".into()
-            },
-            action: "Move Anyway".into(),
+                tr!("They're still on their way or couldn't go. They are kept in this copy of sigcord, which stops once you've moved. Wait until they're sent, or send them again first.")
+            }
+            .into(),
+            action: MOVE_ANYWAY.text().into(),
             danger: true,
             reason: None,
         }),
@@ -427,9 +451,9 @@ pub fn leaving_unsent(ask: Option<Confirm>, unsent: usize) -> Option<Confirm> {
 /// Signal (`Client::catch_up`).
 pub fn leaving_behind() -> Confirm {
     Confirm {
-        title: "Signal can't be reached".into(),
-        body: "Messages may be waiting there for this copy of sigcord. The new one gets what comes from the moment it was linked, not those, so they wouldn't come along. Get online and try again, or go on without them.".into(),
-        action: "Go On Anyway".into(),
+        title: tr!("Signal can't be reached").into(),
+        body: tr!("Messages may be waiting there for this copy of sigcord. The new one gets what comes from the moment it was linked, not those, so they wouldn't come along. Get online and try again, or go on without them.").into(),
+        action: tr!("Go On Anyway", in "a button: sigcord's new copy takes over from this one, without messages that may be waiting").into(),
         danger: true,
         reason: None,
     }
@@ -441,9 +465,9 @@ pub fn leaving_behind() -> Confirm {
 pub fn leaving_last(going: usize) -> Option<Confirm> {
     let one = going == 1;
     (going > 0).then(|| Confirm {
-        title: if one { "1 message is still going out".into() } else { format!("{going} messages are still going out") },
-        body: if one { "This copy stops once it's sent. Stop now, and it may never be sent.".into() } else { "This copy stops once they're sent. Stop now, and they may never be sent.".into() },
-        action: "Stop Anyway".into(),
+        title: tr_n!(going, "1 message is still going out", "{going} messages are still going out"),
+        body: if one { tr!("This copy stops once it's sent. Stop now, and it may never be sent.") } else { tr!("This copy stops once they're sent. Stop now, and they may never be sent.") }.into(),
+        action: tr!("Stop Anyway", in "a button: this copy of sigcord stops, though messages are on their way").into(),
         danger: true,
         reason: None,
     })
@@ -452,10 +476,9 @@ pub fn leaving_last(going: usize) -> Option<Confirm> {
 /// Deleting a 1:1 chat takes the `count` scheduled in it along: `ask`, the
 /// question before that, says so.
 pub fn deleted_with_chat(mut ask: Confirm, count: usize) -> Confirm {
-    match count {
-        0 => {}
-        1 => ask.body += " The message scheduled in it goes too, without being sent.",
-        n => ask.body += &format!(" The {n} messages scheduled in it go too, without being sent."),
+    if count > 0 {
+        let too = tr_n!(n = count, "The message scheduled in it goes too, without being sent.", "The {n} messages scheduled in it go too, without being sent.", in "a chat that's about to be deleted");
+        ask.body = lang::sentences([ask.body, too]);
     }
     ask
 }
@@ -463,9 +486,9 @@ pub fn deleted_with_chat(mut ask: Confirm, count: usize) -> Confirm {
 /// Asked before one is deleted.
 pub fn delete_confirm() -> Confirm {
     Confirm {
-        title: "Delete scheduled message?".into(),
-        body: "It won't be sent, and what you wrote is deleted from this device.".into(),
-        action: "Delete".into(),
+        title: tr!("Delete scheduled message?").into(),
+        body: tr!("It won't be sent, and what you wrote is deleted from this device.").into(),
+        action: crate::asks::DELETE.text().into(),
         danger: true,
         reason: None,
     }
@@ -473,17 +496,15 @@ pub fn delete_confirm() -> Confirm {
 
 /// The line over the composer (`missed` of the `count` couldn't go).
 pub fn bar(count: usize, missed: usize) -> String {
-    match (count, missed) {
-        (_, 1) => "1 scheduled message wasn't sent".into(),
-        (_, m) if m > 1 => format!("{m} scheduled messages weren't sent"),
-        (1, _) => "1 message scheduled".into(),
-        (n, _) => format!("{n} messages scheduled"),
+    match missed {
+        0 => tr_n!(count, "1 message scheduled", "{count} messages scheduled"),
+        n => tr_n!(n, "1 scheduled message wasn't sent", "{n} scheduled messages weren't sent"),
     }
 }
 
 /// Under one that couldn't go.
 pub fn missed_line(why: &str) -> String {
-    crate::tr!("Not sent: {why}", why = crate::lang::after_colon(why))
+    tr!("Not sent: {why}", why = lang::after_colon(why))
 }
 
 /// What can be done about one, in the order Signal's menu has them from
@@ -507,25 +528,31 @@ pub struct Action {
 
 /// `gone`: its chat isn't there to send to; `text`: it has some.
 pub fn actions(gone: bool, text: bool) -> Vec<Action> {
-    [(Act::Reschedule, RESCHEDULE, !gone), (Act::SendNow, "Send now", !gone), (Act::Edit, "Edit", !gone), (Act::Copy, "Copy", text), (Act::Delete, "Delete", true)]
-        .into_iter()
-        .filter(|(_, _, shown)| *shown)
-        .map(|(act, label, _)| Action { act, label: label.into(), danger: act == Act::Delete })
-        .collect()
+    [
+        (Act::Reschedule, tr!("Reschedule", in "an action on a scheduled message: another time for it"), !gone),
+        (Act::SendNow, tr!("Send now", in "an action on a scheduled message"), !gone),
+        (Act::Edit, tr!("Edit", in "an action on a scheduled message"), !gone),
+        (Act::Copy, tr!("Copy", in "an action on a scheduled message: its text"), text),
+        (Act::Delete, tr!("Delete", in "an action on a scheduled message"), true),
+    ]
+    .into_iter()
+    .filter(|(_, _, shown)| *shown)
+    .map(|(act, label, _)| Action { act, label: label.into(), danger: act == Act::Delete })
+    .collect()
 }
 
 /// The static words, for the phone in one go.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub schedule: &'static str,
-    pub pick: &'static str,
-    pub title: &'static str,
-    pub see_all: &'static str,
-    pub schedule_send: &'static str,
-    pub editing: &'static str,
-    pub reschedule: &'static str,
-    pub save: &'static str,
-    pub none: &'static str,
+    pub schedule: Word,
+    pub pick: Word,
+    pub title: Word,
+    pub see_all: Word,
+    pub schedule_send: Word,
+    pub editing: Word,
+    pub reschedule: Word,
+    pub save: Word,
+    pub none: Word,
     /// Asked before one is deleted, as Signal does.
     pub delete: Confirm,
     pub note: String,
@@ -549,12 +576,20 @@ pub fn not_sent(group: &str, server: Option<String>, title: &str, count: usize, 
     Shown {
         stack: Some(tag.clone()),
         tag,
-        title: if count == 1 { "Scheduled message not sent".into() } else { format!("{count} scheduled messages not sent") },
-        body: if title.is_empty() { why.into() } else { crate::tr!("{chat}: {why}", in "a notification: the chat, and why its message wasn't sent", chat = title, why = crate::lang::after_colon(why)) },
+        title: tr_n!(count, "Scheduled message not sent", "{count} scheduled messages not sent"),
+        body: why_in(title, why),
         group: Some(group.into()),
         server,
         ..Default::default()
     }
+}
+
+/// `why`, with the chat it's of first, if that's known.
+fn why_in(chat: &str, why: &str) -> String {
+    if chat.is_empty() {
+        return why.into();
+    }
+    tr!("{chat}: {why}", in "the chat, and why its message wasn't sent", why = lang::after_colon(why))
 }
 
 /// What's known of one that can't be read back: its record is damaged, or
@@ -582,18 +617,14 @@ impl Unreadable {
 /// place of this one, which is said only once.
 pub fn unreadable(one: &Unreadable, count: usize) -> Shown {
     let group = one.group.clone().unwrap_or_default();
-    let why = if count == 1 { "It couldn't be read, so it won't be sent." } else { "They couldn't be read, so they won't be sent." };
+    // For translators: under "Scheduled message not sent" or "3 scheduled messages not sent".
+    let why = if count == 1 { tr!("It couldn't be read, so it won't be sent.") } else { tr!("They couldn't be read, so they won't be sent.") };
     Shown { tag: format!("{TAG}{UNREAD}{group}"), group: one.group.clone(), ..not_sent(&group, one.server.clone(), &one.title, count, why) }
 }
 
 /// The same, in the list Home's line opens.
 pub fn unreadable_line(one: &Unreadable, count: usize) -> String {
-    match (one.title.as_str(), count) {
-        ("", 1) => "A scheduled message couldn't be read, so it won't be sent.".into(),
-        ("", n) => format!("{n} scheduled messages couldn't be read, so they won't be sent."),
-        (t, 1) => format!("{t}: a scheduled message couldn't be read, so it won't be sent."),
-        (t, n) => format!("{t}: {n} scheduled messages couldn't be read, so they won't be sent."),
-    }
+    why_in(&one.title, &tr_n!(count, "A scheduled message couldn't be read, so it won't be sent.", "{count} scheduled messages couldn't be read, so they won't be sent."))
 }
 
 /// How many of these there are in each chat, by the first of its.
@@ -617,18 +648,18 @@ pub fn tag_chat(rest: &str) -> Option<&str> {
 }
 
 /// What a reminder is called.
-pub const REMINDER: &str = "Scheduled message";
+pub const REMINDER: Word = word!("Scheduled message", in "the heading of a notification: a message you wrote is to be sent now");
 
 /// A reminder that can't say which chat: after a restart, Android's alarms
 /// have only the times (Later.kt).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PlainReminder {
-    pub title: &'static str,
-    pub body: &'static str,
+    pub title: Word,
+    pub body: Word,
 }
 
 pub fn plain_reminder() -> PlainReminder {
-    PlainReminder { title: REMINDER, body: "Open sigcord to send it." }
+    PlainReminder { title: REMINDER, body: word!("Open sigcord to send it.", in "a message you wrote, whose time has come") }
 }
 
 /// At its time, where only the person opening the app can send it.
@@ -637,8 +668,8 @@ pub fn reminder(group: &str, server: Option<String>, title: &str) -> Shown {
     Shown {
         stack: Some(tag.clone()),
         tag,
-        title: REMINDER.into(),
-        body: format!("Open sigcord to send it to {title}."),
+        title: REMINDER.text().into(),
+        body: tr!("Open sigcord to send it to {chat}.", in "a message you wrote, whose time has come", chat = title),
         group: Some(group.into()),
         server,
         ..Default::default()
@@ -663,9 +694,9 @@ pub struct Reminder {
 pub fn safe_reason(e: &crate::client_error::ClientError, now: u64) -> String {
     use crate::client_error::ClientError as E;
     match e {
-        E::AutoMod { .. } => "AutoMod blocked it.".into(),
+        E::AutoMod { .. } => tr!("AutoMod blocked it.", in "why a scheduled message wasn't sent").into(),
         // A backend's own words may name a file.
-        E::Backend(_) | E::Io(_) => "It couldn't be sent.".into(),
+        E::Backend(_) | E::Io(_) => tr!("It couldn't be sent.", in "a scheduled message").into(),
         e => e.user_text(now),
     }
 }
@@ -903,7 +934,7 @@ mod tests {
         assert_eq!((n.title.as_str(), n.body.as_str()), ("Scheduled message not sent", "#general · Night Owls: it couldn't be read, so it won't be sent."));
         assert_eq!((n.group.as_deref(), n.server.as_deref()), (Some(&g[..]), Some("owls")));
         assert_eq!(crate::notify_fold::tag_chat(&n.tag), Some(&g[..]), "a tap opens the chat");
-        assert_ne!(n.tag, not_sent(&g, None, "", 1, LATE).tag, "another's there doesn't replace it");
+        assert_ne!(n.tag, not_sent(&g, None, "", 1, LATE.text()).tag, "another's there doesn't replace it");
         assert_eq!(unreadable(&u, 2).body, "#general · Night Owls: they couldn't be read, so they won't be sent.");
         let none = Unreadable::default();
         let lines: Vec<_> = by_chat(&[u.clone(), none.clone(), Unreadable { id: 4, ..u.clone() }]).into_iter().map(|(u, n)| unreadable_line(u, n)).collect();
@@ -923,11 +954,11 @@ mod tests {
     fn one_open_to_be_changed_waits() {
         let mut s = Scheduled { id: 1, group: GroupId([1; 32]), server: None, draft: Draft::default(), due: 100, asked: 1, missed: None, open: true, making: false, title: String::new(), server_name: String::new(), place: String::new() };
         assert_eq!(s.stopped(99), None);
-        assert_eq!(s.stopped(100), Some(WHILE_OPEN));
+        assert_eq!(s.stopped(100), Some(WHILE_OPEN.text()));
         s.open = false;
         assert_eq!(s.stopped(100), None);
-        s.missed = Some(LATE.into());
-        assert_eq!(s.stopped(0), Some(LATE));
+        s.missed = Some(LATE.to_string());
+        assert_eq!(s.stopped(0), Some(LATE.text()));
     }
 
     /// A lock screen shows these.
@@ -940,7 +971,7 @@ mod tests {
         assert_eq!((n.title.as_str(), n.body.as_str()), ("Scheduled message not sent", "#general · Night Owls: AutoMod blocked it."));
         assert!(!safe_reason(&ClientError::Io("/tmp/holiday.jpg".into()), 0).contains("holiday"));
         assert_eq!(crate::notify_fold::tag_chat(&n.tag), Some("g1"), "a tap opens the chat");
-        assert_eq!(not_sent("g1", None, "Ada", 2, LATE).title, "2 scheduled messages not sent");
+        assert_eq!(not_sent("g1", None, "Ada", 2, LATE.text()).title, "2 scheduled messages not sent");
         let r = reminder("g1", None, "Ada");
         assert_eq!((r.title.as_str(), r.body.as_str()), ("Scheduled message", "Open sigcord to send it to Ada."));
     }

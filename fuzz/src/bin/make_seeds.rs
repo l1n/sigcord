@@ -37,6 +37,10 @@ fn server() -> Manifest {
 }
 
 fn main() {
+    let found = |n, place: &str| guild_core::files_again::Found { n, place: place.into() };
+    let all = [found(0, "3/first-file_/1767225600000"), found(7, "2/second_-9=/1767225600000")];
+    write("files_again", "answer", &serde_json::to_vec(&all).unwrap());
+    write("files_again", "place", all[0].place.as_bytes());
     // The player's test videos: H.264 with AAC, in fragments, and HEVC.
     for name in ["colours", "colours-frag", "colours-hevc"] {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/guild-core/assets/test").join(format!("{name}.mp4"));

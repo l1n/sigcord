@@ -99,6 +99,42 @@ impl PushService {
         self.get_from_cdn(ptr.cdn_number(), &path).await
     }
 
+    /// sigcord: a file's first `len` bytes (docs/design/files-again.md). A
+    /// server that ignores ranges sends it all: the caller stops reading.
+    pub async fn get_attachment_start(
+        &mut self,
+        ptr: &AttachmentPointer,
+        len: u64,
+    ) -> Result<impl futures::io::AsyncRead + Send + Unpin, ServiceError> {
+        let path = match ptr.attachment_identifier.as_ref() {
+            Some(AttachmentIdentifier::CdnId(id)) => {
+                format!("attachments/{}", id)
+            },
+            Some(AttachmentIdentifier::CdnKey(key)) => {
+                format!("attachments/{}", key)
+            },
+            None => {
+                return Err(ServiceError::InvalidFrame {
+                    reason: "no attachment identifier in pointer",
+                });
+            },
+        };
+        let response = self
+            .request(
+                Method::GET,
+                Endpoint::cdn(ptr.cdn_number(), path),
+                HttpAuthOverride::Unidentified,
+            )?
+            .header(RANGE, format!("bytes=0-{}", len.saturating_sub(1)))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(response
+            .bytes_stream()
+            .map_err(io::Error::other)
+            .into_async_read())
+    }
+
     #[tracing::instrument(skip(self))]
     pub(crate) async fn get_from_cdn(
         &mut self,

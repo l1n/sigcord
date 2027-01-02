@@ -61,7 +61,7 @@ impl Engine {
                 (_, Some(peer)) => placeholder("dm", &name, peer == self.me),
                 _ => placeholder("group", &name, false),
             },
-            _ => "Message".into(),
+            _ => crate::notify_buttons::REPLY_PLACEHOLDER.text().into(),
         };
         let me = self.display_name(&self.me, None);
         self.styles.page(&chain, theme, &Names { me: &me, place: &name, server: &around, hint: &hint })

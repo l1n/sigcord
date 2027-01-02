@@ -4838,6 +4838,8 @@ async fn app_directory() {
     w.ada.register_commands(&den, &w.ada.me(), vec![("weather".into(), "Tonight's sky".into(), String::new())]).await.unwrap();
     until("Ola has /weather in the den", || ola.commands(&den, "").len() == 1).await;
     until("listed as added", || ola.app_directory("").iter().any(|l| l.bot == w.ada.me().0 && l.added.len() == 2 && l.addable.is_empty())).await;
+    let added = ola.app_directory("").into_iter().find(|l| l.bot == w.ada.me().0).unwrap().added;
+    assert!(added.is_sorted(), "its servers by name, not as they come: {added:?}");
 }
 
 /// Discord's user-installed apps: a bot that works anywhere says so in its
@@ -5448,6 +5450,10 @@ async fn voice_channels() {
     let name = |id: &ChannelId| w.owner.manifest(&w.sid).unwrap().channels.iter().find(|c| &c.id == id).unwrap().name.clone();
     assert_eq!(name(&study), "Study Hall");
     w.owner.edit_channel(&w.sid, &study, guild_core::client::ChannelEdit { kind: Some(ChannelKind::Text), ..Default::default() }).await.unwrap();
+    assert_eq!(name(&study), "study-hall");
+    // "#" isn't a name, for a new channel or an old one.
+    assert!(w.owner.create_channel(&w.sid, "#", None, ChannelKind::Text, Visibility::Everyone).await.is_err());
+    assert!(w.owner.edit_channel(&w.sid, &study, guild_core::client::ChannelEdit { name: Some(" # ".into()), ..Default::default() }).await.is_err());
     assert_eq!(name(&study), "study-hall");
     let tree = w.ada.channels(&w.sid.0);
     let view = tree.categories.iter().flat_map(|c| &c.channels).find(|c| c.id == lounge.0).unwrap();
@@ -6304,6 +6310,55 @@ async fn friend_map_buzzing_someone_who_doesnt_share_back() {
     assert_eq!(bea.map_moment(&e).unwrap().0, "Ada buzzed you");
 }
 
+/// Ada's phone sends her location to Bea, who doesn't share back. Bea's buzz
+/// is heard on Ada's computer too, which sends nothing itself.
+#[tokio::test]
+async fn friend_map_a_buzz_reaches_the_computer_too() {
+    use guild_core::friend_map::{MapEvent, Share, ShareMode};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let (phone, mac, bea) = (client(&ada_b).await, client(&net.link_device(&ada_b)).await, client(&bea_b).await);
+    mac.map_set_default_source(false);
+    for c in [&phone, &mac, &bea] {
+        c.map_set_timings(quick_map());
+        c.map_enable(true).await;
+    }
+    friends(&phone, &bea).await;
+    phone.map_share(&bea.me(), Share { mode: Some(ShareMode::Ghost), ..Default::default() }).await.unwrap();
+    let can_buzz = |who: &Aci| mac.member_actions(&ServerId(guild_core::HOME.into()), who).rows.iter().any(|r| r.key == "buzz");
+    until("Bea has Ada on her map, and the computer knows", || bea.map_view().friends.len() == 1 && can_buzz(&bea.me())).await;
+    let mut heard = [phone.map_events(), mac.map_events()];
+    bea.map_buzz(&phone.me()).await.unwrap();
+    for events in &mut heard {
+        tokio::time::timeout(WAIT, async { while !matches!(events.recv().await, Ok(MapEvent::Buzz { .. })) {} }).await.expect("each of Ada's hears it");
+    }
+}
+
+/// The computer takes the location over with no network: the phone hears of
+/// it once there is one, and shares no more.
+#[tokio::test]
+async fn friend_map_a_lost_claim_is_made_again() {
+    use guild_core::friend_map::{Share, ShareMode, Timings};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let (phone, mac, bea) = (client(&ada_b).await, client(&net.link_device(&ada_b)).await, client(&bea_b).await);
+    mac.map_set_default_source(false);
+    for c in [&phone, &mac, &bea] {
+        c.map_set_timings(Timings { retry_ms: 100, ..quick_map() });
+        c.map_enable(true).await;
+    }
+    friends(&phone, &bea).await;
+    phone.map_share(&bea.me(), Share { mode: Some(ShareMode::Precise), ..Default::default() }).await.unwrap();
+    net.set_payloads_fail(&phone.me(), true);
+    // Of two claims from one millisecond neither is the later.
+    let claimed = guild_core::ids::now_ms();
+    until("a later moment than the phone's claim", || guild_core::ids::now_ms() > claimed).await;
+    mac.map_set_source(true).await;
+    assert!(phone.map_view().source && mac.map_view().source, "both think it's theirs");
+    net.set_payloads_fail(&phone.me(), false);
+    until("the phone hands over", || !phone.map_view().source && mac.map_view().shares.iter().any(|s| s.aci == bea.me())).await;
+}
+
 /// Asked for, given, burst at, muted and shaken, over the network; and "How
 /// Bea sees you" sends nothing.
 #[tokio::test]
@@ -6683,6 +6738,7 @@ async fn friend_map_persists_and_expires_while_closed() {
 /// others are in the states a friend can be in.
 #[tokio::test]
 async fn friend_map_demo_world() {
+    guild_core::ids::steady_clock();
     let demo = guild_core::demo::start(None, false).await.unwrap();
     let you = &demo.you;
     let (ada, grace) = (demo.bots[0].me(), demo.bots[1].me());
@@ -6728,6 +6784,7 @@ async fn friend_map_demo_world() {
 #[tokio::test]
 async fn friend_map_demo_answers_a_shake() {
     use guild_core::friend_map::MapEvent;
+    guild_core::ids::steady_clock();
     let demo = guild_core::demo::start(None, true).await.unwrap();
     let (you, ada, grace) = (&demo.you, &demo.bots[0], &demo.bots[1]);
     let mut events = you.map_events();
@@ -7221,15 +7278,15 @@ async fn member_actions_and_audit_words_as_two_members_see_them() {
     let general = w.owner.manifest(&w.sid).unwrap().channels[0].id.clone();
     w.owner.create_webhook(&w.sid, &general, "CI bot", &w.owner.me()).await.unwrap();
     let words = |c: &Client, kind: &str| {
-        c.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == kind).map(|r| (r.by_name, r.verb, r.target_label, r.detail_label, r.group))
+        c.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == kind).map(|r| (r.line.plain(), r.detail_label, r.group))
     };
     for c in [&w.owner, &w.ada] {
         until("the kick and the webhook in the log", || words(c, "member_kick").is_some() && words(c, "webhook_create").is_some()).await;
-        assert_eq!(words(c, "member_kick").unwrap(), ("Ada".into(), "kicked".into(), "Linus".into(), String::new(), "members".into()));
+        assert_eq!(words(c, "member_kick").unwrap(), ("Ada kicked Linus".into(), String::new(), "members".into()));
         // The channel's id, named.
-        assert_eq!(words(c, "webhook_create").unwrap(), ("Owner".into(), "created webhook".into(), "CI bot".into(), "In #general".into(), "integrations".into()));
+        assert_eq!(words(c, "webhook_create").unwrap(), ("Owner created webhook CI bot".into(), "In #general".into(), "integrations".into()));
         let role = c.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == "role_create" && r.target == "Admin").unwrap();
-        assert_eq!((role.verb.as_str(), role.group.as_str()), ("created role", "roles"));
+        assert_eq!((role.line.plain().as_str(), role.group.as_str()), ("Owner created role Admin", "roles"));
     }
 }
 
@@ -7377,11 +7434,11 @@ async fn moderation_reasons_reach_other_members_audit_logs() {
     // Ada bans Linus, saying why (trimmed, made one line).
     w.ada.ban_with_reason(&w.sid, &linus, "  spamming\ninvite links ").await.unwrap();
     let line = |c: &Client, kind: &str| {
-        c.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == kind).map(|r| (r.by_name, r.verb, r.target_label, r.reason_label))
+        c.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == kind).map(|r| r.line.plain())
     };
     for c in [&w.mobile, &w.owner] {
         until("the ban in the log", || line(c, "member_ban").is_some()).await;
-        assert_eq!(line(c, "member_ban").unwrap(), ("Ada".into(), "banned".into(), "Linus".into(), ": spamming invite links".into()));
+        assert_eq!(line(c, "member_ban").unwrap(), "Ada banned Linus: spamming invite links");
     }
     // Banned, not kicked as well; and the ban list keeps no reason.
     assert!(line(&w.mobile, "member_kick").is_none());
@@ -7392,7 +7449,7 @@ async fn moderation_reasons_reach_other_members_audit_logs() {
     w.ada.timeout_with_reason(&w.sid, &mo, Some(until_t), "cool off").await.unwrap();
     until("the timeout in the owner's log", || line(&w.owner, "member_timeout").is_some()).await;
     let t = w.owner.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == "member_timeout").unwrap();
-    assert_eq!((t.target_label.as_str(), t.reason_label.as_str(), t.detail_label.as_str(), t.detail_time), ("Mo", ": cool off", "Until", Some(until_t)));
+    assert_eq!((t.line.plain().as_str(), t.detail_label.as_str(), t.until), ("Ada timed out Mo: cool off", "", Some(until_t)));
 
     // An older app's kick: Ada's other device, from before reasons, sends
     // the change as it always has. It lands, with no reason.
@@ -7406,7 +7463,7 @@ async fn moderation_reasons_reach_other_members_audit_logs() {
         w.ada_b.send(&cur.control_group.id, OutgoingMessage { body, ..Default::default() }).await.unwrap();
     }
     until("the old-style kick in the owner's log", || line(&w.owner, "member_kick").is_some()).await;
-    assert_eq!(line(&w.owner, "member_kick").unwrap(), ("Ada".into(), "kicked".into(), "Mo".into(), String::new()));
+    assert_eq!(line(&w.owner, "member_kick").unwrap(), "Ada kicked Mo");
     let k = w.owner.audit_log(w.sid.as_str()).into_iter().find(|r| r.kind == "member_kick").unwrap();
     assert!(k.reason.is_empty());
     assert!(!w.owner.manifest(&w.sid).unwrap().is_member(&mo));
@@ -7661,7 +7718,7 @@ async fn deleting_a_server_finishes_after_a_crash() {
 async fn only_the_owner_deletes_a_server() {
     let w = world().await;
     let err = w.ada.delete_server(&w.sid).await.unwrap_err();
-    assert_eq!(err.to_string(), "only the owner can delete the server");
+    assert_eq!(err.user_text(0), "Only the server's owner can do that.");
     assert!(w.mobile.delete_server(&w.sid).await.is_err(), "nor a member without admin powers");
     // Sent anyway, straight into the control group.
     let m = w.ada.manifest(&w.sid).unwrap();

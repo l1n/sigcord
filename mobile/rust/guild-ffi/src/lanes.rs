@@ -293,6 +293,7 @@ const LOCAL: &[(&str, &str)] = &[
     ("demo_onboarding", "the demo's in-process network"),
     ("demo_extras", "the demo's in-process network; the app's call doesn't wait for it"),
     ("demo_post", "the demo's in-process network"),
+    ("demo_discord_posts", "the demo's in-process network"),
     ("demo_react", "the demo's in-process network"),
     ("demo_ours", "the demo's in-process network"),
     ("start_sticker", "queued in the outbox"),
@@ -325,6 +326,7 @@ const BY_NAME: &[&str] = &[
     "files_retry",
     "demo_block_files",
     "demo_post",
+    "demo_discord_posts",
     "update_fetch",
     // plain_group.rs
     "plain_group_candidates",
@@ -374,6 +376,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
 
 /// The demo on a messaging-only network: Signal's file servers `hang`,
 /// `fail` after a few seconds (as timeouts do), or are `open` again.
+// Not translated: the demo.
 fn block_files(s: &Arc<Session>, mode: &str) -> anyhow::Result<Value> {
     let d = s.demo.lock().unwrap();
     let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo can block its file servers"))?;

@@ -32,7 +32,7 @@ Future<void> showMyProfile(BuildContext context, GuildStore store) => Navigator.
         me: store.me,
         changes: store.guild.changes,
         say: store.showNotice,
-        onSaved: () => store.showNotice('Profile saved. Your phone and other devices will update too.'),
+        onSaved: () => store.showNotice(Pure.profile('saved')),
       ),
     ));
 
@@ -71,8 +71,8 @@ class PhotoCropScreen extends StatefulWidget {
     required this.width,
     required this.height,
     this.round = true,
-    this.title = 'Move and scale',
-    this.use = 'Use photo',
+    this.title,
+    this.use,
   });
 
   /// The whole picture, the right way up (core's `photo_open`).
@@ -80,8 +80,8 @@ class PhotoCropScreen extends StatefulWidget {
   final int width;
   final int height;
   final bool round;
-  final String title;
-  final String use;
+  /// What it's for, and its button: a photo of ours, unless said.
+  final String? title, use;
 
   @override
   State<PhotoCropScreen> createState() => _PhotoCropScreenState();
@@ -118,8 +118,8 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
-        title: Text(widget.title),
-        actions: [TextButton(onPressed: viewport > 0 ? _use : null, child: Text(widget.use))],
+        title: Text(widget.title ?? Pure.profile('crop')),
+        actions: [TextButton(onPressed: viewport > 0 ? _use : null, child: Text(widget.use ?? Pure.profile('use_photo')))],
       ),
       body: LayoutBuilder(builder: (context, box) {
         final side = math.max(80.0, math.min(box.maxWidth, box.maxHeight) - 32);
@@ -222,7 +222,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
       }
       if (mounted) setState(() => loaded = true);
     } catch (e) {
-      if (mounted) setState(() => error = 'Couldn’t load your profile: $e');
+      if (mounted) setState(() => error = Pure.profileNotLoaded('$e'));
     }
   }
 
@@ -302,8 +302,8 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
     final ready = loaded && !busy;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('My profile'),
-        actions: [TextButton(onPressed: ready && name.isNotEmpty ? _save : null, child: const Text('Save'))],
+        title: Text(Pure.settingsTitle('profile')),
+        actions: [TextButton(onPressed: ready && name.isNotEmpty ? _save : null, child: Text(Pure.button('save')))],
       ),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Center(
@@ -322,18 +322,16 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           TextButton.icon(
             onPressed: ready ? _pick : null,
             icon: const Icon(Icons.photo_outlined),
-            label: Text(hasPhoto ? 'Change photo' : 'Add photo'),
+            label: Text(Pure.profile(hasPhoto ? 'change_photo' : 'add_photo')),
           ),
           if (hasPhoto)
             TextButton(
               onPressed: ready ? _remove : null,
-              child: Text('Remove photo', style: TextStyle(color: Palette.danger)),
+              child: Text(Pure.profile('remove_photo'), style: TextStyle(color: Palette.danger)),
             ),
         ]),
         Text(
-          photo == 'remove'
-              ? 'The photo will be removed when you save.'
-              : 'Your photo is cropped square and saved again at most 640 px, so location and camera details in the file aren’t sent.',
+          Pure.profile(photo == 'remove' ? 'photo_goes' : 'about_photo'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12, color: Palette.muted),
         ),
@@ -343,7 +341,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           enabled: loaded,
           maxLength: nameMax,
           textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(labelText: 'First name (required)'),
+          decoration: InputDecoration(labelText: Pure.profile('first_name')),
           onChanged: (_) => setState(() {}),
         ),
         TextField(
@@ -351,7 +349,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           enabled: loaded,
           maxLength: nameMax,
           textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(labelText: 'Last name (optional)'),
+          decoration: InputDecoration(labelText: Pure.profile('last_name')),
         ),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
@@ -360,7 +358,8 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
               controller: emoji,
               enabled: loaded,
               textAlign: TextAlign.center,
-              decoration: const InputDecoration(labelText: 'Emoji', hintText: '🙂'),
+              // A longer word is drawn smaller: the box is an emoji's size.
+              decoration: InputDecoration(label: FittedBox(fit: BoxFit.scaleDown, child: Text(Pure.profile('emoji'))), hintText: '🙂'),
             ),
           ),
           const SizedBox(width: 12),
@@ -369,7 +368,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
               controller: about,
               enabled: loaded,
               maxLength: aboutMax,
-              decoration: const InputDecoration(labelText: 'About'),
+              decoration: InputDecoration(labelText: Pure.profile('about')),
             ),
           ),
         ]),
@@ -381,8 +380,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
         if (!loaded && error == null) const Padding(padding: EdgeInsets.only(top: 16), child: Center(child: CircularProgressIndicator())),
         const SizedBox(height: 16),
         Text(
-          'Everyone you chat with on Signal sees your profile, in these apps and in Signal’s. '
-          'Your phone and other linked devices are told to update.',
+          Pure.profile('about_profile'),
           style: TextStyle(fontSize: 12, color: Palette.muted),
         ),
         OwnUsername(

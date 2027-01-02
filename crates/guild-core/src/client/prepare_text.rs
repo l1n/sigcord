@@ -26,11 +26,11 @@ impl Client {
         }
         let (body, ranges) = crate::rich::compose(&expanded);
         if body.is_empty() && !may_be_empty {
-            return Err(ClientError::Invalid("empty message".into()));
+            return Err(ClientError::Invalid(word!("empty message").into()));
         }
         // On what goes out, so formatting can't slip one past.
         if control::is_control_body(&body) {
-            return Err(ClientError::Invalid("message looks like a control message".into()));
+            return Err(ClientError::Invalid(word!("message looks like a control message").into()));
         }
         Ok((body, ranges))
     }

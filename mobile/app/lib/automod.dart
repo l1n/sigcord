@@ -7,8 +7,12 @@ import 'package:flutter/material.dart';
 
 import 'emoji.dart';
 import 'pure.dart';
+import 'saved.dart';
 import 'store.dart';
 import 'theme.dart';
+
+/// A word of these screens, asked of core (guild_core::server_words::automod).
+String _w(String key) => Pure.serverWords('automod')[key] as String;
 
 List<Json> _roles(GuildStore store) =>
     ((store.members?['roles'] as List?) ?? []).cast<Json>().where((r) => r['name'] != '@everyone').toList();
@@ -40,6 +44,8 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
     for (final m in store.memberList)
       if (seen.add(m['aci'] as String)) m
   ];
+  final owner = members.where((m) => m['is_owner'] == true).map((m) => m['name'] as String? ?? '').firstOrNull ?? '';
+  final ownerActs = Pure.serverLine('owner_acts', {'name': owner});
   String? responder = st['automod_responder'] as String?;
   if (responder != null && !members.any((m) => m['aci'] == responder)) responder = null;
   // Preset word lists, the words they shouldn't catch, and the spam rule.
@@ -68,163 +74,165 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
   // The mention limit's row, as core words it for the limit now.
   Map<String, dynamic> mentionRow() => Pure.automodMentionLimit(mentionLimit);
 
-  final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => Scaffold(
-        appBar: AppBar(title: const Text('AutoMod'), actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ]),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          Text(
-            'Messages with these words aren’t sent from sigcord, and copies that reach the server from other '
-            'Signal apps are covered for everyone using it. People who manage the server are never filtered.',
-            style: TextStyle(color: Palette.muted),
-          ),
-          if (presets.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('COMMONLY FLAGGED WORDS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-            for (final p in presets)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(p['label'] as String? ?? p['id'] as String),
-                subtitle: Text('${p['words']} words and phrases'),
-                value: on.contains(p['id']),
-                onChanged: (v) => set(() => v ? on.add(p['id'] as String) : on.remove(p['id'])),
-              ),
-            const SizedBox(height: 4),
-            Text('Allowed words', style: TextStyle(fontWeight: FontWeight.w600, color: Palette.header)),
-            Text('Words the lists above shouldn’t catch here.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 4, children: [
-              for (final w in allow) InputChip(label: Text(w), deleteButtonTooltipMessage: Pure.spoken('remove', w), onDeleted: () => set(() => allow.remove(w))),
-            ]),
-            TextField(
-              controller: allowInput,
-              autocorrect: false,
-              decoration: InputDecoration(
-                hintText: 'Add a word',
-                isDense: true,
-                suffixIcon: IconButton(tooltip: 'Add', icon: const Icon(Icons.add_rounded), onPressed: () => addAllowed(set)),
-              ),
-              onSubmitted: (_) => addAllowed(set),
-            ),
-          ],
-          const SizedBox(height: 20),
-          Text('SPAM', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Block suspected spam'),
-            subtitle: const Text('Flooding, the same message in several channels, and links from people who joined in the last 10 minutes'),
-            value: spam,
-            onChanged: (v) => set(() => spam = v),
-          ),
+  final server = store.serverId;
+  Future<bool> save() async {
+    if (allowInput.text.trim().isNotEmpty) addAllowed((f) => f());
+    final list = Pure.automodWords(const [], words.text);
+    var ok = false;
+    await store.run(() async {
+      await store.guild.call('set_automod', {'server': server, 'words': list, 'exempt_roles': exempt.toList()});
+      await store.guild.call('set_automod_filters', {'server': server, 'presets': on.toList(), 'allow': allow, 'spam': spam});
+      await store.guild.call('set_automod_actions', {
+        'server': server,
+        'mention_limit': mentionLimit,
+        'alert_channel': alertChannel,
+        'timeout_secs': timeout,
+        'responder': responder,
+      });
+      ok = true;
+      // Core's sentence, the computer's too.
+      store.showNotice(Pure.automodSaved(lists: on.length, words: list.length, spam: spam, mentionLimit: mentionLimit));
+      await store.reload();
+    });
+    return ok;
+  }
+
+  await Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => SavedPage(
+      title: Pure.page('automod'),
+      save: save,
+      body: (set) => ListView(padding: const EdgeInsets.all(16), children: [
+        Text(_w('intro'), style: TextStyle(color: Palette.muted)),
+        if (presets.isNotEmpty) ...[
           const SizedBox(height: 16),
-          TextField(
-            controller: words,
-            minLines: 5,
-            maxLines: 12,
-            decoration: const InputDecoration(
-              labelText: 'Blocked words',
-              helperText: 'One per line. * matches anything: heck* blocks heck, hecking, …',
-              alignLabelWithHint: true,
+          Text(_w('lists_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          for (final p in presets)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(p['label'] as String? ?? p['id'] as String),
+              subtitle: Text(Pure.serverLine('list_size', {'words': p['words'] as int? ?? 0})),
+              value: on.contains(p['id']),
+              onChanged: (v) => set(() => v ? on.add(p['id'] as String) : on.remove(p['id'])),
             ),
-          ),
-          const SizedBox(height: 20),
-          Text('EXEMPT ROLES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-          const SizedBox(height: 6),
-          if (roles.isEmpty) Text('No roles yet.', style: TextStyle(color: Palette.muted)),
-          Wrap(spacing: 6, runSpacing: 4, children: [
-            for (final r in roles)
-              FilterChip(
-                avatar: CircleAvatar(backgroundColor: roleColor(r['color']), radius: 6),
-                label: EmojiText(r['name'] as String, store: store),
-                selected: exempt.contains(r['id']),
-                onSelected: (v) => set(() => v ? exempt.add(r['id'] as String) : exempt.remove(r['id'])),
-              ),
-          ]),
-          const SizedBox(height: 24),
-          Text('MENTION SPAM', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-          // Core's row: its words and Discord's range.
-          SwitchListTile(
-            key: const ValueKey('automod-mentions'),
-            contentPadding: EdgeInsets.zero,
-            title: Text(mentionRow()['title'] as String),
-            subtitle: Text(mentionRow()['summary'] as String),
-            value: mentionLimit != null,
-            onChanged: (v) => set(() => mentionLimit = v ? mentionRow()['value'] as int : null),
-          ),
-          if (mentionLimit != null)
-            Slider(
-              value: (mentionRow()['value'] as int).toDouble(),
-              min: (mentionRow()['min'] as int).toDouble(),
-              max: (mentionRow()['max'] as int).toDouble(),
-              divisions: (mentionRow()['max'] as int) - (mentionRow()['min'] as int),
-              label: '${mentionRow()['value']}',
-              onChanged: (v) => set(() => mentionLimit = Pure.automodMentionClamp(v.round())),
-            ),
-          const SizedBox(height: 12),
-          Text('WHEN A MESSAGE IS FLAGGED', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
           const SizedBox(height: 4),
-          Text(
-            'For messages sent from Signal’s own apps, which can’t be stopped before they’re sent.',
-            style: TextStyle(fontSize: 12.5, color: Palette.muted),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String?>(
-            initialValue: alertChannel,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Send an alert to'),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('No alerts')),
-              for (final c in channels)
-                DropdownMenuItem(value: c['id'] as String, child: EmojiText('#${c['name']}', store: store, maxLines: 1)),
-            ],
-            onChanged: (v) => set(() => alertChannel = v),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<int?>(
-            initialValue: timeout,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Time out the sender'),
-            items: [for (final c in timeouts) DropdownMenuItem(value: c['secs'] as int?, child: Text(c['label'] as String))],
-            onChanged: (v) => set(() => timeout = v),
-          ),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String?>(
-            initialValue: responder,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: 'Whose app acts',
-              helperText: 'Posts the alerts and times people out. It needs sigcord running.',
+          Text(_w('allowed'), style: TextStyle(fontWeight: FontWeight.w600, color: Palette.header)),
+          Text(_w('allowed_note'), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 4, children: [
+            for (final w in allow) InputChip(label: Text(w), deleteButtonTooltipMessage: Pure.spokenDoes('remove', w), onDeleted: () => set(() => allow.remove(w))),
+          ]),
+          TextField(
+            controller: allowInput,
+            autocorrect: false,
+            decoration: InputDecoration(
+              hintText: _w('allowed_hint'),
+              hintMaxLines: 2,
+              isDense: true,
+              suffixIcon: IconButton(tooltip: _w('add'), icon: const Icon(Icons.add_rounded), onPressed: () => addAllowed(set)),
             ),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('The owner’s (default)')),
-              for (final m in members)
-                DropdownMenuItem(value: m['aci'] as String, child: EmojiText(m['name'] as String? ?? '', store: store, maxLines: 1)),
-            ],
-            onChanged: (v) => set(() => responder = v),
+            onSubmitted: (_) => addAllowed(set),
           ),
+        ],
+        const SizedBox(height: 20),
+        Text(_w('spam_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(_w('spam')),
+          subtitle: Text(_w('spam_note')),
+          value: spam,
+          onChanged: (v) => set(() => spam = v),
+        ),
+        const SizedBox(height: 16),
+        TextField(
+          controller: words,
+          minLines: 5,
+          maxLines: 12,
+          decoration: InputDecoration(
+            labelText: _w('blocked'),
+            helperText: Pure.sentences([_w('one_per_line'), _w('wildcards')]),
+            helperMaxLines: 12,
+            alignLabelWithHint: true,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text(_w('exempt_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        Text(_w('exempt_note'), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+        const SizedBox(height: 6),
+        if (roles.isEmpty) Text(Pure.serverWords('roles')['none'] as String, style: TextStyle(color: Palette.muted)),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          for (final r in roles)
+            FilterChip(
+              avatar: CircleAvatar(backgroundColor: roleColor(r['color']), radius: 6),
+              label: EmojiText(r['name'] as String, store: store),
+              selected: exempt.contains(r['id']),
+              onSelected: (v) => set(() => v ? exempt.add(r['id'] as String) : exempt.remove(r['id'])),
+            ),
         ]),
-      ),
+        const SizedBox(height: 24),
+        Text(_w('mentions_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        // Core's row: its words and Discord's range.
+        SwitchListTile(
+          key: const ValueKey('automod-mentions'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(mentionRow()['title'] as String),
+          subtitle: Text(mentionRow()['summary'] as String),
+          value: mentionLimit != null,
+          onChanged: (v) => set(() => mentionLimit = v ? mentionRow()['value'] as int : null),
+        ),
+        if (mentionLimit != null)
+          Slider(
+            value: (mentionRow()['value'] as int).toDouble(),
+            min: (mentionRow()['min'] as int).toDouble(),
+            max: (mentionRow()['max'] as int).toDouble(),
+            divisions: (mentionRow()['max'] as int) - (mentionRow()['min'] as int),
+            label: '${mentionRow()['value']}',
+            onChanged: (v) => set(() => mentionLimit = Pure.automodMentionClamp(v.round())),
+          ),
+        const SizedBox(height: 12),
+        Text(_w('flagged_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        const SizedBox(height: 4),
+        Text(_w('flagged_note'), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String?>(
+          initialValue: alertChannel,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: _w('alerts')),
+          items: [
+            DropdownMenuItem(value: null, child: Text(_w('no_alerts'))),
+            for (final c in channels)
+              DropdownMenuItem(value: c['id'] as String, child: EmojiText('#${c['name']}', store: store, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          ],
+          onChanged: (v) => set(() => alertChannel = v),
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<int?>(
+          initialValue: timeout,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: _w('time_out')),
+          items: [for (final c in timeouts) DropdownMenuItem(value: c['secs'] as int?, child: Text(c['label'] as String))],
+          onChanged: (v) => set(() => timeout = v),
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String?>(
+          initialValue: responder,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: _w('responder'), helperText: _w('responder_note'), helperMaxLines: 16),
+          itemHeight: null,
+          // Whole in the list; on the one line of the box, its end is cut.
+          selectedItemBuilder: (_) => [
+            for (final name in [ownerActs, for (final m in members) m['name'] as String? ?? ''])
+              EmojiText(name, store: store, ours: name == ownerActs, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+          items: [
+            DropdownMenuItem(value: null, child: EmojiText(ownerActs, store: store, ours: true)),
+            for (final m in members)
+              DropdownMenuItem(value: m['aci'] as String, child: EmojiText(m['name'] as String? ?? '', store: store)),
+          ],
+          onChanged: (v) => set(() => responder = v),
+        ),
+      ]),
     ),
   ));
-  if (ok != true) return;
-  if (allowInput.text.trim().isNotEmpty) addAllowed((f) => f());
-  final list = Pure.automodWords(const [], words.text);
-  await store.run(() async {
-    await store.guild.call('set_automod', {'server': store.serverId, 'words': list, 'exempt_roles': exempt.toList()});
-    await store.guild.call('set_automod_filters', {'server': store.serverId, 'presets': on.toList(), 'allow': allow, 'spam': spam});
-    await store.guild.call('set_automod_actions', {
-      'server': store.serverId,
-      'mention_limit': mentionLimit,
-      'alert_channel': alertChannel,
-      'timeout_secs': timeout,
-      'responder': responder,
-    });
-    // Core's sentence, the computer's too.
-    store.showNotice(Pure.automodSaved(lists: on.length, words: list.length, spam: spam, mentionLimit: mentionLimit));
-    await store.reload();
-  });
 }
 
 /// The rules new members agree to before posting. None turns screening off.
@@ -239,61 +247,60 @@ Future<void> showRulesEditor(BuildContext context, GuildStore store) async {
   if (!context.mounted) return;
   final rules = [for (final r in ((st['rules'] as List?) ?? []).cast<String>()) TextEditingController(text: r)];
   if (rules.isEmpty) rules.add(TextEditingController());
-  final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, set) => Scaffold(
-        appBar: AppBar(title: const Text('Rules'), actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ]),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          Text(
-            'Members agree to these before they can post or react. Changing them asks everyone to agree again. '
-            'Leave none to turn screening off.',
-            style: TextStyle(color: Palette.muted),
-          ),
-          const SizedBox(height: 12),
-          for (var i = 0; i < rules.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: TextField(
-                controller: rules[i],
-                minLines: 1,
-                maxLines: 4,
-                // Core's longest rule (Discord's 300), the computer's box's too.
-                maxLength: Pure.limits['rule_chars'] as int,
-                decoration: InputDecoration(
-                  labelText: 'Rule ${i + 1}',
-                  suffixIcon: IconButton(
-                    tooltip: 'Remove rule',
-                    icon: const Icon(Icons.close),
-                    onPressed: () => set(() => rules.removeAt(i).dispose()),
-                  ),
+  final server = store.serverId;
+  Future<bool> save() async {
+    var ok = false;
+    await store.run(() async {
+      await store.guild.call('set_rules', {
+        'server': server,
+        'rules': [
+          for (final r in rules)
+            if (r.text.trim().isNotEmpty) r.text.trim()
+        ]
+      });
+      ok = true;
+      await store.reload();
+    });
+    return ok;
+  }
+
+  await Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => SavedPage(
+      title: Pure.page('rules'),
+      save: save,
+      body: (set) => ListView(padding: const EdgeInsets.all(16), children: [
+        Text(Pure.serverLine('rules_intro'), style: TextStyle(color: Palette.muted)),
+        const SizedBox(height: 12),
+        for (var i = 0; i < rules.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: TextField(
+              controller: rules[i],
+              minLines: 1,
+              maxLines: 4,
+              // Core's longest rule (Discord's 300), the computer's box's too.
+              maxLength: Pure.limits['rule_chars'] as int,
+              decoration: InputDecoration(
+                labelText: Pure.serverLine('nth_rule', {'n': i + 1}),
+                suffixIcon: IconButton(
+                  tooltip: Pure.serverWords('rules')['remove'] as String,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => set(() => rules.removeAt(i).dispose()),
                 ),
               ),
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: rules.length >= (Pure.limits['rules'] as int) ? null : () => set(() => rules.add(TextEditingController())),
-              icon: const Icon(Icons.add),
-              label: const Text('Add rule'),
-            ),
           ),
-        ]),
-      ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: rules.length >= (Pure.limits['rules'] as int) ? null : () => set(() => rules.add(TextEditingController())),
+            icon: const Icon(Icons.add),
+            label: Text(Pure.serverWords('rules')['add'] as String),
+          ),
+        ),
+      ]),
     ),
   ));
-  if (ok != true) return;
-  await store.run(() async {
-    await store.guild.call('set_rules', {
-      'server': store.serverId,
-      'rules': [
-        for (final r in rules)
-          if (r.text.trim().isNotEmpty) r.text.trim()
-      ]
-    });
-    await store.reload();
-  });
 }
 
 /// The server's rules, and (when we haven't yet) an Agree button.
@@ -341,9 +348,8 @@ Future<void> showRulesSheet(BuildContext context, GuildStore store) async {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: must
-                ? Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                ? OverflowBar(alignment: MainAxisAlignment.end, overflowAlignment: OverflowBarAlignment.end, spacing: 8, overflowSpacing: 4, children: [
                     TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(w['not_now'] as String)),
-                    const SizedBox(width: 8),
                     FilledButton.icon(
                       onPressed: () => Navigator.pop(ctx, true),
                       icon: const Icon(Icons.check_rounded),
@@ -417,7 +423,7 @@ class _FlaggedCoverState extends State<FlaggedCover> {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.shield_outlined, size: 17, color: Palette.warning),
           const SizedBox(width: 8),
-          Flexible(child: Text('Flagged by AutoMod, tap to show', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))),
+          Flexible(child: Text(_w('tap_to_show'), style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))),
         ]),
       ),
     ));

@@ -820,7 +820,27 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads one attachment prior to linking them in a message.
      pub async fn upload_attachment(
          &self,
-@@ -1456,8 +1537,10 @@
+@@ -1437,6 +1518,19 @@
+             .await)
+     }
+ 
++    /// sigcord: uploads a file that's encrypted already (docs/design/files-again.md): the
++    /// file server it's on, its name there, and its digest.
++    pub async fn upload_encrypted(
++        &self,
++        contents: &[u8],
++    ) -> Result<Result<(u32, String, Vec<u8>), AttachmentUploadError>, Error<S::Error>> {
++        Ok(self
++            .new_message_sender()
++            .await?
++            .upload_encrypted(contents)
++            .await)
++    }
++
+     /// Uploads attachments prior to linking them in a message.
+     pub async fn upload_attachments(
+         &self,
+@@ -1456,8 +1550,10 @@
      /// Sends one message in a group (v2). The `master_key_bytes` is required to have 32 elements.
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
@@ -833,7 +853,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message_to_group(
          &mut self,
          master_key_bytes: &[u8],
-@@ -1471,7 +1554,6 @@
+@@ -1471,7 +1567,6 @@
          let thread = Thread::Group(master_key_bytes);
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -841,7 +861,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
          ensure_data_message_timestamp(&mut content_body, timestamp);
  
          let mut sender = self.new_message_sender().await?;
-@@ -1557,6 +1639,7 @@
+@@ -1557,6 +1652,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -849,7 +869,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1952,6 +2035,7 @@
+@@ -1952,6 +2048,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -857,7 +877,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              None,
          )
-@@ -2000,8 +2084,13 @@
+@@ -2000,8 +2097,13 @@
      }
  
      fn new_service_cipher_aci(&self) -> ServiceCipher<S::AciStore> {
@@ -872,7 +892,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              self.state
                  .service_configuration()
                  .unidentified_sender_trust_roots,
-@@ -2012,9 +2101,9 @@
+@@ -2012,9 +2114,9 @@
          )
      }
  
@@ -884,7 +904,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              self.state
                  .service_configuration()
                  .unidentified_sender_trust_roots,
-@@ -2484,6 +2573,16 @@
+@@ -2484,6 +2586,16 @@
      pending_delivery_receipts: HashMap<ServiceId, Vec<u64>>,
      pending_delivery_receipts_count: usize,
      queue_empty: bool,
@@ -901,7 +921,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  }
  
  // Same batch size as Signal-Android's `IncomingMessageObserver`.
-@@ -2501,6 +2600,7 @@
+@@ -2501,6 +2613,7 @@
              pending_delivery_receipts: HashMap::new(),
              pending_delivery_receipts_count: 0,
              queue_empty: false,
@@ -909,7 +929,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              manager,
          })
      }
-@@ -2623,6 +2723,7 @@
+@@ -2623,6 +2736,7 @@
  async fn save_message<S: Store>(
      store: &mut S,
      identified_websocket: &mut websocket::SignalWebSocket<websocket::Identified>,
@@ -917,7 +937,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      message: Content,
      override_thread: Option<Thread>,
  ) -> Result<(), Error<S::Error>> {
-@@ -2667,17 +2768,28 @@
+@@ -2667,17 +2781,28 @@
                  // TODO: mark this contact as "created by us" maybe to know whether we should update it or not
                  // NOTE: this needs to happen in the background!
                  let store_inner = store.clone();
@@ -956,7 +976,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                      {
                          error!(%error, "failed to upsert newly seen contact!");
                      }
-@@ -2910,59 +3022,6 @@
+@@ -2910,59 +3035,6 @@
      Ok(())
  }
  

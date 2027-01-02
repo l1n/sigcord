@@ -13,7 +13,7 @@ impl Client {
 
     /// Protect a spot, change how, or stop (`show` None).
     pub async fn map_area(&self, spot: &Spot, radius_m: Option<u32>, show: Option<Instead>) -> CResult<()> {
-        let outs = self.inner.map.map.lock().unwrap().set_area(spot, radius_m, show, now_ms()).map_err(ClientError::Invalid)?;
+        let outs = self.inner.map.map.lock().unwrap().set_area(spot, radius_m, show, now_ms()).map_err(|e| ClientError::Invalid(e.into()))?;
         self.map_rules_done(outs).await;
         Ok(())
     }

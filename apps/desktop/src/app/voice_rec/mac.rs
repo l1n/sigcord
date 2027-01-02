@@ -7,6 +7,7 @@
 //! the demo's voice messages are real AAC too.
 
 use super::mic::{Access, Mic, StartError};
+use guild_core::tr;
 use guild_core::voice_note as vn;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
@@ -26,6 +27,7 @@ fn url(path: &Path) -> Retained<NSURL> {
 fn settings() -> Result<Retained<NSDictionary<NSString, AnyObject>>, String> {
     // SAFETY: framework constants, read only.
     let keys = unsafe { [AVFormatIDKey, AVSampleRateKey, AVNumberOfChannelsKey, AVEncoderBitRateKey] };
+    // Not translated: for us.
     let keys: Vec<&NSString> = keys.into_iter().collect::<Option<_>>().ok_or("AVFoundation has no recorder settings")?;
     let values = [NSNumber::new_u32(vn::FORMAT_AAC), NSNumber::new_f64(f64::from(vn::SAMPLE_RATE)), NSNumber::new_u32(vn::CHANNELS), NSNumber::new_u32(vn::BIT_RATE)];
     let values: Vec<&AnyObject> = values.iter().map(|v| &**v as &AnyObject).collect();
@@ -85,7 +87,7 @@ impl Mic for Recorder {
             rec.setMeteringEnabled(true);
             if !rec.prepareToRecord() || !rec.record() {
                 let _ = std::fs::remove_file(path);
-                return Err("the microphone didn't start".into());
+                return Err(tr!("the microphone didn't start", in "why, after: Couldn't record a voice message").into());
             }
             self.rec = Some(rec);
         }
@@ -102,6 +104,7 @@ impl Mic for Recorder {
     }
 
     fn stop(&mut self) -> Result<u64, String> {
+        // Not translated: for us: nobody can stop what isn't there.
         let rec = self.rec.take().ok_or("not recording")?;
         // SAFETY: as above. Its time reads 0 once stopped, so before.
         let (ms, path) = unsafe {
@@ -111,7 +114,7 @@ impl Mic for Recorder {
         };
         match path.and_then(|p| std::fs::metadata(p).ok()) {
             Some(m) if m.len() > 0 => Ok(ms),
-            _ => Err("nothing was recorded".into()),
+            _ => Err(tr!("nothing was recorded", in "why, after: Couldn't record a voice message").into()),
         }
     }
 
@@ -143,9 +146,11 @@ pub fn write_m4a(path: &Path, frames: usize, mut fill: impl FnMut(usize, &mut [f
     unsafe {
         let file = AVAudioFile::initForWriting_settings_error(AVAudioFile::alloc(), &url(path), &settings).map_err(|e| e.localizedDescription().to_string())?;
         let format = file.processingFormat();
+        // Not translated: for the tests' sound.
         let buf = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), &format, chunk as u32).ok_or("no audio buffer")?;
         let channels = buf.floatChannelData();
         if channels.is_null() {
+            // Not translated: for the tests' sound.
             return Err("not a float buffer".into());
         }
         let samples = std::slice::from_raw_parts_mut((*channels).as_ptr(), chunk);

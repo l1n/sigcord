@@ -97,6 +97,19 @@ pub fn click(t: Target, at: gpui_kit::Point<Pixels>, scale: f32, button: Button)
     imp::click(t, point(f32::from(at.x), f32::from(at.y)), scale, button)
 }
 
+/// Take nothing from the person's own mouse: where it happens to rest over
+/// the window, what's under it is lit up in the pictures. Only our events
+/// from now on. Linux's and Windows' shots have a screen of their own.
+pub fn no_mouse(window: &mut Window, cx: &mut gpui_kit::App) {
+    use gpui_kit::{px, Modifiers, MouseMoveEvent, PlatformInput};
+    #[cfg(target_os = "macos")]
+    if let Some(t) = Target::of(window) {
+        imp::no_mouse(t);
+    }
+    let away = point(px(-100.), px(-100.));
+    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: away, pressed_button: None, modifiers: Modifiers::default() }), cx);
+}
+
 /// What another app copies, put on the system's clipboard for a real
 /// paste (shots 93). Never on a Mac: its pasteboard is the person's own.
 #[derive(Clone, Debug)]
@@ -674,8 +687,8 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::{Button, Chord, Target};
-    use objc2::runtime::{AnyObject, Bool};
-    use objc2::{class, msg_send};
+    use objc2::runtime::{AnyObject, Bool, Sel};
+    use objc2::{class, msg_send, sel};
     use objc2_foundation::{NSPoint, NSRect, NSString};
     use std::ffi::c_void;
 
@@ -798,6 +811,24 @@ mod imp {
                 Ok(())
             }
         })
+    }
+
+    pub fn no_mouse(t: Target) {
+        let view = t.0 as *mut AnyObject;
+        // SAFETY: GPUI's own view and the window it's in, on the main thread.
+        unsafe {
+            let window: *mut AnyObject = msg_send![view, window];
+            let _: () = msg_send![window, setIgnoresMouseEvents: Bool::YES];
+            // GPUI also asks where the mouse is, at every change of the
+            // window's size. Its class of windows says: beside it. (Added
+            // once; the second time it's there already.)
+            extern "C" fn beside(_: *mut AnyObject, _: Sel) -> NSPoint {
+                NSPoint::new(-100., -100.)
+            }
+            let class = objc2::ffi::object_getClass(window);
+            let imp: objc2::runtime::Imp = std::mem::transmute(beside as extern "C" fn(*mut AnyObject, Sel) -> NSPoint);
+            objc2::ffi::class_addMethod(class.cast_mut(), sel!(mouseLocationOutsideOfEventStream), imp, c"{CGPoint=dd}@:".as_ptr());
+        }
     }
 
     pub fn click(t: Target, at: gpui_kit::Point<f32>, _scale: f32, button: Button) -> anyhow::Result<()> {

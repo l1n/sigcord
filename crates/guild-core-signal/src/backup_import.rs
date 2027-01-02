@@ -14,7 +14,7 @@ use crate::stored::StoredMessage;
 use crate::ids::MessageRef;
 use crate::special::Special;
 use crate::lang::Word;
-use crate::word;
+use crate::{tr, tr_n, word};
 use async_trait::async_trait;
 use serde::Serialize;
 use std::io::{self, Read};
@@ -53,6 +53,7 @@ pub trait Folder: Send + Sync {
 }
 
 /// A plain name: one that can't lead out of its folder.
+// Not translated: an app gets `Refusal::Unreadable` for these, here and below.
 fn checked(name: &str) -> io::Result<&str> {
     let bad = name.is_empty() || name.len() > 255 || name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']);
     if bad {
@@ -77,6 +78,7 @@ impl DiskFolder {
             p.push(checked(name)?);
             meta = std::fs::symlink_metadata(&p)?;
             if meta.file_type().is_symlink() {
+                // Not translated: see `checked`.
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link in the backup"));
             }
         }
@@ -102,6 +104,7 @@ impl Folder for DiskFolder {
         let (p, meta) = self.at(file)?;
         // A pipe or device would wait for ever.
         if !meta.is_file() {
+            // Not translated: see `checked`.
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a plain file"));
         }
         Ok(Box::new(std::fs::File::open(p)?))
@@ -199,41 +202,41 @@ impl Refusal {
 
     pub fn title(&self) -> &'static str {
         match self {
-            Refusal::NeedsKey { wrong: false } => "This backup needs its recovery key",
-            Refusal::NeedsKey { wrong: true } => "That key doesn’t open this backup",
-            Refusal::BadKey { .. } => "That isn’t a whole recovery key",
-            Refusal::NotABackup => "There’s no Signal backup in that folder",
-            Refusal::OneSnapshot => "Choose the whole backup folder",
-            Refusal::OtherAccount => "That backup is another Signal account’s",
-            Refusal::Unfinished => "That backup isn’t finished",
-            Refusal::Newer => "That backup is newer than sigcord can read",
-            Refusal::Damaged => "That backup is damaged",
-            Refusal::Unreadable => "Couldn’t read that folder",
-            Refusal::Busy => "Older messages are already coming in",
-            Refusal::NoSpace => "There isn’t enough free space",
-            Refusal::Cancelled => "The import was stopped",
-            Refusal::Interrupted => "The import was cut short",
-            Refusal::Unsupported => "Backups can’t be imported here",
+            Refusal::NeedsKey { wrong: false } => tr!("This backup needs its recovery key"),
+            Refusal::NeedsKey { wrong: true } => tr!("That key doesn’t open this backup"),
+            Refusal::BadKey { .. } => tr!("That isn’t a whole recovery key"),
+            Refusal::NotABackup => tr!("There’s no Signal backup in that folder"),
+            Refusal::OneSnapshot => tr!("Choose the whole backup folder"),
+            Refusal::OtherAccount => tr!("That backup is another Signal account’s"),
+            Refusal::Unfinished => tr!("That backup isn’t finished"),
+            Refusal::Newer => tr!("That backup is newer than sigcord can read"),
+            Refusal::Damaged => tr!("That backup is damaged"),
+            Refusal::Unreadable => tr!("Couldn’t read that folder"),
+            Refusal::Busy => tr!("Older messages are already coming in"),
+            Refusal::NoSpace => tr!("There isn’t enough free space"),
+            Refusal::Cancelled => tr!("The import was stopped"),
+            Refusal::Interrupted => tr!("The import was cut short"),
+            Refusal::Unsupported => tr!("Backups can’t be imported here"),
         }
     }
 
     pub fn detail(&self) -> String {
         match self {
-            Refusal::NeedsKey { wrong: false } => "It’s the 64 letters and digits Signal gave you when you turned on-device backups on. In Signal, look for “View recovery key” in the backup settings. sigcord uses it for this import and doesn’t keep it.".into(),
-            Refusal::NeedsKey { wrong: true } => "Check it against the one in Signal’s backup settings. If you’ve made a new recovery key since this backup, it needs the old one.".into(),
-            Refusal::BadKey { len: Some(n) } => format!("It has 64 letters and digits; this has {n}."),
-            Refusal::BadKey { len: None } => "It has 64 characters: letters, digits, # and =.".into(),
-            Refusal::NotABackup => "Choose the folder named SignalBackups, or the one it’s in. Older Android backups (one file ending in .backup) can’t be imported.".into(),
-            Refusal::OneSnapshot => "That’s one part of it. Choose the folder named SignalBackups, which it’s in.".into(),
-            Refusal::OtherAccount => "Only a backup of the account sigcord is linked to can be imported.".into(),
-            Refusal::Unfinished => "Signal may still be saving it. Wait until it’s done, or make a new backup, and copy the whole folder.".into(),
-            Refusal::Newer => "Update sigcord, then try again.".into(),
-            Refusal::Damaged => "Some of it is missing or has changed. Copy the folder again, or make a new backup in Signal.".into(),
-            Refusal::Unreadable => "Check that it’s still there and that sigcord may open it. If it’s in cloud storage, download it first.".into(),
-            Refusal::Busy => "Wait until that’s done, then try again.".into(),
-            Refusal::NoSpace => "Free some up, then import the backup again. What was added so far stays.".into(),
-            Refusal::Cancelled => "What was added so far stays. Import the backup again for the rest.".into(),
-            Refusal::Interrupted => "sigcord closed before it was done. What was added so far stays; import the backup again for the rest.".into(),
+            Refusal::NeedsKey { wrong: false } => tr!("It’s the 64 letters and digits Signal gave you when you turned on-device backups on. In Signal, look for “View recovery key” in the backup settings. sigcord uses it for this import and doesn’t keep it.").into(),
+            Refusal::NeedsKey { wrong: true } => tr!("Check it against the one in Signal’s backup settings. If you’ve made a new recovery key since this backup, it needs the old one.").into(),
+            Refusal::BadKey { len: Some(n) } => tr_n!(n = *n, "It has 64 letters and digits; this has {n}.", in "a recovery key"),
+            Refusal::BadKey { len: None } => tr!("It has 64 characters: letters, digits, # and =.", in "a recovery key").into(),
+            Refusal::NotABackup => tr!("Choose the folder named SignalBackups, or the one it’s in. Older Android backups (one file ending in .backup) can’t be imported.").into(),
+            Refusal::OneSnapshot => tr!("That’s one part of it. Choose the folder named SignalBackups, which it’s in.").into(),
+            Refusal::OtherAccount => tr!("Only a backup of the account sigcord is linked to can be imported.").into(),
+            Refusal::Unfinished => tr!("Signal may still be saving it. Wait until it’s done, or make a new backup, and copy the whole folder.").into(),
+            Refusal::Newer => tr!("Update sigcord, then try again.").into(),
+            Refusal::Damaged => tr!("Some of it is missing or has changed. Copy the folder again, or make a new backup in Signal.").into(),
+            Refusal::Unreadable => tr!("Check that it’s still there and that sigcord may open it. If it’s in cloud storage, download it first.").into(),
+            Refusal::Busy => tr!("Wait until that’s done, then try again.", in "older messages are still coming in").into(),
+            Refusal::NoSpace => tr!("Free some up, then import the backup again. What was added so far stays.", in "space on this device").into(),
+            Refusal::Cancelled => tr!("What was added so far stays. Import the backup again for the rest.").into(),
+            Refusal::Interrupted => tr!("sigcord closed before it was done. What was added so far stays; import the backup again for the rest.").into(),
             Refusal::Unsupported => String::new(),
         }
     }
@@ -244,9 +247,10 @@ impl Refusal {
     }
 }
 
+/// For the log: people read [`Refusal::title`] and the rest.
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.title())
+        write!(f, "{self:?}")
     }
 }
 
@@ -259,26 +263,26 @@ pub struct Words {
     pub title: Word,
     pub about: Word,
     /// On the screen itself.
-    pub how: &'static str,
-    pub choose: &'static str,
-    pub choose_again: &'static str,
-    pub key_label: &'static str,
-    pub import: &'static str,
-    pub cancel: &'static str,
+    pub how: Word,
+    pub choose: Word,
+    pub choose_again: Word,
+    pub key_label: Word,
+    pub import: Word,
+    pub cancel: Word,
     /// While it's looked at.
-    pub checking: &'static str,
+    pub checking: Word,
 }
 
 pub const WORDS: Words = Words {
     title: word!("Import a Signal backup"),
     about: word!("Add older messages from the backup Signal keeps in a folder."),
-    how: "In Signal, turn on on-device backups and make one. Then choose its folder, SignalBackups. If the backup was made on another device, copy the whole folder here first.\n\nYour older messages are added to the ones here. Nothing here is changed or removed, and the backup is only read.",
-    choose: "Choose Folder",
-    choose_again: "Choose Another Folder",
-    key_label: "Recovery key",
-    import: "Import",
-    cancel: "Cancel",
-    checking: "Checking the backup",
+    how: word!("In Signal, turn on on-device backups and make one. Then choose its folder, SignalBackups. If the backup was made on another device, copy the whole folder here first.\n\nYour older messages are added to the ones here. Nothing here is changed or removed, and the backup is only read."),
+    choose: word!("Choose Folder", in "a button: the folder with a Signal backup"),
+    choose_again: word!("Choose Another Folder", in "a button: the folder with a Signal backup"),
+    key_label: word!("Recovery key", in "over a box to type it in: Signal calls it that"),
+    import: word!("Import", in "a button: brings messages over from a Signal backup"),
+    cancel: word!("Cancel", in "a button"),
+    checking: word!("Checking the backup", in "while sigcord looks at a Signal backup"),
 };
 
 /// One whole backup in the folder: its messages, with the files they name
@@ -327,6 +331,7 @@ impl Snapshot {
     /// named by the first two.
     pub fn open_file(&self, f: &dyn Folder, name: &str) -> io::Result<Box<dyn Read + Send>> {
         if name.len() != 64 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            // Not translated: see `checked`.
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not an attachment's name"));
         }
         let path: Vec<&str> = self.base.into_iter().chain(["files", &name[..2], name]).collect();

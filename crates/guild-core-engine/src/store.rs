@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 
+pub mod again;
 mod files;
+pub use files::short;
 pub(crate) mod media_index;
 mod usage;
 
@@ -152,6 +154,8 @@ pub enum Patch {
     /// Its file at this place (`backup_import::files_of`) is kept here now,
     /// under this id.
     FileId { place: usize, id: String },
+    /// Its files are these now: a bridge has uploaded them once more.
+    Files(Vec<crate::backend::Attachment>),
 }
 
 impl Patch {
@@ -160,10 +164,12 @@ impl Patch {
             // View-once media has no text to edit (see DESIGN.md, View-once media).
             Patch::Edit(..) if m.view_once => {}
             Patch::Edit(body, ranges, previews) => {
+                // One that only brings a link's card, or takes it away (a
+                // bridge's, as Discord's come late), is no edit to tell of.
+                m.edited |= m.body != *body || m.ranges != *ranges;
                 m.body = body.clone();
                 m.ranges = ranges.clone();
                 m.previews = previews.clone();
-                m.edited = true;
             }
             Patch::Call(c) => m.call = Some(c.clone()),
             Patch::Delete => {
@@ -192,6 +198,11 @@ impl Patch {
             Patch::FileId { place, id } => {
                 if let Some(a) = crate::backup_import::file_at_mut(m, *place) {
                     a.id = id.clone();
+                }
+            }
+            Patch::Files(files) => {
+                if !m.deleted {
+                    m.attachments = files.clone();
                 }
             }
             Patch::Vote { voter, count, options } => {
@@ -275,10 +286,21 @@ pub trait MessageSource: Send + Sync {
     fn blurred_wallpaper(&self, _id: &str) -> Option<Vec<u8>> {
         None
     }
+    /// A file's id where it is now, if Signal had deleted it and someone
+    /// uploaded it again (store/again.rs).
+    fn now_at(&self, _id: &str) -> Option<String> {
+        None
+    }
+    /// The messages that have a file, by how the store names it
+    /// ([`short`]).
+    fn messages_with(&self, _of: &str) -> Vec<MessageRef> {
+        vec![]
+    }
     /// Walk a group's messages newest first until `f` returns false.
     fn scan_newest(&self, _group: &GroupId, _f: &mut dyn FnMut(StoredMessage) -> bool) {}
 }
 
+// Not translated: for the log, and as what the system says of a disk.
 #[derive(Debug, thiserror::Error)]
 #[error("message store: {0}")]
 pub struct StoreError(String);
@@ -341,6 +363,7 @@ impl Moment {
                 dst.insert(item.map_err(err)?.0.value(), ()).map_err(err)?;
             }
         }
+        again::copy(r, &w)?;
         {
             // Those left out leave their chats without one
             // (chat_style's `only_photos`).
@@ -445,6 +468,7 @@ impl Store {
             w.open_table(WALLPAPERS).map_err(err)?;
             w.open_table(usage::LET_GO).map_err(err)?;
             media_index::check(&w)?;
+            again::Rows::open(&w)?;
         }
         w.commit().map_err(err)?;
         let total = files::cache_bytes(&db)?;
@@ -749,6 +773,7 @@ impl Store {
         {
             let mut from = w.open_table(SCHEDULED).map_err(err)?;
             if from.remove(id).map_err(err)?.is_none() {
+                // Not translated: for the log; the client has looked before.
                 return Err(err("that message isn't scheduled any more"));
             }
             let mut to = w.open_table(OUTBOX).map_err(err)?;
@@ -978,6 +1003,14 @@ fn now_secs() -> u64 {
 }
 
 impl MessageSource for Store {
+    fn now_at(&self, id: &str) -> Option<String> {
+        self.again(id)?.id
+    }
+
+    fn messages_with(&self, of: &str) -> Vec<MessageRef> {
+        Store::messages_with(self, of)
+    }
+
     fn wallpapers(&self) -> Option<BTreeSet<String>> {
         let t = self.db.begin_read().ok()?.open_table(WALLPAPERS).ok()?;
         let mut out = BTreeSet::new();
@@ -1193,6 +1226,7 @@ mod tests {
             // A new forum post, its thread to come.
             post: Some(crate::outbox::NewPost { id: "t1".into(), title: "Dark mode".into(), tags: vec!["idea".into()], posted: false }),
             scheduled: None,
+            video: None,
         };
         let file = Saved {
             group: h,
@@ -1208,6 +1242,7 @@ mod tests {
             copying: true,
             post: None,
             scheduled: None,
+            video: None,
         };
         s.put_send(&text).unwrap();
         s.put_send(&file).unwrap();
@@ -1263,6 +1298,7 @@ mod tests {
             copying: false,
             post: None,
             scheduled: Some(crate::outbox::Was { id: 7, alone: true }),
+            video: None,
         };
         s.hand_over(7, std::slice::from_ref(&send)).unwrap();
         assert_eq!(s.sends(), vec![send.clone()]);

@@ -22,6 +22,8 @@ change to what runs the tests. It isn't the full suite, which still runs
 before a merge (./dev test-all): a test can depend on what no source names.
 
   changed.py [--since REF] [FILE...]     FILEs instead of git's
+  changed.py --mac                       what GitHub's Linux runners can't have
+                                         tested, as lines of the same kind
 """
 
 import argparse
@@ -51,9 +53,9 @@ EVERYTHING = re.compile(r"(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|flake
 WORKSPACES = {"apps/desktop": ["desktop"], "mobile/rust": ["mobile", "flutter"]}
 # No test reads these (one that does is found by its path first).
 NOTHING = re.compile(r"(docs/.*|.*\.md|LICENSE|\.gitignore|\.dev\.local\.example|deploy/.*|fuzz/.*|dev|scripts/.*)$")
-GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
+GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|ci_shots|flutter_parts|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
 SKIP_DIRS = {"target", "build", "out", ".dart_tool", ".git", "node_modules", "Pods"}
-OUTWARD = re.compile(r"""["'](/?(?:[\w./-]*/)?\.\./[\w./-]+)["']""")
+OUTWARD = re.compile(r"""["'](?:\{\})?(/?(?:[\w./-]*/)?\.\./[\w./-]+)["']""")
 
 
 def read(path):
@@ -207,6 +209,29 @@ class Plan:
         return out
 
 
+ON_A_MAC = re.compile(r'target_(?:os = "macos"|vendor = "apple")')
+
+
+def on_a_mac(tree):
+    """What's left to test here when GitHub has passed all of it on Linux
+    (./dev test-all --mac): the desktop app, which this Mac's is another of,
+    and elsewhere the tests in the files where something is a Mac's alone."""
+    out = []
+    for group, crates in GROUPS.items():
+        if group == "desktop":
+            out.append(group)
+            continue
+        tests = []
+        for c in crates:
+            src = os.path.join(tree.root, tree.dir[c], "src")
+            for f in sorted(walk(src, ".rs")):
+                if ON_A_MAC.search(read(f)):
+                    at = os.path.relpath(f, src)[:-3].removesuffix("/mod").replace("/", "::")
+                    tests.append(f"package(={c})" if at in ("lib", "main") else f"(package(={c}) & test(/^{at}::/))")
+        out.append(f"{group}\t{' + '.join(tests) or 'none()'}")
+    return out
+
+
 def git(*args):
     env = {k: v for k, v in os.environ.items() if k not in ("DEVELOPER_DIR", "SDKROOT")}
     return subprocess.run(["/usr/bin/git", "-C", ROOT, *args], env=env, check=True, capture_output=True, text=True).stdout
@@ -222,8 +247,12 @@ def changed(since):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--since", default="main")
+    ap.add_argument("--mac", action="store_true")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
+    if a.mac:
+        print("\n".join(on_a_mac(Tree())))
+        return
     plan = Plan(Tree())
     for f in a.files or changed(a.since):
         plan.add(f)

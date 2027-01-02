@@ -7,6 +7,8 @@
 //! blurple, yellow for what wants your eye. The Flutter app has the same
 //! tokens with the same values (`mobile/app/lib/theme.dart`); a test below
 //! keeps the two in step.
+//!
+//! Not translated: themes by what settings keep, and fonts' names.
 
 use gpui_kit::{px, rgb, rgba, Hsla, Rgba, Styled};
 use guild_core::chat_style::ink::{readable, Ground, Look};
@@ -562,6 +564,19 @@ pub fn muted() -> Rgba {
 pub fn faint() -> Rgba {
     rgb(p().faint)
 }
+/// A switch that's off: its track, under a white thumb.
+pub fn switch_off() -> Rgba {
+    rgb(off_track(&p()))
+}
+/// Seen on the page, and the thumb on it. `faint` is, except in Ash, where
+/// it's too light for the thumb to say which way the switch is.
+fn off_track(p: &Palette) -> u32 {
+    if p.dark {
+        0x8b8c94
+    } else {
+        p.faint
+    }
+}
 pub fn accent() -> Rgba {
     rgb(p().accent)
 }
@@ -685,6 +700,13 @@ pub fn role_color(c: Option<u32>) -> Hsla {
         Some(c) if c != 0 => rgb(ON_PAPER.get().map_or(c, |on| readable(c, on.ground))).into(),
         _ => text_strong().into(),
     }
+}
+
+/// A service's own colour (Discord's blurple), or the nearest to it its
+/// mark stands out in here; `high` is the system's increased contrast.
+pub fn brand(c: u32, high: bool) -> Rgba {
+    use guild_core::chat_style::ink::{mark_ink, plain_ground};
+    rgb(mark_ink(c, ON_PAPER.get().map_or_else(|| plain_ground(&for_looks(high)), |on| on.ground)))
 }
 
 // Nested's frames. Each pane is a rounded frame inset from the window, and
@@ -892,6 +914,11 @@ mod tests {
             need("on_accent", p.on_accent, "accent", p.accent, 4.5);
             need("on_accent", p.on_accent, "accent_hover", p.accent_hover, 4.5);
             need("white", 0xffffff, "danger", p.danger, 4.5);
+            // A switch that's off is seen, and seen to be off.
+            for (on, bg) in surfaces {
+                need("an off switch", off_track(p), on, bg, 3.);
+            }
+            need("the thumb", 0xffffff, "an off switch", off_track(p), 3.);
             // 3:1 for marks that carry meaning (WCAG's non-text contrast).
             need("unread", p.unread, "rail", p.rail, 3.);
             need("unread", p.unread, "sidebar", p.sidebar, 3.);

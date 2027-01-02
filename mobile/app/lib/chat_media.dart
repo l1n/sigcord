@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 
 import 'attachments.dart';
 import 'downloads.dart';
+import 'fit_title.dart';
 import 'forward.dart' show showForward;
 import 'image_viewer.dart';
 import 'inbox.dart' show openMention;
@@ -61,7 +62,7 @@ class ChatMediaScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(words['title'] as String, style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
+            FitTitle(words['title'] as String, style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
             if (name.isNotEmpty) Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: textAt(context, 12).copyWith(color: Palette.muted)),
           ]),
           bottom: TabBar(
@@ -245,8 +246,8 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
       row(ctx, 'goto', Icons.chat_bubble_outline_rounded, words['go_to'] as String, () => _goTo(i)),
       if (i['can_forward'] == true) row(ctx, 'forward', Icons.forward_rounded, words['forward'] as String, () => showForward(context, widget.store, i)),
       if (a != null)
-        row(ctx, 'share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share', () => widget.store.openAttachment(a, share: true)),
-      if (link != null) row(ctx, 'open', Icons.open_in_new_rounded, 'Open link', () => openLink(widget.store, link['url'] as String)),
+        row(ctx, 'share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, Pure.chat('media', 'share'), () => widget.store.openAttachment(a, share: true)),
+      if (link != null) row(ctx, 'open', Icons.open_in_new_rounded, Pure.chat('media', 'open_link'), () => openLink(widget.store, link['url'] as String)),
     ]));
   }
 
@@ -311,7 +312,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
   Widget _row(Json i) {
     final a = _file(i);
     final key = ValueKey('media-${i['sent_at']}-${i['place']}');
-    final more = IconButton(tooltip: 'More', icon: Icon(Icons.more_vert, color: Palette.muted), onPressed: () => _more(i));
+    final more = IconButton(tooltip: Pure.chat('media', 'more'), icon: Icon(Icons.more_vert, color: Palette.muted), onPressed: () => _more(i));
     final under = TextStyle(fontSize: 12, color: Palette.muted);
     if (a == null) {
       final link = (i['link'] as Map).cast<String, dynamic>();
@@ -328,7 +329,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
                   : MediaSquare(store: widget.store, a: image, group: widget.group, label: '')),
         ),
         title: Text(link['title'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.link)),
-        subtitle: Text([if (host.isNotEmpty) host, _line(i)].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
+        subtitle: Text(Pure.facts([host, _line(i)]), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
         trailing: more,
         onTap: () => openLink(widget.store, link['url'] as String),
         onLongPress: () => _more(i),
@@ -462,7 +463,7 @@ class _SquareState extends State<MediaSquare> {
     return Semantics(
       // Its own, not its row's: a photo alone in a row would name the row.
       container: true,
-      label: [if (widget.onTap != null) attachmentName(widget.a), widget.label].where((s) => s.isNotEmpty).join(', '),
+      label: Pure.said([if (widget.onTap != null) attachmentName(widget.a), widget.label]),
       image: true,
       button: widget.onTap != null,
       child: HeldMenu(open: widget.onLongPress, child: GestureDetector(

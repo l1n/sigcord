@@ -7,6 +7,7 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'pure.dart';
 import 'theme.dart';
 
 
@@ -65,7 +66,7 @@ class _OpeningCardState extends State<OpeningCard> {
           title: Text('$label?'),
           content: Text((widget.opening['screen'] as Map)['over_ask'] as String),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(label)),
           ],
         ),

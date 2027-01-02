@@ -9,6 +9,7 @@ use crate::backend::*;
 use crate::control::{self, ControlEvent, ReactionEmoji, Reassembler};
 use crate::rich;
 use crate::emoji::{self, Segment};
+use crate::{tr, tr_n};
 use crate::ids::*;
 use crate::manifest::*;
 use crate::reactions::{fallback_for, ReactionState};
@@ -17,6 +18,7 @@ use std::sync::Arc;
 use crate::views::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use thread_counts::Started;
 
 pub mod acted;
 mod app_groups;
@@ -40,7 +42,9 @@ pub mod stories;
 pub mod report_spam;
 mod message_actions;
 pub mod copy_ids;
+mod card_video;
 pub mod data_settings;
+mod discord;
 pub mod enter_key;
 pub mod reaction_notes;
 pub mod read_at_newest;
@@ -48,6 +52,9 @@ pub mod arrive;
 mod deleted;
 mod announce_only;
 mod erased;
+pub mod files_again;
+mod history_again;
+mod early_asks;
 mod from_phone;
 mod read_notes;
 mod late_history;
@@ -57,8 +64,10 @@ mod elsewhere;
 pub mod forward;
 mod names;
 mod pending;
+mod pieces;
 mod removals;
 mod saving;
+mod thread_counts;
 pub mod notify_profiles;
 pub mod server_folders;
 pub mod told;
@@ -87,6 +96,15 @@ pub enum Command {
     /// Answer a history request (after a pause unless we own the server,
     /// and only if nobody has meanwhile).
     AnswerHistory { control: GroupId, groups: Vec<GroupId>, id: String, key: String, before: u64, now: bool },
+    /// Someone in `server` asks for files Signal has deleted (`first`: we
+    /// answer at once; `members`: how many might): look which we have
+    /// (engine/files_again.rs).
+    AnswerFiles { server: ServerId, control: GroupId, who: Aci, id: String, key: String, files: Vec<String>, first: bool, members: usize },
+    /// `from` answers our request `id`: `data` says where `files` are (by
+    /// their number in it, and as the store names them).
+    TakeFiles { server: ServerId, from: Aci, id: String, key: String, secret: [u8; 32], data: String, files: Vec<(u32, String)> },
+    /// Our phone uploaded these again: (their id, their id there).
+    TakePhoneFiles { files: Vec<(String, String)> },
     /// Let someone in with one of our invite codes, counting a use.
     AdmitByCode { server: ServerId, who: Aci, code: String },
     /// Someone used one of our bot's slash commands.
@@ -161,6 +179,9 @@ pub enum Change {
     /// the other way about: the connection or the setting changed
     /// (`Client::set_connection`).
     Downloads,
+    /// A file that Signal had deleted came again, or how it stands is
+    /// another now (`Client::file_again`): draw it anew.
+    File { id: String },
     /// Notification profiles changed, or another is on, or none
     /// (engine/notify_profiles.rs).
     NotifyProfiles,
@@ -295,6 +316,7 @@ impl Incoming {
     }
     /// What it is, for a log line: kind, server, version, ids. Never its
     /// contents.
+    // Not translated: for the log.
     fn describe(&self) -> String {
         let short = |id: &str| id.chars().take(8).collect::<String>();
         match self {
@@ -485,6 +507,9 @@ pub struct EngineSnapshot {
     /// Notification profiles, Signal's and ours (engine/notify_profiles.rs).
     #[serde(default, skip_serializing_if = "notify_profiles::Profiles::is_empty")]
     pub profiles: notify_profiles::Profiles,
+    /// Files asked of others and given to them (engine/files_again.rs).
+    #[serde(default, skip_serializing_if = "files_again::Kept::is_empty")]
+    pub files: files_again::Kept,
     /// Chat colours and wallpapers (engine/chat_style.rs). On this device
     /// only.
     #[serde(default, skip_serializing_if = "crate::chat_style::Styles::is_empty")]
@@ -540,7 +565,17 @@ pub struct Engine {
     /// requests someone has answered.
     history_asked: HashMap<String, (BTreeSet<GroupId>, [u8; 32], u64)>,
     history_last_ask: HashMap<GroupId, u64>,
+    /// Channels whose history hasn't come, how often we've asked for it
+    /// again, and the first wait, ms (engine/history_again.rs).
+    history_awaited: HashMap<GroupId, u32>,
+    history_retry: u64,
+    /// What we were told there's history in, and when we'll ask; within how
+    /// long that is, ms; and the chat opened last.
+    history_soon: Vec<(u64, Vec<GroupId>)>,
+    history_spread: u64,
+    history_opened: Option<GroupId>,
     history_answered: BTreeSet<(String, GroupId)>,
+    early_asks: Vec<early_asks::Early>,
     /// What others share, and our own choices.
     presence: HashMap<Aci, crate::presence::Presence>,
     my_presence: crate::presence::MyPresence,
@@ -581,6 +616,7 @@ pub struct Engine {
     /// Notification profiles, and the clock where this device is, for their
     /// schedules (engine/notify_profiles.rs).
     profiles: notify_profiles::Profiles,
+    files: files_again::Files,
     zone: crate::local_clock::Zone,
     /// Commands from recording our own sends (see `take_deferred`).
     deferred: Vec<Command>,
@@ -668,12 +704,25 @@ pub struct Engine {
     /// Something other than messages changed since the last save.
     state_dirty: bool,
     reassembler: Reassembler,
+    /// Files that came with a piece of a control message, by its sender and
+    /// id, until the rest comes (engine/pieces.rs).
+    piece_files: HashMap<(Aci, String), Vec<Attachment>>,
     /// Connected to Signal, as the backend last said (the apps take it as
     /// connected until told otherwise, so this does too).
     connected: bool,
     /// Our backend is the demo's made-up network ([`crate::backend::Backend::made_up`]).
     made_up: bool,
     clock: u64,
+}
+
+/// A custom emoji that isn't there, or not any more: a reaction can outlast
+/// its emoji.
+fn not_of_server(name: &str) -> String {
+    tr!(":{name}: is not an emoji of this server", in "why a reaction wasn't given; {name} is one of a server's own emoji, as it's typed")
+}
+
+fn not_signals(emoji: &str) -> String {
+    tr!("{emoji} is not an emoji Signal accepts", in "why a reaction wasn't given")
 }
 
 impl Engine {
@@ -700,7 +749,13 @@ impl Engine {
             reminded: BTreeSet::new(),
             history_asked: HashMap::new(),
             history_last_ask: HashMap::new(),
+            history_awaited: HashMap::new(),
+            history_retry: 600_000,
+            history_soon: vec![],
+            history_spread: 60_000,
+            history_opened: None,
             history_answered: BTreeSet::new(),
+            early_asks: vec![],
             presence: HashMap::new(),
             my_presence: Default::default(),
             adult: false,
@@ -719,6 +774,7 @@ impl Engine {
             heard: BTreeMap::new(),
             arranged: Default::default(),
             profiles: Default::default(),
+            files: Default::default(),
             zone: Default::default(),
             deferred: vec![],
             acting: Default::default(),
@@ -768,6 +824,7 @@ impl Engine {
             progress: Default::default(),
             state_dirty: false,
             reassembler: Reassembler::default(),
+            piece_files: HashMap::new(),
             connected: true,
             made_up: false,
             clock: 0,
@@ -826,6 +883,7 @@ impl Engine {
             heard: self.heard.clone(),
             arranged: self.arranged.clone(),
             profiles: self.profiles.clone(),
+            files: self.files.kept.clone(),
         }
     }
 
@@ -873,6 +931,7 @@ impl Engine {
         self.heard = s.heard;
         self.arranged = s.arranged;
         self.profiles = s.profiles;
+        self.files.kept = s.files;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
         self.edits_from_save();
         self.clients_from_save();
@@ -970,6 +1029,7 @@ impl Engine {
         }
         ops.extend(std::mem::take(&mut self.stories.over).into_iter().map(|file| StoreOp::DoneWith { file }));
         ops.extend(self.photos.ops());
+        ops.extend(self.our_mark());
         ops
     }
 
@@ -1120,6 +1180,7 @@ impl Engine {
         if !rest.is_empty() {
             self.pending.insert(*g, rest);
         }
+        self.note_carried(g, &v);
         (v, exhausted)
     }
 
@@ -1154,22 +1215,37 @@ impl Engine {
         if matches!(patch, Patch::Delete) && r.author == self.me {
             self.reactions_seen(|g, t| (g, t) == (&r.group, r.sent_at));
         }
-        if let Some(m) = self.held_message_mut(r) {
+        // What may put a card's video in it, or take it out.
+        let was = matches!(patch, Patch::Edit(..) | Patch::Delete | Patch::StartTimer(_)).then(|| self.cards_near(r));
+        let in_card = matches!(patch, Patch::Delete) && self.lookup(r).is_some_and(|m| self.in_card(&r.group, &m));
+        let found = self.change_message(r, |m| {
             patch.apply(m);
+            m.was_in_card |= in_card;
+        });
+        if let Some(was) = was.filter(|_| found) {
+            self.cards_changed(r, was);
+        }
+        found
+    }
+
+    /// Change a message wherever it is. False if it's nowhere.
+    fn change_message(&mut self, r: &MessageRef, change: impl FnOnce(&mut StoredMessage)) -> bool {
+        if let Some(m) = self.held_message_mut(r) {
+            change(m);
             if self.store.is_some() {
                 self.dirty_msgs.insert(r.clone());
             }
             return true;
         }
         if let Some(m) = self.pending.get_mut(&r.group).and_then(|l| l.iter_mut().find(|m| m.author == r.author && m.sent_at == r.sent_at)) {
-            patch.apply(m);
+            change(m);
             return true;
         }
         if self.held(r) || self.removed.contains(r) {
             return false;
         }
         let Some(mut m) = self.store.as_ref().and_then(|s| s.get(r)) else { return false };
-        patch.apply(&mut m);
+        change(&mut m);
         self.pending.entry(r.group).or_default().push(m);
         true
     }
@@ -1471,7 +1547,7 @@ impl Engine {
     /// A 1:1 chat's name: the other person's, or Note to Self.
     fn dm_name(&self, peer: &Aci) -> String {
         if peer == &self.me {
-            "Note to Self".into()
+            crate::new_message::NOTE_TO_SELF.text().into()
         } else {
             self.display_name(peer, None)
         }
@@ -1533,12 +1609,15 @@ impl Engine {
                     return c.name.clone();
                 }
             }
+            // Not translated: this name goes into sticker packs and the audit
+            // log too (docs/design/languages-lists.md), as the next does.
             return "You".into();
         }
         self.contacts
             .get(who)
             .map(|c| c.name.clone())
             .filter(|n| !n.is_empty())
+            // Not translated: as above.
             .unwrap_or_else(|| format!("User {}", &who.0[..who.0.len().min(6)]))
     }
 
@@ -1661,6 +1740,7 @@ impl Engine {
                 self.progress.unlinked = true;
                 changes.extend(self.progress_news());
             }
+            BackendEvent::PhoneFiles { target, answer } => cmds.extend(self.phone_said(target, answer)),
             // The client reads the new organisation itself.
             BackendEvent::StorageChanged => {}
             // The client takes it apart (client/saving.rs).
@@ -1761,6 +1841,7 @@ impl Engine {
                     }
                     // Newly in a control group: introduce ourselves and ask for the manifest.
                     if self.is_control_group(&gid) && now_member && !was_member {
+                        // Not translated: for the log.
                         cmds.extend(self.hello_and_sync(&gid, "newly in its control group"));
                     }
                     // Someone who named one of our invite codes is now asking.
@@ -1902,19 +1983,14 @@ impl Engine {
             }
             BackendEvent::Message { group, author, sent_at, body, quote, sticker, attachments, edit_of, meta } => {
                 if control::is_control_body(&body) {
-                    let now = self.now();
-                    match self.reassembler.push(&author, &body, now) {
-                        Ok(Some(ev)) => {
-                            let before = self.reactions_before_control(&ev, &author);
-                            let (c, k) = self.handle_control(group, &author, ev, &attachments);
-                            if let Some((target, before)) = before {
-                                self.reacted(&target, &author, &before, sent_at);
-                            }
-                            changes.extend(c);
-                            cmds.extend(k);
+                    if let Some((ev, files)) = self.control_piece(&author, &body, attachments) {
+                        let before = self.reactions_before_control(&ev, &author);
+                        let (c, k) = self.handle_control(group, &author, ev, &files);
+                        if let Some((target, before)) = before {
+                            self.reacted(&target, &author, &before, sent_at);
                         }
-                        Ok(None) => {}
-                        Err(e) => tracing::debug!("bad control message from {author:?}: {e}"),
+                        changes.extend(c);
+                        cmds.extend(k);
                     }
                     return (changes, cmds);
                 }
@@ -2011,7 +2087,7 @@ impl Engine {
                     if self.patch_message(&r, edit.clone()) {
                         changes.push(Change::Messages { group });
                         for (target, copy_sent_at, header, wait) in copies {
-                            cmds.push(Command::CrosspostChange { target, copy_sent_at, header, edit: Some(body.clone()), wait, at: sent_at });
+                            cmds.push(Command::CrosspostChange { target, copy_sent_at, header, edit: Some(self.passed_on_text(&group, &r.author, &body)), wait, at: sent_at });
                         }
                     } else {
                         self.patch_early(r.clone(), edit);
@@ -2031,7 +2107,11 @@ impl Engine {
                 if self.is_erased(&r) {
                     return (changes, cmds);
                 }
-                if !meta.view_once && meta.timer().is_none() && meta.special.is_none() {
+                // A card's video goes with its card (engine/card_video.rs):
+                // no news of its own.
+                let in_card = self.comes_into_card(&r, &body, quote.as_ref(), sticker.as_ref(), &attachments, &meta);
+                quiet |= in_card;
+                if !in_card && !meta.view_once && meta.timer().is_none() && meta.special.is_none() {
                     cmds.extend(self.crossposts(group, &author, sent_at, &body, &attachments));
                 }
                 // One of our bot's slash commands.
@@ -2041,7 +2121,7 @@ impl Engine {
                     }
                 }
                 // AutoMod's spam rule, which every app runs.
-                let spam = if edit_of.is_none() { self.note_for_spam(group, &author, sent_at, &body) } else { None };
+                let spam = if edit_of.is_none() && !in_card { self.note_for_spam(group, &author, sent_at, &body) } else { None };
                 if spam.is_some() {
                     if self.spam_flagged.len() > 10_000 {
                         self.spam_flagged.clear();
@@ -2063,7 +2143,8 @@ impl Engine {
                 // real mention gets through a mute.
                 let mention = self.mention_in(&group, &author, sent_at, &body, &meta.ranges, quote.as_ref());
                 let mentioned = mention.is_some_and(|k| k != inbox::MentionKind::Reply);
-                // An app's answer we've posted elsewhere doesn't count as unread.
+                // An app's answer we've posted elsewhere doesn't count as
+                // unread, nor does a card's video.
                 let counted = if quiet { self.me.clone() } else { author.clone() };
                 self.bump_activity(group, &counted, sent_at, mention.is_some());
                 let expires_in = meta.timer();
@@ -2102,9 +2183,13 @@ impl Engine {
                     special: meta.special,
                     viewed_by: vec![],
                     server_guid: meta.server_guid,
+                    was_in_card: false,
                 };
                 self.once_arrived(&r, &mut msg);
                 self.viewed_arrived(&r, &mut msg);
+                self.files_arrived(&r, &msg);
+                self.note_carried(&group, [&msg]);
+                changes.extend(self.bridge_news());
                 // Ours, from another device: read up to it (engine/acted.rs).
                 self.sent_elsewhere(group, &msg);
                 changes.extend(self.code_came(&group, &msg));
@@ -2113,6 +2198,7 @@ impl Engine {
                 if !quiet && !read {
                     self.maybe_notify(group, &msg, mentioned);
                 }
+                let here = r.clone();
                 if self.held(&r) && (self.store.is_none() || self.loaded.contains(&group)) {
                     let list = self.messages.entry(group).or_default();
                     let pos = list.partition_point(|m| (m.sent_at, &m.author) <= (sent_at, &msg.author));
@@ -2137,6 +2223,8 @@ impl Engine {
                     // Not open, or older than what's open: straight to disk.
                     self.pending.entry(group).or_default().push(msg);
                 }
+                // One in its card already wasn't counted.
+                self.cards_changed(&here, [false, in_card]);
                 changes.push(Change::Messages { group });
                 changes.push(Change::Servers);
             }
@@ -2186,6 +2274,7 @@ impl Engine {
             .collect();
         let mut cmds = vec![];
         for (control, chans) in due {
+            // Not translated: for the log.
             cmds.extend(self.hello_and_sync(&control, "in its control group, and it never had our hello"));
             cmds.extend(self.ask_history(chans));
         }
@@ -2218,6 +2307,7 @@ impl Engine {
     }
 
     /// How we see a group, for a log line about whom we trusted in it.
+    // Not translated: for the log.
     fn group_seen(&self, g: &GroupId) -> String {
         match self.groups.get(g) {
             None => "we don't know that group".into(),
@@ -2250,6 +2340,7 @@ impl Engine {
                 let wanted = self.snapshot_wanted(&server_id, version, &id);
                 let trusted = self.is_signal_admin(sender, &group);
                 let att = attachments.first().cloned();
+                // Not translated: for the log.
                 let what = || format!("snapshot file v{version} ({}) of server {}", id.chars().take(8).collect::<String>(), server_id.0);
                 if !wanted {
                     // We have it, or newer.
@@ -2362,43 +2453,26 @@ impl Engine {
                 }
             }
             ControlEvent::HistoryRequest { groups, id, key, before } => {
-                if self.history_asked.contains_key(&id) {
-                    return (changes, cmds);
-                }
-                let Some((s, None)) = self.locate(&group) else { return (changes, cmds) };
-                let m = &s.manifest;
-                // From another device of ours: any device of ours that's in
-                // the channel can answer. From someone else: only its admins.
-                let ours = sender == &self.me;
-                let serve: Vec<GroupId> = groups
-                    .into_iter()
-                    .take(m.channels.len())
-                    .filter(|g| {
-                        let Some(ch) = m.channel_by_group(g) else { return false };
-                        let Some(info) = self.groups.get(g) else { return false };
-                        info.members.contains(sender)
-                            && m.can_view(sender, ch)
-                            && info.members.contains(&self.me)
-                            && (ours || info.admins.contains(&self.me))
-                            && !self.history_answered.contains(&(id.clone(), *g))
-                    })
-                    .collect();
-                if !serve.is_empty() {
-                    let now = m.owner == self.me;
-                    cmds.push(Command::AnswerHistory { control: group, groups: serve, id, key, before, now });
-                }
+                cmds.extend(self.history_request(group, sender, groups, id, key, before));
             }
             ControlEvent::HistoryRef { groups, id, key, count: _, sha256 } => {
                 if self.history_answered.len() > 4096 {
                     self.history_answered.clear();
                 }
                 for g in &groups {
-                    self.history_answered.insert((id.clone(), *g));
+                    // But what we carry from elsewhere they haven't got.
+                    if !self.carries(&self.me, g) {
+                        self.history_answered.insert((id.clone(), *g));
+                    }
                 }
                 let Some((s, None)) = self.locate(&group) else { return (changes, cmds) };
                 let owner = s.manifest.owner == *sender;
                 let Some((left, secret, _)) = self.history_asked.get_mut(&id) else { return (changes, cmds) };
-                let Some(attachment) = attachments.first().cloned() else { return (changes, cmds) };
+                let Some(attachment) = attachments.first().cloned() else {
+                    // Not translated: for the log.
+                    tracing::warn!("an answer with the history of {} channels came without its file", groups.len());
+                    return (changes, cmds);
+                };
                 // Only channels it may vouch for: its owner, the channel's
                 // Signal admins, or another device of ours.
                 let vouched: Vec<GroupId> = groups
@@ -2419,6 +2493,8 @@ impl Engine {
                 }
                 cmds.push(Command::FetchHistory { groups: vouched, sender: sender.clone(), attachment, sha256, id, key, secret });
             }
+            ControlEvent::FilesWanted { id, key, at, files, except } => cmds.extend(self.files_wanted(group, sender, id, key, at, files, except)),
+            ControlEvent::FilesAgain { id, key, files, coming, data } => cmds.extend(self.files_said(group, sender, id, key, files, coming, data)),
             ControlEvent::HistoryReady { groups } => {
                 cmds.extend(self.history_ready(group, sender, groups));
             }
@@ -2593,6 +2669,7 @@ impl Engine {
             }
             Incoming::Delta(d) => {
                 if d.id != d.chain_id() {
+                    // Not translated: for the log, as are the refusals below.
                     return Err((known.then(|| sid.clone()), Rejection::Invalid("delta id doesn't match its content".into())));
                 }
                 Incoming::Delta(d)
@@ -2603,9 +2680,11 @@ impl Engine {
             // control group sent it. Signal's own group system enforces
             // who is admin, so a plain member can't forge one.
             let Incoming::Full(m) = inc else {
+                // Not translated: for the log.
                 return Err((None, Rejection::MissingPermission("a full snapshot first")));
             };
             if !self.catch_up_ok(sender, &m, None) {
+                // Not translated: for the log.
                 return Err((None, Rejection::MissingPermission("signal admin of control group")));
             }
             if m.deleted {
@@ -2628,7 +2707,7 @@ impl Engine {
             Incoming::Delta(d) => d.header.deleted,
         };
         if deletion && sender != &state.manifest.owner {
-            return Err((Some(sid), Rejection::Invalid("only the owner can delete the server".into())));
+            return Err((Some(sid), Rejection::OwnerOnly));
         }
         let next = match (parent, &inc) {
             (Some(parent), _) => {
@@ -2796,21 +2875,20 @@ impl Engine {
             .rev()
             .map(|r| {
                 let channel = |id: &str| s.manifest.channel(&ChannelId(id.into())).map(|c| format!("#{}", c.name));
-                let w = crate::admin_view::audit_words(&r.kind, &r.target, &r.detail, &channel);
+                let by_name = self.display_name(&r.by, Some(&s.manifest));
+                let w = crate::admin_view::audit_words(&r.kind, &by_name, &r.target, &r.detail, &r.reason, &channel);
                 AuditView {
                     at: r.at,
                     by: r.by.0.clone(),
-                    by_name: self.display_name(&r.by, Some(&s.manifest)),
+                    by_name,
                     kind: r.kind.clone(),
                     target: r.target.clone(),
                     detail: r.detail.clone(),
-                    verb: w.verb,
-                    target_label: w.target,
+                    line: w.line,
                     detail_label: w.detail,
-                    detail_time: w.detail_time,
+                    until: w.until,
                     group: crate::admin_view::audit_group(&r.kind).into(),
                     reason: r.reason.clone(),
-                    reason_label: crate::mod_reason::audit_words(&r.reason),
                 }
             })
             .collect()
@@ -2925,14 +3003,17 @@ impl Engine {
     /// show it apart; official Signal clients don't see it.
     pub fn super_react(&mut self, target: &MessageRef, emoji: ReactionEmoji, add: bool) -> Result<(Vec<Change>, Vec<Command>), String> {
         let me = self.me.clone();
+        // Not translated: the apps offer it nowhere else.
         let Some(m) = self.server_of_group(&target.group).cloned() else { return Err("super reactions are for server channels".into()) };
+        // Not translated: as above.
         let Some(ch) = m.channel_by_group(&target.group) else { return Err("super reactions are for server channels".into()) };
         if add && !m.permissions_in(&me, ch).contains(Permissions::ADD_REACTIONS) {
+            // Not translated: the client says so first (`may_react`).
             return Err("you can't react in this channel".into());
         }
         match &emoji {
-            ReactionEmoji::Custom(name) if m.emoji_named(name).is_none() => return Err(format!(":{name}: is not an emoji of this server")),
-            ReactionEmoji::Unicode(e) if !emoji::is_signal_reaction_emoji(e) => return Err(format!("{e} is not an emoji")),
+            ReactionEmoji::Custom(name) if m.emoji_named(name).is_none() => return Err(not_of_server(name)),
+            ReactionEmoji::Unicode(emoji) if !emoji::is_signal_reaction_emoji(emoji) => return Err(tr!("{emoji} is not an emoji")),
             _ => {}
         }
         let at = self.now();
@@ -2952,6 +3033,7 @@ impl Engine {
     pub fn react(&mut self, target: &MessageRef, emoji: ReactionEmoji, add: bool) -> Result<(Vec<Change>, Vec<Command>), String> {
         let me = self.me.clone();
         let manifest = self.server_of_group(&target.group).cloned();
+        let target = &if add { target.clone() } else { self.reacted_on(target, &emoji) };
         let at = self.now();
         if self.store.is_none() {
             self.state_dirty = true;
@@ -2959,16 +3041,17 @@ impl Engine {
         if add {
             if let Some(ch) = manifest.as_ref().and_then(|m| m.channel_by_group(&target.group).map(|c| (m, c))) {
                 if !ch.0.permissions_in(&me, ch.1).contains(Permissions::ADD_REACTIONS) {
+                    // Not translated: the client says so first (`may_react`).
                     return Err("you can't react in this channel".into());
                 }
             }
         }
         let Some(m) = manifest else {
             let ReactionEmoji::Unicode(e) = emoji else {
-                return Err("custom emoji only work in server channels".into());
+                return Err(tr!("custom emoji only work in server channels").into());
             };
             if !emoji::is_signal_reaction_emoji(&e) {
-                return Err(format!("{e} is not an emoji Signal accepts"));
+                return Err(not_signals(&e));
             }
             self.reaction_mut(target).apply_signal(&me, &e, !add, at);
             return Ok((
@@ -2978,12 +3061,12 @@ impl Engine {
         };
         if let ReactionEmoji::Custom(name) = &emoji {
             if m.emoji_named(name).is_none() {
-                return Err(format!(":{name}: is not an emoji of this server"));
+                return Err(not_of_server(name));
             }
         }
         if let ReactionEmoji::Unicode(e) = &emoji {
             if !emoji::is_signal_reaction_emoji(e) {
-                return Err(format!("{e} is not an emoji Signal accepts"));
+                return Err(not_signals(e));
             }
         }
         let state = self.reaction_mut(target);
@@ -3110,7 +3193,7 @@ impl Engine {
         }
         // Read there after we marked it unread here: the newer read wins.
         self.end_mark(g);
-        let unread = self.others_after(g, up_to).len() as u32;
+        let unread = self.unread_after(g, up_to).len() as u32;
         let a = self.activity.entry(*g).or_default();
         a.read_up_to = up_to;
         // Which of the rest mention us isn't known without loading
@@ -3464,15 +3547,18 @@ impl Engine {
             return s;
         }
         if let Some(s) = &msg.sticker {
-            return format!("Sticker {}", s.emoji);
+            return tr!("Sticker {emoji}", in "a message in a notification: a sticker, by the emoji it goes with", emoji = s.emoji);
         }
         match msg.attachments.first() {
-            Some(a) if a.content_type.starts_with("image/") => "📷 Photo".into(),
+            Some(a) if a.content_type.starts_with("image/") => tr!("📷 Photo", in "a message in a notification").into(),
             // Not its file's name, which says nothing to the person.
-            Some(a) if a.voice => "🎤 Voice message".into(),
+            Some(a) if a.voice => tr!("🎤 Voice message", in "a message in a notification").into(),
             // Which comes without a name.
-            Some(a) if a.file_name.is_none() && a.content_type.starts_with("video/") => "🎥 Video".into(),
-            Some(a) => format!("📎 {}", a.file_name.clone().unwrap_or_else(|| "File".into())),
+            Some(a) if a.file_name.is_none() && a.content_type.starts_with("video/") => tr!("🎥 Video", in "a message in a notification").into(),
+            Some(a) => match &a.file_name {
+                Some(name) => format!("📎 {name}"),
+                None => tr!("📎 File", in "a message in a notification").into(),
+            },
             None => String::new(),
         }
     }
@@ -3484,7 +3570,7 @@ impl Engine {
             return self.dm_name(&peer);
         }
         match self.locate(group) {
-            Some((s, Some(c))) => format!("#{} · {}", c.name, s.manifest.name),
+            Some((s, Some(c))) => crate::lang::facts([format!("#{}", c.name), s.manifest.name.clone()]),
             _ => self.groups.get(group).map(|g| g.title.clone()).unwrap_or_else(|| "Signal".into()),
         }
     }
@@ -3549,17 +3635,18 @@ impl Engine {
             }
             who
         });
+        let discord = groups.iter().filter_map(|g| Some((*g, Self::discord_hosts(&self.locate(g)?.0.manifest)))).filter(|(_, hosts)| !hosts.is_empty()).collect::<HashMap<_, _>>();
         let mut held = vec![];
         let mut skip: HashSet<MessageRef> = self.removed.iter().cloned().collect();
         for g in &groups {
             for m in self.messages.get(g).into_iter().flatten().chain(self.pending.get(g).into_iter().flatten()) {
                 skip.insert(MessageRef { group: *g, author: m.author.clone(), sent_at: m.sent_at });
-                if query.matches(m, authors.as_ref(), &self.me) {
+                if query.matches(m, authors.as_ref(), &self.me, discord.get(g).is_some_and(|d| d.contains(&m.author))) {
                     held.push((*g, m.clone()));
                 }
             }
         }
-        crate::search::SearchPlan { query, me: self.me.clone(), groups, authors, held, skip, store: self.store.clone() }
+        crate::search::SearchPlan { query, me: self.me.clone(), groups, authors, discord, held, skip, store: self.store.clone() }
     }
 
     pub fn search_views(&self, hits: Vec<(GroupId, StoredMessage)>) -> Vec<SearchHit> {
@@ -3598,7 +3685,7 @@ impl Engine {
                     title: m.name.clone(),
                     author: e.created_by.0.clone(),
                     author_name: self.display_name(&e.created_by, Some(m)),
-                    body: format!("{} is starting now", e.name),
+                    body: tr!("{event} is starting now", event = e.name),
                     sent_at: e.start,
                     mention: false,
                     request: false,
@@ -3678,7 +3765,7 @@ impl Engine {
             0,
             ServerView {
                 id: HOME.into(),
-                name: "Signal".into(),
+                name: crate::share::SIGNAL.into(),
                 icon_emoji: None,
                 unread,
                 mentions,
@@ -3735,6 +3822,7 @@ impl Engine {
                     can_call: dm_peer(&g.group.id).is_some_and(|p| p != self.me && !self.blocked.contains(&p)) && !self.is_request(&g.group.id),
                     safety_changed: dm_peer(&g.group.id).is_some_and(|p| self.safety_changed.contains(&p)),
                     tags: vec![],
+                    bridged: None,
                     age_restricted: false,
                     age_gate: false,
                     slowmode: 0,
@@ -3763,8 +3851,8 @@ impl Engine {
             chans.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then(a.name.cmp(&b.name)));
             return ChannelTree {
                 server: HOME.into(),
-                name: "Signal".into(),
-                categories: vec![CategoryView { id: None, name: "Groups".into(), channels: chans }],
+                name: crate::share::SIGNAL.into(),
+                categories: vec![CategoryView { id: None, name: tr!("Groups", in "a heading: your Signal chats that are in no server").into(), channels: chans }],
                 permissions: vec![],
                 is_owner: false,
                 can_manage: false,
@@ -3844,6 +3932,7 @@ impl Engine {
                             can_call: false,
                             safety_changed: false,
                             tags: c.tags.clone(),
+                            bridged: self.channel_bridged(m, c),
                             age_restricted: c.age_restricted,
                             age_gate: c.age_restricted && !self.adult,
                             slowmode: c.slowmode,
@@ -4009,11 +4098,11 @@ impl Engine {
             .collect();
         rest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         if !rest.is_empty() {
-            sections.push(MemberSection { title: "Members".into(), color: None, offline: false, members: rest });
+            sections.push(MemberSection { title: tr!("Members", in "a heading in a server's member list: those without a role of their own there").into(), color: None, offline: false, members: rest });
         }
         let mut sections = crate::admin_view::by_presence(sections);
         if !pending.is_empty() {
-            sections.push(MemberSection { title: pending::TITLE.into(), color: None, offline: false, members: pending });
+            sections.push(MemberSection { title: pending::TITLE.text().into(), color: None, offline: false, members: pending });
         }
         let roles = m
             .sorted_roles()
@@ -4106,22 +4195,13 @@ impl Engine {
         let Some(list) = self.messages.get(group) else { return vec![] };
         let end = before.map(|b| list.partition_point(|m| m.sent_at < b)).unwrap_or(list.len());
         let roots = manifest.map(|m| self.thread_roots(m, group)).unwrap_or_default();
-        if roots.is_empty() {
-            let start = end.saturating_sub(limit);
-            return list[start..end].iter().map(|msg| self.message_view(group, msg, manifest)).collect();
-        }
-        // Thread messages show in their thread, not here.
+        // Thread messages show in their thread, not here, and a card's video
+        // in its card.
         let mut memo = HashMap::new();
-        let mut picked: Vec<&StoredMessage> = vec![];
-        for msg in list[..end].iter().rev() {
-            if self.thread_of(group, &roots, msg, &mut memo).is_none() {
-                picked.push(msg);
-                if picked.len() == limit {
-                    break;
-                }
-            }
-        }
-        picked.iter().rev().map(|msg| self.message_view(group, msg, manifest)).collect()
+        let here = |msg: &&StoredMessage| (roots.is_empty() || self.thread_of(group, &roots, msg, &mut memo).is_none()) && !self.in_card(group, msg);
+        let picked: Vec<&StoredMessage> = list[..end].iter().rev().filter(here).take(limit).collect();
+        let started = if roots.is_empty() { Started::default() } else { self.started(group, roots, &picked) };
+        picked.iter().rev().map(|msg| self.message_view_with(group, msg, manifest, &started)).collect()
     }
 
     /// A group's pinned messages, newest pin first.
@@ -4129,13 +4209,11 @@ impl Engine {
         let manifest = self.server_of_group(group);
         let now = now_ms();
         let Some(pins) = self.pins.get(group) else { return vec![] };
-        pins.iter()
-            .rev()
-            .filter(|p| p.until.map(|u| u > now).unwrap_or(true))
-            .filter_map(|p| self.lookup(&p.target))
-            .filter(|m| !m.deleted)
-            .map(|m| self.message_view(group, &m, manifest))
-            .collect()
+        let pinned: Vec<StoredMessage> =
+            pins.iter().rev().filter(|p| p.until.map(|u| u > now).unwrap_or(true)).filter_map(|p| self.lookup(&p.target)).filter(|m| !m.deleted).collect();
+        let roots = manifest.map(|m| self.thread_roots(m, group)).unwrap_or_default();
+        let started = self.started(group, roots, &pinned.iter().collect::<Vec<_>>());
+        pinned.iter().map(|m| self.message_view_with(group, m, manifest, &started)).collect()
     }
 
     /// A message wherever it is: in memory, waiting to be written, or on disk.
@@ -4158,10 +4236,14 @@ impl Engine {
     }
 
     fn message_view(&self, group: &GroupId, msg: &StoredMessage, manifest: Option<&Manifest>) -> MessageView {
+        self.message_view_with(group, msg, manifest, &self.started_alone(manifest, group, msg))
+    }
+
+    /// [`Self::message_view`], one of a page whose threads are counted.
+    fn message_view_with(&self, group: &GroupId, msg: &StoredMessage, manifest: Option<&Manifest>, started: &Started) -> MessageView {
         let r = MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at };
         let reactions = self
-            .reactions
-            .get(&r)
+            .reactions_shown(&r, msg)
             .map(|st| st.summarize(&self.me, manifest))
             .unwrap_or_default()
             .into_iter()
@@ -4197,10 +4279,11 @@ impl Engine {
         } else {
             (&msg.body, &msg.ranges)
         };
-        let body = rich::plain(text, ranges, &name_of);
+        // One from Discord is in its markdown, or came with what stands for it.
+        let discord = manifest.filter(|_| !msg.deleted).and_then(|m| Self::discord_post(m, group, &msg.author, &msg.body, &msg.ranges));
         let call = msg.call.as_ref().map(|c| {
             let now = self.wall();
-            let line = if c.group { format!("{} started a group call", self.display_name(&msg.author, manifest)) } else { c.words(now, msg.sent_at) };
+            let line = if c.group { tr!("{name} started a group call", name = self.display_name(&msg.author, manifest)) } else { c.words(now, msg.sent_at) };
             crate::views::CallView {
                 state: c.state_at(now, msg.sent_at).to_string(),
                 video: c.video,
@@ -4211,12 +4294,9 @@ impl Engine {
             }
         });
         let webhook_avatar = webhook.as_ref().and_then(|name| self.persona_avatar(manifest?, &msg.author, name));
-        let bridged_from = webhook.as_ref().and_then(|_| manifest?.bridges.iter().find(|b| b.host == msg.author)).map(|b| b.name.clone());
-        let thread = manifest.and_then(|m| {
-            let ch = m.channel_by_group(group)?;
-            let t = m.threads.values().find(|t| t.channel == ch.id && t.root_author == msg.author && t.root_sent_at == msg.sent_at)?;
-            Some(self.thread_summary(m, group, t))
-        });
+        let bridged_from = webhook.as_ref().and_then(|_| Self::bridge_of(manifest?, &msg.author)).map(|b| b.name.clone());
+        let tag = crate::name_tag::of_post(webhook.is_some(), bridged_from.as_deref());
+        let thread = manifest.and_then(|m| self.started_from(m, group, msg, started));
         let mut actions = self.message_actions(group, msg, webhook.is_some(), crosspost.is_some(), thread.is_some());
         // A reply to an archived thread's root would land in the thread,
         // which takes none (Client::quote_of refuses it).
@@ -4225,6 +4305,7 @@ impl Engine {
         }
         // The group mentions that count, everyone first, then roles; the
         // text's spans name them by their place here.
+        let mut look = None;
         let (group_mentions, group_ranges) = match manifest {
             Some(m) if !msg.deleted => {
                 let g = m.group_mentions(&msg.body, &msg.ranges, &msg.author);
@@ -4235,16 +4316,17 @@ impl Engine {
                     crate::manifest::GroupTarget::Everyone => g.everyone.then_some(0),
                     crate::manifest::GroupTarget::Role(id) => roles.iter().position(|r| &r.id == id).map(|i| i + usize::from(g.everyone)),
                 };
-                let ranges = m
-                    .group_mention_ranges(&rich::outside_code(text, ranges), &msg.author)
-                    .into_iter()
-                    .filter_map(|(r, t)| Some((r, at(&t)? as u16)))
-                    .collect::<Vec<_>>();
+                let mut find = |open: &str| m.group_mention_ranges(open, &msg.author).into_iter().filter_map(|(r, t)| Some((r, at(&t)? as u16))).collect::<Vec<_>>();
+                look = discord.as_ref().map(|d| crate::discord::look(d, manifest, &mut find));
+                let ranges = if look.is_some() { vec![] } else { find(&rich::outside_code(text, ranges)) };
                 (list, ranges)
             }
             _ => (vec![], vec![]),
         };
-        let spans = if msg.deleted { vec![] } else { rich::render(text, ranges, &name_of, manifest, &group_ranges) };
+        let crate::discord::TextLook { body, spans, blocks } = look.unwrap_or_else(|| {
+            let spans = if msg.deleted { vec![] } else { rich::render(text, ranges, &name_of, manifest, &group_ranges) };
+            crate::discord::TextLook { body: rich::plain(text, ranges, &name_of), spans, blocks: vec![] }
+        });
         crate::spoken::with_message(MessageView {
             ephemeral: false,
             sending: None,
@@ -4252,6 +4334,7 @@ impl Engine {
             crosspost,
             webhook,
             webhook_avatar,
+            tag,
             bridged_from,
             group: group.to_base64(),
             author: msg.author.0.clone(),
@@ -4259,9 +4342,10 @@ impl Engine {
             author_color: manifest.and_then(|m| m.display_color(&msg.author)),
             sent_at: msg.sent_at,
             segments: if msg.deleted { vec![] } else { emoji::segment(&body, manifest) },
-            jumbo: crate::views::message::jumbo(&spans),
+            jumbo: blocks.is_empty() && crate::views::message::jumbo(&spans),
             right_to_left: rich::right_to_left(&spans),
             spans,
+            blocks,
             actions,
             grouped: false,
             imported: msg.imported.is_some(),
@@ -4283,7 +4367,10 @@ impl Engine {
                 // A reply to view-once media never shows it (Signal's
                 // "View-once media"), whatever the quote carries.
                 let once = self.is_view_once(&MessageRef { group: *group, author: q.author.clone(), sent_at: q.sent_at });
-                let mut text = if once { view_once::once_text(None).into() } else { rich::plain(text, ranges, &name_of) };
+                let mut text = match once {
+                    true => view_once::once_text(None).into(),
+                    false => self.discord_quoted(manifest, group, q).unwrap_or_else(|| rich::plain(text, ranges, &name_of)),
+                };
                 // A quoted contact card or payment has no text of its own.
                 if text.is_empty() {
                     text = self.quoted_special(group, q, manifest).unwrap_or_default();
@@ -4291,6 +4378,7 @@ impl Engine {
                 QuoteView {
                     author: q.author.0.clone(),
                     webhook: hook.is_some(),
+                    tag: crate::name_tag::of_post(hook.is_some(), manifest.and_then(|m| Self::bridge_of(m, &q.author)).map(|b| b.name.as_str())),
                     author_name: hook.unwrap_or_else(|| self.display_name(&q.author, manifest)),
                     sent_at: q.sent_at,
                     text,
@@ -4310,6 +4398,7 @@ impl Engine {
             poll: msg.poll.as_ref().map(|p| self.poll_view(p, manifest)),
             // An activity's card says where its link goes: no preview too.
             previews: if crate::activity::parse_start(&msg.body).is_some() { vec![] } else { msg.previews.clone() },
+            card_video: self.card_video(group, msg, manifest),
             pinned: self.is_pinned(&r),
             buttons: self.buttons.get(&MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at }).cloned().unwrap_or_default(),
             flagged: manifest.and_then(|m| m.automod_violation(&msg.author, &msg.body, &msg.ranges)).is_some()
@@ -4371,10 +4460,12 @@ impl Engine {
     /// How many messages each of these threads has, and when its last was
     /// sent. (None: it has none.)
     fn thread_tallies(&self, g: &GroupId, roots: &HashMap<(Aci, u64), &Thread>, from: u64) -> HashMap<String, (u32, u64)> {
-        let began: HashMap<&str, u64> = roots.values().map(|t| (t.id.as_str(), t.root_sent_at)).collect();
+        let began: HashMap<&str, u64> = roots.values().map(|t| (t.id.as_str(), t.since())).collect();
         let (mut memo, mut out) = (HashMap::new(), HashMap::<String, (u32, u64)>::new());
         let Some(list) = self.messages.get(g) else { return out };
-        for msg in list.iter().skip(list.partition_point(|x| x.sent_at < from)).filter(|m| !m.deleted) {
+        #[cfg(test)]
+        thread_counts::TALLIED.set(thread_counts::TALLIED.get() + 1);
+        for msg in list.iter().skip(list.partition_point(|x| x.sent_at < from)).filter(|m| !m.deleted && !self.in_card(g, m)) {
             let Some(id) = self.thread_of(g, roots, msg, &mut memo) else { continue };
             if began.get(id.as_str()).is_some_and(|at| msg.sent_at >= *at) {
                 let (count, last_at) = out.entry(id).or_default();
@@ -4382,11 +4473,6 @@ impl Engine {
             }
         }
         out
-    }
-
-    fn thread_summary(&self, m: &Manifest, g: &GroupId, t: &Thread) -> ThreadView {
-        let tally = self.thread_tallies(g, &self.thread_roots(m, g), t.root_sent_at).remove(&t.id);
-        self.thread_view(m, g, t, tally)
     }
 
     fn thread_view(&self, m: &Manifest, g: &GroupId, t: &Thread, tally: Option<(u32, u64)>) -> ThreadView {
@@ -4407,10 +4493,14 @@ impl Engine {
             // A post's root starts with its title: the preview is the rest.
             preview: root
                 .as_ref()
-                .map(|r| match r.body.split_once('\n') {
-                    Some((first, rest)) if first.trim() == t.name.trim() => rest.chars().take(200).collect(),
-                    None if r.body.trim() == t.name.trim() => String::new(),
-                    _ => r.body.chars().take(200).collect(),
+                .map(|r| {
+                    let discord = Self::discord_post(m, g, &r.author, &r.body, &r.ranges).map(|d| crate::discord::words(&d));
+                    let body = discord.as_deref().unwrap_or(&r.body);
+                    match body.split_once('\n') {
+                        Some((first, rest)) if first.trim() == t.name.trim() => rest.chars().take(200).collect(),
+                        None if body.trim() == t.name.trim() => String::new(),
+                        _ => body.chars().take(200).collect(),
+                    }
                 })
                 .unwrap_or_default(),
             cover: root.and_then(|r| {
@@ -4426,7 +4516,7 @@ impl Engine {
         let roots = self.thread_roots(m, g);
         // All of them in one go through the messages: a forum has hundreds,
         // and the desktop asks at every frame.
-        let from = roots.values().map(|t| t.root_sent_at).min().unwrap_or(0);
+        let from = roots.values().map(|t| t.since()).min().unwrap_or(0);
         let mut tallies = self.thread_tallies(g, &roots, from);
         let mut out: Vec<ThreadView> = roots.values().map(|t| self.thread_view(m, g, t, tallies.remove(&t.id))).collect();
         // (The roots come in no order: two of one moment would change places.)
@@ -4448,15 +4538,15 @@ impl Engine {
         let Some((g, root)) = self.thread_place(server, id) else { return vec![] };
         let roots = self.thread_roots(m, &g);
         let mut memo = HashMap::new();
-        let mut out: Vec<MessageView> = self.lookup(&root).map(|r| self.message_view(&g, &r, Some(m))).into_iter().collect();
+        let first = self.lookup(&root);
+        let mut page: Vec<&StoredMessage> = first.iter().collect();
         if let Some(list) = self.messages.get(&g) {
-            let start = list.partition_point(|x| x.sent_at < root.sent_at);
-            for msg in list.iter().skip(start) {
-                if self.thread_of(&g, &roots, msg, &mut memo).as_deref() == Some(id) {
-                    out.push(self.message_view(&g, msg, Some(m)));
-                }
-            }
+            let since = m.threads.get(id).map_or(root.sent_at, |t| t.since());
+            let start = list.partition_point(|x| x.sent_at < since);
+            page.extend(list[start..].iter().filter(|msg| self.thread_of(&g, &roots, msg, &mut memo).as_deref() == Some(id) && !self.in_card(&g, msg)));
         }
+        let started = self.started(&g, roots, &page);
+        let mut out: Vec<MessageView> = page.into_iter().map(|msg| self.message_view_with(&g, msg, Some(m), &started)).collect();
         // The read position is the channel's, which a thread's messages
         // don't show in: no Mark Unread here (engine/mark_unread.rs).
         for v in &mut out {
@@ -4544,7 +4634,9 @@ impl Engine {
         }
         // The latest, whatever our clock says: messages from after we joined
         // that we got through Signal are skipped as duplicates.
-        self.ask_history_before(groups, u64::MAX)
+        let cmd = self.ask_history_before(groups.clone(), u64::MAX)?;
+        self.history_awaited(&groups);
+        Some(cmd)
     }
 
     /// Ask for a channel's messages from before `before` (the oldest one
@@ -4575,6 +4667,8 @@ impl Engine {
         if groups.is_empty() {
             return None;
         }
+        // Not translated: for the log.
+        tracing::info!("asking for the history of {} channels{}", groups.len(), if before == u64::MAX { "" } else { ", a page further back" });
         let (secret, key) = crate::history::new_key().ok()?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         self.history_asked.retain(|_, (_, _, at)| now < *at + 3_600_000);
@@ -4611,13 +4705,19 @@ impl Engine {
                 ranges: m.ranges.clone(),
                 quote: m.quote.clone(),
                 sticker: m.sticker.clone(),
-                attachments: m.attachments.clone(),
+                attachments: m.attachments.iter().map(|a| self.now_at(a)).collect(),
                 edited: m.edited,
                 ..Default::default()
             })
             .collect();
         out.reverse();
         out
+    }
+
+    /// A file as it's given on: at its new place, if Signal had deleted it
+    /// and someone uploaded it again.
+    fn now_at(&self, a: &Attachment) -> Attachment {
+        Attachment { id: self.store.as_ref().and_then(|s| s.now_at(&a.id)).unwrap_or_else(|| a.id.clone()), ..a.clone() }
     }
 
     /// History someone shared with us: messages we don't have yet, marked
@@ -4629,11 +4729,14 @@ impl Engine {
             .take(crate::history::MAX_ITEMS)
             .filter(|i| !i.deleted && !i.view_once && i.call.is_none())
             .map(|i| crate::history::HistoryItem { poll: None, previews: vec![], reactions: vec![], special: None, pin: None, viewed_by: vec![], ..i });
+        self.history_awaited.remove(&g);
         if self.add_old(g, items, Some(from)) == 0 {
             return vec![];
         }
         self.state_dirty = true;
-        vec![Change::Messages { group: g }]
+        let mut changes = vec![Change::Messages { group: g }];
+        changes.extend(self.bridge_news());
+        changes
     }
 
     /// Older messages we didn't have, in their places. `imported`: whose
@@ -4680,6 +4783,7 @@ impl Engine {
                 special: it.special,
                 viewed_by: vec![],
                 server_guid: None,
+                was_in_card: false,
             };
             if it.deleted {
                 Patch::Delete.apply(&mut msg);
@@ -4708,6 +4812,7 @@ impl Engine {
                     self.pin_from_phone(&r, p);
                 }
             }
+            self.note_carried(&g, [&msg]);
             if self.held(&r) && (self.store.is_none() || self.loaded.contains(&g)) {
                 let list = self.messages.entry(g).or_default();
                 let pos = list.partition_point(|m| (m.sent_at, &m.author) <= (r.sent_at, &r.author));
@@ -4831,6 +4936,7 @@ impl Engine {
 
     /// Put buttons under our own message (we must answer a server command
     /// as a bot); empty takes them away.
+    // Not translated: whoever wrote the bot reads these.
     pub fn set_buttons(&mut self, target: MessageRef, buttons: Vec<crate::control::Button>) -> Result<(Vec<Change>, Vec<Command>), String> {
         let Some(m) = self.server_of_group(&target.group) else { return Err("not a server channel".into()) };
         if target.author != self.me || !m.commands.iter().any(|c| c.bot == self.me) {
@@ -4847,6 +4953,7 @@ impl Engine {
 
     /// Open a form for `to`, about channel `g`: our bot must answer a
     /// command in that server. Returns the form's id.
+    // Not translated: whoever wrote the bot reads these.
     pub fn open_modal(&mut self, to: &Aci, g: GroupId, title: &str, fields: Vec<crate::modal::ModalField>) -> Result<(String, Command), String> {
         let Some((s, Some(_))) = self.locate(&g) else { return Err("not a server channel".into()) };
         let m = &s.manifest;
@@ -4877,7 +4984,7 @@ impl Engine {
 
     /// Answer a form (or, with `None`, put it away).
     pub fn submit_modal(&mut self, id: &str, values: Option<BTreeMap<String, String>>) -> Result<Option<Command>, String> {
-        let pos = self.modals_for_me.iter().position(|(v, _, _)| v.id == id).ok_or("no such form")?;
+        let pos = self.modals_for_me.iter().position(|(v, _, _)| v.id == id).ok_or_else(|| tr!("no such form", in "why a form of a bot's couldn't be sent"))?;
         let Some(values) = values else {
             self.modals_for_me.remove(pos);
             return Ok(None);
@@ -4886,7 +4993,7 @@ impl Engine {
         let values: BTreeMap<String, String> = values.into_iter().map(|(k, v)| (k, v.trim().to_string())).filter(|(_, v)| !v.is_empty()).collect();
         crate::modal::valid_answers(&view.fields, &values)?;
         let g = GroupId::from_base64(&view.group).map_err(|e| e.to_string())?;
-        let control = self.server_of_group(&g).map(|m| m.control_group.id).ok_or("no longer in that server")?;
+        let control = self.server_of_group(&g).map(|m| m.control_group.id).ok_or_else(|| tr!("no longer in that server", in "why a form of a bot's couldn't be sent"))?;
         let (mine, data) = crate::modal::seal(key, id, &values)?;
         use base64::Engine as _;
         let ev = ControlEvent::ModalSubmit { id: id.to_string(), key: mine, data: base64::engine::general_purpose::STANDARD.encode(data) };
@@ -4897,10 +5004,17 @@ impl Engine {
     /// Press a button under a bot's message, or pick from a select menu
     /// there (`values`: the choices' values).
     pub fn press_button(&self, target: &MessageRef, id: &str, values: Vec<String>) -> Result<Command, String> {
+        // Not translated: bots' buttons are nowhere else.
         let Some(m) = self.server_of_group(&target.group) else { return Err("not a server channel".into()) };
-        let Some(b) = self.buttons.get(target).and_then(|b| b.iter().find(|x| x.id == id)) else { return Err("no such button".into()) };
+        let Some(b) = self.buttons.get(target).and_then(|b| b.iter().find(|x| x.id == id)) else {
+            return Err(tr!("no such button", in "why pressing a button under a bot's message did nothing").into());
+        };
         if !b.accepts(&values) {
-            return Err(if b.is_select() { format!("pick {} to {} of the choices", b.min, b.max_picks()) } else { "a button has no choices".into() });
+            if b.is_select() {
+                return Err(tr_n!(most = b.max_picks(), "pick {least} to {most} of the choices", in "a bot's menu takes that many", least = b.min));
+            }
+            // Not translated: the apps send none.
+            return Err("a button has no choices".into());
         }
         Ok(Command::SendControl { group: m.control_group.id, event: ControlEvent::ButtonPress { target: target.clone(), id: id.to_string(), values } })
     }
@@ -4947,8 +5061,10 @@ impl Engine {
         f(&crate::options::Lookup { user: &user, channel: &channel, role: &role })
     }
 
+    /// A used command's options, for our bot. What's wrong with them, a bot
+    /// sends back to whoever used it: in English.
     pub(crate) fn parse_options(&self, m: &Manifest, opts: &[crate::options::CommandOption], args: &str) -> Result<crate::options::Parsed, String> {
-        self.with_lookup(m, |l| crate::options::parse(opts, args, l))
+        self.with_lookup(m, |l| crate::lang::english(|| crate::options::parse(opts, args, l)))
     }
 
     pub fn options_hint(&self, m: &Manifest, opts: &[crate::options::CommandOption], args: &str) -> crate::options::OptionsHint {
@@ -4979,6 +5095,7 @@ impl Engine {
             special: None,
             viewed_by: vec![],
             server_guid: None,
+            was_in_card: false,
         };
         self.ephemeral.retain(|(g, m)| !(*g == channel && &m.author == author && m.sent_at == sent_at));
         self.ephemeral.push((channel, msg));
@@ -5036,7 +5153,7 @@ impl Engine {
         } else {
             let src = rich::markdown(body, ranges);
             let after = src.strip_prefix('/').and_then(|t| t.strip_prefix(name)).unwrap_or("");
-            match crate::options::parse(&cmd.options, after, &crate::options::Lookup::none()) {
+            match crate::lang::english(|| crate::options::parse(&cmd.options, after, &crate::options::Lookup::none())) {
                 Ok(p) => (p, String::new()),
                 Err(e) => (Default::default(), e),
             }
@@ -5079,7 +5196,8 @@ impl Engine {
         // it mentions.
         let target = quote.filter(|q| q.sent_at != 0).map(|q| {
             let r = MessageRef { group: g, author: q.author.clone(), sent_at: q.sent_at };
-            let text = self.lookup(&r).filter(|t| !t.deleted).map(|t| rich::plain(&t.body, &t.ranges, &name_of)).unwrap_or_else(|| rich::plain(&q.text, &q.ranges, &name_of));
+            let (body, ranges) = self.lookup(&r).filter(|t| !t.deleted).map_or_else(|| (q.text.clone(), q.ranges.clone()), |t| self.passed(&g, &t));
+            let text = rich::plain(&body, &ranges, &name_of);
             (q.author.clone(), q.sent_at, text)
         });
         let user = ranges.iter().find_map(|r| match &r.kind {
@@ -5159,13 +5277,17 @@ impl Engine {
         Self::webhook_name(m, g, &msg.author, &msg.body)
     }
 
+    fn bridge_of<'a>(m: &'a Manifest, host: &Aci) -> Option<&'a Bridge> {
+        m.bridges.iter().find(|b| &b.host == host)
+    }
+
     /// The name a body from `author` was posted as through a webhook or a
     /// bridge: a post's, or a quote's of one.
     fn webhook_name(m: &Manifest, g: &GroupId, author: &Aci, body: &str) -> Option<String> {
         let rest = body.strip_prefix("🪝 ")?;
         let ch = m.channel_by_group(g)?;
         let (head, _) = rest.split_once('\n').unwrap_or((rest, ""));
-        let bridged = m.bridges.iter().any(|b| &b.host == author);
+        let bridged = Self::bridge_of(m, author).is_some();
         (bridged || m.webhooks.iter().any(|w| w.channel == ch.id && &w.host == author)).then(|| head.to_string())
     }
 
@@ -5236,7 +5358,7 @@ impl Engine {
                 out.push(Command::Crosspost {
                     target: t.group.id,
                     header: Self::crosspost_header(&f.source, &name),
-                    body: body.to_string(),
+                    body: self.passed_on_text(&g, author, body),
                     attachments: atts.iter().take(4).cloned().collect(),
                     wait: self.follow_wait(f),
                     source: MessageRef { group: g, author: author.clone(), sent_at },
@@ -5280,6 +5402,7 @@ impl Engine {
             .collect();
         let sizes: Vec<u64> = src.attachments.iter().take(4).map(|a| a.size).collect();
         let me = self.me.0.clone();
+        let body = self.passed_on_text(&g, &src.author, &src.body);
         let mut out = vec![];
         for (target, source, wait) in follows {
             self.prepare_view(&target, 100, None);
@@ -5292,7 +5415,7 @@ impl Engine {
                         && !m.deleted
                         && m.sent_at >= src.sent_at
                         && m.crosspost.as_deref().is_some_and(|h| h.starts_with(&prefix))
-                        && m.body == src.body
+                        && m.body == body
                         && m.attachments.iter().map(|a| a.size).collect::<Vec<_>>() == sizes
                 })
                 .min_by_key(|m| m.sent_at);
@@ -5490,6 +5613,7 @@ impl Engine {
         if self.vanity_recent.len() >= 30 {
             return None;
         }
+        // Not translated: whoever asked reads it, often on Signal's app.
         let lines: Vec<String> = hosted
             .iter()
             .map(|m| {

@@ -11,7 +11,9 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use crate::pictures::{img, Held};
 use gpui_kit::*;
+use guild_core::button_words::{CANCEL, SAVE, SAVE_CHANGES};
 use guild_core::client::NewEmoji;
+use guild_core::server_words as sw;
 use guild_core::views::*;
 use guild_core::{Aci, CategoryId, ChannelId, ChannelKind, Contact, Manifest, Permissions, RoleId, ServerId, Visibility};
 use std::collections::BTreeSet;
@@ -46,6 +48,7 @@ pub(crate) fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, on: 
 /// dialog of one box through [`Submit`]), and a button with the focus is
 /// still pressed by it.
 pub(crate) fn init(cx: &mut App) {
+    // Not translated: the component library's name for where the keys go.
     cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Dialog"))]);
 }
 
@@ -61,7 +64,7 @@ pub(crate) fn footer(ok: &'static str, on_ok: impl Fn(&mut Window, &mut App) + '
         .justify_end()
         .gap_2()
         .pt_3()
-        .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+        .child(Button::new("cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
         .child(Button::new("ok").primary().label(ok).on_click(move |_, w, cx| {
             on_ok(w, cx);
             w.close_dialog(cx);
@@ -129,7 +132,7 @@ impl Submit {
             .justify_end()
             .gap_2()
             .pt_3()
-            .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+            .child(Button::new("cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
             .child(self.on(Button::new("ok").primary().label(ok.into()), cx))
     }
 }
@@ -142,7 +145,7 @@ fn ask_footer(ok: SharedString, danger: bool, on_ok: Rc<dyn Fn(&mut Window, &mut
         .justify_end()
         .gap_2()
         .pt_3()
-        .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+        .child(Button::new("cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
         .child(div().debug_selector(|| "ask-ok".into()).child(Button::new("ok").with_variant(if danger { ButtonVariant::Danger } else { ButtonVariant::Primary }).label(ok).on_click(move |_, w, cx| {
             on_ok(w, cx);
             w.close_dialog(cx);
@@ -225,7 +228,7 @@ pub(crate) fn reason_field(field: &guild_core::mod_reason::ReasonField, input: &
     div()
         .flex()
         .flex_col()
-        .child(div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(field.label.to_uppercase()))
+        .child(div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(&field.label).into_owned()))
         .child(Input::new(input).aria_label(field.label.clone()))
         .child(div().pt_1().text_xs().text_color(t::faint()).words(field.hint.clone()))
 }
@@ -261,20 +264,21 @@ pub(crate) fn value(e: &Entity<InputState>, cx: &App) -> String {
 // ---------------------------------------------------------------- server
 
 pub fn open_create_server(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) {
-    let name = input(window, cx, "Server name", "");
-    let icon = input(window, cx, "Icon emoji (optional)", "🌟");
+    let w = sw::overview::WORDS;
+    let name = input(window, cx, w.name.text(), "");
+    let icon = input(window, cx, w.icon_optional.text(), w.new_icon);
     window.open_dialog(cx, move |d, _, _| {
         let (name2, icon2, app2) = (name.clone(), icon.clone(), app.clone());
-        d.title("Create a server")
+        d.title(w.create_title.text())
             .w(px(440.))
-            .child(div().text_color(t::muted()).text_xs().words("Creates a hidden control group and a #general channel, each a real Signal group."))
-            .child(label("NAME"))
-            .child(Input::new(&name).aria_label("Name"))
-            .child(label("ICON"))
-            .child(Input::new(&icon).aria_label("Icon, one emoji"))
+            .child(div().text_color(t::muted()).text_xs().words(w.create_note.text()))
+            .child(label(w.name_heading.text()))
+            .child(Input::new(&name).aria_label(w.name.text()))
+            .child(label(w.icon_heading.text()))
+            .child(Input::new(&icon).aria_label(w.icon.text()))
             .child(
-                div().pt_4().flex().items_center().gap_1().text_sm().text_color(t::muted()).words("Starting from a template?").child(
-                    div().id("to-template").text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child("Create from Template").says("Create from Template").on_click({
+                div().pt_4().flex().items_center().gap_1().text_sm().text_color(t::muted()).words(w.from_template_ask.text()).child(
+                    div().id("to-template").text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child(sw::template::WORDS.create_title.text()).says(sw::template::WORDS.create_title.text()).on_click({
                         let app = app.clone();
                         move |_, w, cx| {
                             w.close_dialog(cx);
@@ -284,8 +288,8 @@ pub fn open_create_server(app: Entity<GuildApp>, window: &mut Window, cx: &mut A
                 ),
             )
             .child(
-                div().pt_1().flex().items_center().gap_1().text_sm().text_color(t::muted()).words("Have an invite already?").child(
-                    div().id("to-join").text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child("Join a Server").says("Join a Server").on_click({
+                div().pt_1().flex().items_center().gap_1().text_sm().text_color(t::muted()).words(w.have_invite_ask.text()).child(
+                    div().id("to-join").text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child(sw::invites::WORDS.join_title.text()).says(sw::invites::WORDS.join_title.text()).on_click({
                         let app = app.clone();
                         move |_, w, cx| {
                             w.close_dialog(cx);
@@ -294,7 +298,7 @@ pub fn open_create_server(app: Entity<GuildApp>, window: &mut Window, cx: &mut A
                     }),
                 ),
             )
-            .footer(footer("Create", move |_, cx| {
+            .footer(footer(w.create.text(), move |_, cx| {
                 let n = value(&name2, cx);
                 let i = value(&icon2, cx);
                 app2.update(cx, |a, cx| {
@@ -314,6 +318,9 @@ pub struct ChannelForm {
     topic: Entity<InputState>,
     categories: Vec<CategoryView>,
     pub(crate) category: Option<String>,
+    /// Creating, and no category was picked yet: what core picks one from,
+    /// again whenever the kind changes.
+    shelves: Option<Vec<guild_core::admin_view::Shelf>>,
     announcement: bool,
     roles: Vec<RoleView>,
     gated: BTreeSet<String>,
@@ -379,6 +386,14 @@ impl ChannelForm {
         let p = guild_core::channel_editor::kind_parts(key);
         (self.forum, self.media) = (p.forum, p.media);
         (self.announcement, self.voice, self.stage) = (p.kind == "announcement", p.kind == "voice", p.kind == "stage");
+        if let Some(shelves) = &self.shelves {
+            self.category = guild_core::admin_view::default_category(shelves, self.kind()).map(String::from);
+        }
+    }
+
+    /// Pick a category: it stays, whatever the kind is then.
+    pub(crate) fn set_category(&mut self, id: Option<String>) {
+        (self.category, self.shelves) = (id, None);
     }
 
     fn kind(&self) -> ChannelKind {
@@ -403,17 +418,18 @@ impl ChannelForm {
 
 impl Render for ChannelForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let w = sw::channel::WORDS;
         let mut cats = div().flex().flex_wrap().gap_1();
         let none_on = self.category.is_none();
-        cats = cats.child(chip("cat-none", "No category", none_on).on_click(cx.listener(|f, _, _, cx| {
-            f.category = None;
+        cats = cats.child(chip("cat-none", w.no_category.text(), none_on).on_click(cx.listener(|f, _, _, cx| {
+            f.set_category(None);
             cx.notify()
         })));
         for (i, c) in self.categories.iter().enumerate() {
             let Some(id) = c.id.clone() else { continue };
             let on = self.category.as_ref() == Some(&id);
             cats = cats.child(chip(("cat", i), c.name.clone(), on).on_click(cx.listener(move |f, _, _, cx| {
-                f.category = Some(id.clone());
+                f.set_category(Some(id.clone()));
                 cx.notify()
             })));
         }
@@ -451,7 +467,7 @@ impl Render for ChannelForm {
                             .id(("tag-x", i))
                             .cursor_pointer()
                             .child(crate::twemoji::icon("x", px(12.)).text_color(t::muted()))
-                            .says(guild_core::spoken::words().remove.replace("{}", &tag))
+                            .says(guild_core::spoken::does(guild_core::spoken::Does::Remove, &tag))
                             .on_click(cx.listener(move |f, _, _, cx| {
                                 f.tags.retain(|t| *t != tag);
                                 cx.notify()
@@ -460,14 +476,14 @@ impl Render for ChannelForm {
             );
         }
         if self.tags.is_empty() {
-            tag_row = tag_row.child(div().text_xs().text_color(t::faint()).words("No tags yet."));
+            tag_row = tag_row.child(div().text_xs().text_color(t::faint()).words(w.no_tags.text()));
         }
         let add_tag = div()
             .pt_1()
             .flex()
             .gap_2()
-            .child(div().flex_1().child(Input::new(&self.tag_input).aria_label("New tag")))
-            .child(Button::new("add-tag").small().label("Add Tag").on_click(cx.listener(|f, _, w, cx| {
+            .child(div().flex_1().child(Input::new(&self.tag_input).aria_label(w.new_tag.text())))
+            .child(Button::new("add-tag").small().label(w.add_tag.text()).on_click(cx.listener(|f, _, w, cx| {
                 let tag = value(&f.tag_input, cx);
                 if !tag.is_empty() && !f.tags.contains(&tag) && f.tags.len() < guild_core::limits::MAX_FORUM_TAGS {
                     f.tags.push(tag);
@@ -517,70 +533,64 @@ impl Render for ChannelForm {
         let overview = div()
             .flex()
             .flex_col()
-            .child(label("CHANNEL NAME"))
-            .child(Input::new(&self.name).aria_label("Channel name"))
-            .child(label("TOPIC"))
-            .child(Input::new(&self.topic).aria_label("Topic"))
-            .child(label("CATEGORY"))
+            .child(label(w.name_heading.text()))
+            .child(Input::new(&self.name).aria_label(w.name.text()))
+            .child(label(w.topic_heading.text()))
+            .child(Input::new(&self.topic).aria_label(w.topic.text()))
+            .child(label(w.category_heading.text()))
             .child(cats)
-            .child(label("TYPE"))
+            .child(label(w.type_heading.text()))
             .child(kinds)
             .when(!help.is_empty(), |d| d.child(div().pt_1().text_xs().text_color(t::faint()).words(help)))
             .when(!self.following.is_empty(), |d| {
-                d.child(label("FOLLOWING")).children(self.following.iter().map(|f| {
+                d.child(label(w.following_heading.text())).children(self.following.iter().map(|f| {
                     div().flex().items_center().gap_1().text_sm().text_color(t::text()).child(crate::twemoji::emoji("📢", px(14.))).child(crate::twemoji::line(f, px(16.)))
-                })).child(div().pt_1().text_xs().text_color(t::faint()).words("Posts there show up here. Remove a follow in Server Settings → Integrations."))
+                })).child(div().pt_1().text_xs().text_color(t::faint()).words(w.following_note.text()))
             })
             .when(self.forum, |d| {
-                d.child(label(if self.media { "POST TAGS" } else { "FORUM TAGS" }))
+                d.child(label(if self.media { w.post_tags_heading } else { w.forum_tags_heading }.text()))
                     .child(tag_row)
                     .child(add_tag)
             })
-            .child(label("SLOWMODE"))
+            .child(label(w.slowmode_heading.text()))
             .child(slow)
-            .child(div().pt_1().text_xs().text_color(t::faint()).child(if self.slowmode == 0 {
-                "Members can send messages as fast as they like.".to_string()
-            } else {
-                format!("Members can send one message every {}. People who manage channels aren't held.", guild_core::fmt::long_duration(u64::from(self.slowmode)))
-            }))
-            .child(label("PRIVATE TO ROLES (none = everyone)"))
-            .child(if self.roles.is_empty() { div().text_xs().text_color(t::faint()).words("No roles yet.").into_any_element() } else { roles.into_any_element() })
-            .child(div().pt_2().text_xs().text_color(t::faint()).child(
-                "Private channels are Signal groups that only hold members with these roles; the server's admins add and remove people as roles change.",
-            ))
-            .child(label("MEMBERSHIP"))
-            .child(Checkbox::new("opt-in").label("Opt-in: only people who follow it are in its Signal group").checked(self.opt_in).on_click(move |v, _, cx| {
+            .child(div().pt_1().text_xs().text_color(t::faint()).child(sw::channel::slowmode(u64::from(self.slowmode))))
+            .child(label(w.private_heading.text()))
+            .child(if self.roles.is_empty() { div().text_xs().text_color(t::faint()).words(sw::roles::WORDS.none.text()).into_any_element() } else { roles.into_any_element() })
+            .child(div().pt_2().text_xs().text_color(t::faint()).child(w.private_note.text()))
+            .child(label(w.membership_heading.text()))
+            .child(Checkbox::new("opt-in").label(w.opt_in.text()).checked(self.opt_in).on_click(move |v, _, cx| {
                 let v = *v;
                 ent_opt.update(cx, |f, cx| {
                     f.opt_in = v;
                     cx.notify()
                 })
             }))
-            .child(div().pt_1().text_xs().text_color(t::faint()).words("For big servers: nobody can be in thousands of Signal groups, so members pick the channels they want."))
-            .child(label("AGE RESTRICTION"))
-            .child(Checkbox::new("age-restricted").label("Age-restricted channel").checked(self.age_restricted).on_click(move |v, _, cx| {
+            .child(div().pt_1().text_xs().text_color(t::faint()).words(w.opt_in_note.text()))
+            .child(label(w.age_heading.text()))
+            .child(Checkbox::new("age-restricted").label(w.age.text()).checked(self.age_restricted).on_click(move |v, _, cx| {
                 let v = *v;
                 ent_age.update(cx, |f, cx| {
                     f.age_restricted = v;
                     cx.notify()
                 })
             }))
-            .child(div().pt_1().text_xs().text_color(t::faint()).words("Members confirm they're 18 or older before they see what's in it. Signal itself can't hide it: the regular app shows the group as usual."))
+            .child(div().pt_1().text_xs().text_color(t::faint()).words(w.age_note.text()))
             // Core's rule, the phone's too: a text or announcement chat.
             .when_some(self.directory.filter(|_| guild_core::channel_editor::directory_ok(&self.key())), |d, on| {
-                d.child(label("DISCOVERY"))
-                    .child(Checkbox::new("directory").label("Directory channel").checked(on).on_click(move |v, _, cx| {
+                d.child(label(w.discovery_heading.text()))
+                    .child(Checkbox::new("directory").label(w.directory.text()).checked(on).on_click(move |v, _, cx| {
                         let v = *v;
                         ent_dir.update(cx, |f, cx| {
                             f.directory = Some(v);
                             cx.notify()
                         })
                     }))
-                    .child(div().pt_1().text_xs().text_color(t::faint()).words("Servers post their listings here, and everyone in this server finds them under Discover."))
+                    .child(div().pt_1().text_xs().text_color(t::faint()).words(w.directory_note.text()))
             });
         let Some(perms) = self.perms.clone() else { return overview.into_any_element() };
         // Discord's Overview / Permissions pages.
-        let tab = |id: &'static str, text: &'static str, on: bool| {
+        let tab = |id: &'static str, key: &'static str, text: &'static str, on: bool| {
             div()
                 .id(id)
                 .px_3()
@@ -592,7 +602,7 @@ impl Render for ChannelForm {
                 .border_b_2()
                 .border_color(if on { t::accent() } else { transparent_black().into() })
                 .hover(|s| s.text_color(t::text_strong()))
-                .when(on, |d| d.debug_selector(move || format!("channel-page-open-{text}")))
+                .when(on, |d| d.debug_selector(move || format!("channel-page-open-{key}")))
                 .child(text)
                 .says_tab(text, on)
         };
@@ -607,11 +617,11 @@ impl Render for ChannelForm {
                     .mb_2()
                     .border_b_1()
                     .border_color(t::hover_strong())
-                    .child(tab("page-overview", "Overview", !page).on_click(cx.listener(|f, _, _, cx| {
+                    .child(tab("page-overview", "overview", w.overview.text(), !page).on_click(cx.listener(|f, _, _, cx| {
                         f.perms_page = false;
                         cx.notify()
                     })))
-                    .child(tab("page-perms", "Permissions", page).on_click(cx.listener(|f, _, _, cx| {
+                    .child(tab("page-perms", "permissions", guild_core::menu_words::PERMISSIONS.text(), page).on_click(cx.listener(|f, _, _, cx| {
                         f.perms_page = true;
                         cx.notify()
                     }))),
@@ -624,18 +634,18 @@ impl Render for ChannelForm {
 pub fn open_create_channel(app: Entity<GuildApp>, this: &mut GuildApp, window: &mut Window, cx: &mut Context<GuildApp>) -> Option<Entity<ChannelForm>> {
     let sid = this.server_id()?;
     let categories: Vec<CategoryView> = this.tree().categories.iter().filter(|c| c.id.is_some()).cloned().collect();
+    let shelves: Vec<_> = categories.iter().filter_map(guild_core::admin_view::Shelf::of).collect();
     // Core's pick for a new text channel: the first category.
-    let cats: Vec<_> = categories.iter().filter_map(|c| Some(guild_core::admin_view::Shelf { id: c.id.clone()?, name: c.name.clone(), ..Default::default() })).collect();
-    let first = guild_core::admin_view::default_category(&cats, ChannelKind::Text).map(String::from);
+    let first = guild_core::admin_view::default_category(&shelves, ChannelKind::Text).map(String::from);
     let roles = this.members_list().roles.clone();
-    let name = input(window, cx, "new-channel", "");
-    let topic = input(window, cx, "What's it about? (optional)", "");
-    let tag_input = input(window, cx, "New tag, e.g. Question", "");
-    let form = cx.new(|_| ChannelForm { name, topic, categories, category: first, announcement: false, roles, gated: BTreeSet::new(), opt_in: false, slowmode: 0, forum: false, media: false, voice: false, stage: false, age_restricted: false, following: vec![], directory: None, tags: vec![], tag_input, perms: None, perms_page: false });
+    let name = input(window, cx, sw::channel::WORDS.new_name.text(), "");
+    let topic = input(window, cx, sw::channel::WORDS.topic_hint.text(), "");
+    let tag_input = input(window, cx, sw::channel::WORDS.tag_hint.text(), "");
+    let form = cx.new(|_| ChannelForm { name, topic, categories, category: first, shelves: Some(shelves), announcement: false, roles, gated: BTreeSet::new(), opt_in: false, slowmode: 0, forum: false, media: false, voice: false, stage: false, age_restricted: false, following: vec![], directory: None, tags: vec![], tag_input, perms: None, perms_page: false });
     let shown = form.clone();
     window.open_dialog(cx, move |d, _, _| {
         let (form2, app2, sid2) = (form.clone(), app.clone(), sid.clone());
-        d.title(guild_core::menu_words::CREATE_CHANNEL).w(px(480.)).child(form.clone()).footer(footer(guild_core::menu_words::CREATE_CHANNEL, move |_, cx| {
+        d.title(guild_core::menu_words::CREATE_CHANNEL.text()).w(px(480.)).child(form.clone()).footer(footer(guild_core::menu_words::CREATE_CHANNEL.text(), move |_, cx| {
             let f = form2.read(cx);
             let name = value(&f.name, cx);
             let topic = value(&f.topic, cx);
@@ -680,14 +690,14 @@ pub fn open_channel_settings_page(app: Entity<GuildApp>, this: &mut GuildApp, ch
     let was_directory = this.manifest().is_some_and(|m| m.directories.contains(&cid));
     let categories: Vec<CategoryView> = this.tree().categories.iter().filter(|c| c.id.is_some()).cloned().collect();
     let roles = this.members_list().roles.clone();
-    let name = input(window, cx, "channel-name", &ch.name);
-    let topic = input(window, cx, "What's it about? (optional)", &ch.topic);
+    let name = input(window, cx, sw::channel::WORDS.name_hint.text(), &ch.name);
+    let topic = input(window, cx, sw::channel::WORDS.topic_hint.text(), &ch.topic);
     let gated = match &ch.visibility {
         Visibility::Roles(rs) => rs.iter().map(|r| r.0.clone()).collect(),
         Visibility::Everyone => BTreeSet::new(),
     };
-    let tag_input = input(window, cx, "New tag, e.g. Question", "");
-    let following: Vec<String> = this.client.channel_follows(&sid).into_iter().filter(|f| f.target == ch.name).map(|f| format!("{} · by {}", f.source, f.by)).collect();
+    let tag_input = input(window, cx, sw::channel::WORDS.tag_hint.text(), "");
+    let following: Vec<String> = this.client.channel_follows(&sid).into_iter().filter(|f| f.target == ch.name).map(|f| sw::channel::followed(&f.source, &f.by)).collect();
     let perms = this.tree().can.manage_roles.then(|| {
         let (app, sid, cid) = (app.clone(), sid.clone(), cid.clone());
         cx.new(|cx| crate::overrides::ChannelPerms::new(app, sid, cid, cx))
@@ -699,6 +709,7 @@ pub fn open_channel_settings_page(app: Entity<GuildApp>, this: &mut GuildApp, ch
         topic,
         categories,
         category: ch.category.clone().map(|c| c.0),
+        shelves: None,
         announcement: ch.kind == ChannelKind::Announcement,
         roles,
         gated,
@@ -714,11 +725,10 @@ pub fn open_channel_settings_page(app: Entity<GuildApp>, this: &mut GuildApp, ch
         tags: ch.tags.clone(),
         tag_input,
     });
-    let title = format!("#{} settings", ch.name);
     window.open_dialog(cx, move |d, _, _| {
         let (form2, app2, sid2, cid2) = (form.clone(), app.clone(), sid.clone(), cid.clone());
         let (app3, sid3, cid3, name3) = (app.clone(), sid.clone(), cid.clone(), ch.name.clone());
-        let save = Button::new("ok").primary().label("Save Changes").on_click(move |_, w, cx| {
+        let save = Button::new("ok").primary().label(SAVE_CHANGES.text()).on_click(move |_, w, cx| {
             let f = form2.read(cx);
             let edit = guild_core::client::ChannelEdit {
                 name: Some(value(&f.name, cx)),
@@ -749,17 +759,17 @@ pub fn open_channel_settings_page(app: Entity<GuildApp>, this: &mut GuildApp, ch
             });
             w.close_dialog(cx);
         });
-        let delete = Button::new("delete-channel").danger().label(guild_core::menu_words::DELETE_CHANNEL).on_click(move |_, w, cx| {
+        let delete = Button::new("delete-channel").danger().label(guild_core::menu_words::DELETE_CHANNEL.text()).on_click(move |_, w, cx| {
             confirm_delete_channel(app3.clone(), sid3.clone(), cid3.clone(), name3.clone(), w, cx);
         });
-        d.title(title.clone()).w(px(480.)).child(form.clone()).footer(
+        d.title(guild_core::menu_words::EDIT_CHANNEL.text()).w(px(480.)).child(form.clone()).footer(
             div()
                 .w_full()
                 .flex()
                 .justify_between()
                 .pt_3()
                 .child(delete)
-                .child(div().flex().gap_2().child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(save)),
+                .child(div().flex().gap_2().child(Button::new("cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(save)),
         )
     });
 }
@@ -777,7 +787,7 @@ pub fn confirm_delete_channel(app: Entity<GuildApp>, sid: ServerId, cid: Channel
 
 pub fn open_create_category(app: Entity<GuildApp>, this: &mut GuildApp, window: &mut Window, cx: &mut Context<GuildApp>) {
     let Some(sid) = this.server_id() else { return };
-    let name = input(window, cx, "Category name", "");
+    let name = input(window, cx, guild_core::menu_words::CATEGORY_NAME.text(), "");
     let name2 = name.clone();
     let submit = Submit::closing(move |_, cx| {
         let (n, sid) = (value(&name2, cx), sid.clone());
@@ -786,7 +796,7 @@ pub fn open_create_category(app: Entity<GuildApp>, this: &mut GuildApp, window: 
     let enter = submit.on_enter(&name, window, cx);
     window.open_dialog(cx, move |d, _, cx| {
         let _ = &enter;
-        d.title(guild_core::menu_words::CREATE_CATEGORY).w(px(400.)).child(label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name).aria_label(guild_core::menu_words::CATEGORY_NAME)).footer(submit.footer("Create", cx))
+        d.title(guild_core::menu_words::CREATE_CATEGORY.text()).w(px(400.)).child(label(guild_core::lang::capitals(guild_core::menu_words::CATEGORY_NAME.text()))).child(Input::new(&name).aria_label(guild_core::menu_words::CATEGORY_NAME.text())).footer(submit.footer(sw::overview::WORDS.create.text(), cx))
     });
 }
 
@@ -827,6 +837,7 @@ impl Render for RoleForm {
             }));
         }
         let (ent2, ent3) = (ent.clone(), ent.clone());
+        let w = sw::roles::WORDS;
         let swatch = parse_color(&self.color.read(cx).value());
         let mut swatches = div().flex().flex_wrap().gap_1p5().pb_1();
         for (i, c) in self.colors.iter().copied().enumerate() {
@@ -845,29 +856,29 @@ impl Render for RoleForm {
         div()
             .flex()
             .flex_col()
-            .child(label("ROLE NAME"))
-            .child(Input::new(&self.name).aria_label("Role name"))
-            .child(label("COLOUR (hex)"))
+            .child(label(w.name_heading.text()))
+            .child(Input::new(&self.name).aria_label(w.name.text()))
+            .child(label(w.colour_heading.text()))
             .child(swatches)
-            .child(div().flex().items_center().gap_2().child(div().size(px(24.)).rounded(px(4.)).bg(rgb(swatch))).child(div().flex_1().child(Input::new(&self.color).aria_label("Colour, hex"))))
-            .child(label("BADGE EMOJI (optional)"))
-            .child(Input::new(&self.emoji).aria_label("Badge emoji, optional"))
-            .child(div().pt_2().child(Checkbox::new("hoist").label("Show members with this role separately").checked(self.hoist).on_click(move |v, _, cx| {
+            .child(div().flex().items_center().gap_2().child(div().size(px(24.)).rounded(px(4.)).bg(rgb(swatch))).child(div().flex_1().child(Input::new(&self.color).aria_label(w.colour.text()))))
+            .child(label(w.badge_heading.text()))
+            .child(Input::new(&self.emoji).aria_label(w.badge.text()))
+            .child(div().pt_2().child(Checkbox::new("hoist").label(w.hoist.text()).checked(self.hoist).on_click(move |v, _, cx| {
                 let v = *v;
                 ent2.update(cx, |f, cx| {
                     f.hoist = v;
                     cx.notify()
                 })
             })))
-            .child(div().pt_1().child(Checkbox::new("mentionable").label("Allow anyone to @mention this role").checked(self.mentionable).on_click(move |v, _, cx| {
+            .child(div().pt_1().child(Checkbox::new("mentionable").label(w.mentionable.text()).checked(self.mentionable).on_click(move |v, _, cx| {
                 let v = *v;
                 ent3.update(cx, |f, cx| {
                     f.mentionable = v;
                     cx.notify()
                 })
             })))
-            .child(div().pt_0p5().text_xs().text_color(t::faint()).words("People with \"Mention @everyone\" can always mention it."))
-            .child(label("PERMISSIONS"))
+            .child(div().pt_0p5().text_xs().text_color(t::faint()).words(sw::roles::mention_note()))
+            .child(label(w.permissions_heading.text()))
             .child(perms)
     }
 }
@@ -894,16 +905,16 @@ pub fn open_create_role(app: Entity<GuildApp>, this: &mut GuildApp, window: &mut
     // Core's start (the phone's too): the first swatch, shown apart.
     let start = editor.start.clone();
     let hex = format!("#{:06X}", start.color);
-    let name = input(window, cx, "Role name", &start.name);
+    let name = input(window, cx, sw::roles::WORDS.name.text(), &start.name);
     let color = input(window, cx, "#5865F2", &hex);
-    let emoji = input(window, cx, "e.g. 🛡️", &start.emoji);
+    let emoji = input(window, cx, sw::overview::example("🛡️"), &start.emoji);
     let form = cx.new(|cx| {
         cx.observe(&color, |_, _, cx| cx.notify()).detach();
         RoleForm { name, color, emoji, perms: ticked(&editor), choices: editor.permissions, hoist: start.hoist, mentionable: start.mentionable, colors: editor.colors }
     });
     window.open_dialog(cx, move |d, _, _| {
         let (form2, app2, sid2) = (form.clone(), app.clone(), sid.clone());
-        d.title("Create role").w(px(440.)).child(form.clone()).footer(footer("Create role", move |_, cx| {
+        d.title(sw::roles::WORDS.create.text()).w(px(440.)).child(form.clone()).footer(footer(sw::roles::WORDS.create.text(), move |_, cx| {
             let f = form2.read(cx);
             let name = value(&f.name, cx);
             let color = parse_color(&value(&f.color, cx));
@@ -932,18 +943,17 @@ pub fn open_edit_role(app: Entity<GuildApp>, this: &mut GuildApp, role: String, 
     let Ok(editor) = this.client.role_editor(&sid, Some(&rid)) else { return };
     // Core's start: the role as it is (the phone's too).
     let start = editor.start.clone();
-    let name = input(window, cx, "Role name", &start.name);
+    let name = input(window, cx, sw::roles::WORDS.name.text(), &start.name);
     let hex = format!("#{:06X}", start.color);
     let color = input(window, cx, "#5865F2", &hex);
-    let emoji = input(window, cx, "e.g. 🛡️", &start.emoji);
+    let emoji = input(window, cx, sw::overview::example("🛡️"), &start.emoji);
     let form = cx.new(|cx| {
         cx.observe(&color, |_, _, cx| cx.notify()).detach();
         RoleForm { name, color, emoji, perms: ticked(&editor), choices: editor.permissions, hoist: start.hoist, mentionable: start.mentionable, colors: editor.colors }
     });
-    let title = format!("Edit role: {}", start.name);
     window.open_dialog(cx, move |d, _, _| {
         let (form2, app2, sid2, rid2) = (form.clone(), app.clone(), sid.clone(), rid.clone());
-        d.title(title.clone()).w(px(440.)).child(form.clone()).footer(footer("Save Changes", move |_, cx| {
+        d.title(sw::roles::WORDS.edit.text()).w(px(440.)).child(form.clone()).footer(footer(SAVE_CHANGES.text(), move |_, cx| {
             let f = form2.read(cx);
             let emoji = value(&f.emoji, cx);
             let edit = guild_core::client::RoleEdit {
@@ -1012,7 +1022,7 @@ impl Render for InviteForm {
         let ent = cx.entity();
         let mut list = div().flex().flex_col().gap_1();
         if !self.loaded {
-            list = list.child(div().text_color(t::muted()).words("Loading contacts…"));
+            list = list.child(div().text_color(t::muted()).words(sw::invites::WORDS.loading.text()));
         }
         let query = self.search.read(cx).value().to_string();
         // Core's list: not in the server nor banned, in order, matching.
@@ -1035,14 +1045,14 @@ impl Render for InviteForm {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(div().flex().flex_col().child(div().text_color(t::text_strong()).words(c.label.clone())).when_some(c.number.clone(), |d, n| d.child(div().text_xs().text_color(t::faint()).words(n))))
                     .child(if done {
-                        div().text_xs().text_color(t::green()).words("Invited").into_any_element()
+                        div().text_xs().text_color(t::green()).words(sw::invites::WORDS.invited.text()).into_any_element()
                     } else {
                         let label = c.label.clone();
                         let invite = Button::new(("inv", i))
                             .small()
                             .primary()
-                            .label("Invite")
-                            .accessibility_label(crate::says::of("Invite", &c.label))
+                            .label(sw::invites::WORDS.invite.text())
+                            .accessibility_label(guild_core::spoken::does(guild_core::spoken::Does::Invite, &c.label))
                             .on_click(move |_, _, cx| {
                                 let (who, sid) = (aci.clone(), sid.clone());
                                 let h = {
@@ -1057,10 +1067,9 @@ impl Render for InviteForm {
                                     cx.spawn(async move |this, cx| {
                                         let res = h.await;
                                         let _ = this.update(cx, |f, cx| {
-                                            let (text, bad) = match res {
-                                                Ok(Ok(said)) => (said, false),
-                                                Ok(Err(e)) => (e.user_text(crate::local_time::now_ms()), true),
-                                                Err(e) => (e.to_string(), true),
+                                            let (text, bad) = match crate::outcome::of(res) {
+                                                Ok(said) => (said, false),
+                                                Err(why) => (why, true),
                                             };
                                             if bad {
                                                 f.invited.remove(&who.0);
@@ -1078,9 +1087,9 @@ impl Render for InviteForm {
         }
         let anyone = self.manifest.as_ref().is_some_and(|m| !guild_core::admin_view::invite_candidates(m, &me, &self.contacts, "").is_empty());
         if self.loaded && !anyone {
-            list = list.child(div().text_color(t::muted()).words("Everyone you know is already here."));
+            list = list.child(div().text_color(t::muted()).words(sw::invites::WORDS.all_here.text()));
         } else if self.loaded && shown == 0 {
-            list = list.child(div().text_color(t::muted()).words("No one matches."));
+            list = list.child(div().text_color(t::muted()).words(sw::invites::WORDS.no_match.text()));
         }
         let ent3 = ent.clone();
         div()
@@ -1092,14 +1101,14 @@ impl Render for InviteForm {
                 d.child(div().debug_selector(|| "invite-said".into()).px_3().py_2().rounded(px(6.)).bg(bg).text_xs().text_color(t::text_strong()).words(text))
             })
             .when(self.loaded && anyone, |d| d.child(Input::new(&self.search)))
-            .child(Checkbox::new("sync").label("They use sigcord (add them to the sync group)").checked(self.sync).on_click(move |v, _, cx| {
+            .child(Checkbox::new("sync").label(sw::invites::WORDS.on_sigcord.text()).checked(self.sync).on_click(move |v, _, cx| {
                 let v = *v;
                 ent3.update(cx, |f, cx| {
                     f.sync = v;
                     cx.notify()
                 })
             }))
-            .child(div().text_xs().text_color(t::faint()).words("People on the regular Signal app are added to channel groups only; untick the box for them."))
+            .child(div().text_xs().text_color(t::faint()).words(sw::invites::WORDS.on_sigcord_note.text()))
             .child(div().id("invite-list").max_h(px(320.)).overflow_y_scroll().child(list))
     }
 }
@@ -1107,7 +1116,7 @@ impl Render for InviteForm {
 pub fn open_invite(app: Entity<GuildApp>, this: &mut GuildApp, window: &mut Window, cx: &mut Context<GuildApp>) {
     let Some(sid) = this.server_id() else { return };
     let manifest = this.client.manifest(&sid);
-    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search contacts"));
+    let search = cx.new(|cx| InputState::new(window, cx).placeholder(sw::invites::WORDS.search.text()));
     let form = cx.new(|cx| {
         let _sub = cx.subscribe(&search, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -1133,8 +1142,8 @@ pub fn open_invite(app: Entity<GuildApp>, this: &mut GuildApp, window: &mut Wind
     .detach();
     let link = cx.new(|cx| crate::invites::LinkSection::new(app.clone(), sid.clone(), cx));
     window.open_dialog(cx, move |d, _, _| {
-        d.title(guild_core::app_words::INVITE_PEOPLE).w(px(480.)).child(form.clone()).child(link.clone()).footer(
-            div().flex().justify_end().pt_3().child(Button::new("done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+        d.title(guild_core::app_words::INVITE_PEOPLE.text()).w(px(480.)).child(form.clone()).child(link.clone()).footer(
+            div().flex().justify_end().pt_3().child(Button::new("done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
         )
     });
 }
@@ -1166,23 +1175,18 @@ impl Render for EmojiForm {
                     .items_center()
                     .gap_2()
                     .child(img(r.preview.clone()).size(px(32.)))
-                    .child(div().flex_1().child(Input::new(&r.name).aria_label("Emoji's name")))
-                    .when(r.animated, |d| d.child(div().px_1p5().py_0p5().rounded(px(4.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).words("Animated")))
-                    .child(div().w(px(80.)).child(Input::new(&r.fallback).aria_label("Signal app shows"))),
+                    .child(div().flex_1().child(Input::new(&r.name).aria_label(sw::emoji::WORDS.name.text())))
+                    .when(r.animated, |d| d.child(div().px_1p5().py_0p5().rounded(px(4.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).words(sw::emoji::WORDS.animated.text())))
+                    .child(div().w(px(80.)).child(Input::new(&r.fallback).aria_label(sw::emoji::WORDS.signal_shows.text()))),
             );
         }
         let skipped = (!self.skipped.is_empty()).then(|| {
-            div().pt_2().text_xs().text_color(t::danger_text()).words(format!(
-                "Skipped {}: emoji must be PNG, APNG or WebP. Convert a GIF to APNG or animated WebP first.",
-                self.skipped.join(", ")
-            ))
+            div().pt_2().text_xs().text_color(t::danger_text()).words(sw::emoji::skipped(&self.skipped))
         });
         div()
             .flex()
             .flex_col()
-            .child(div().text_xs().text_color(t::faint()).pb_2().child(
-                "Uploaded as one Signal sticker pack. PNG, or APNG and WebP to animate. Names are used as :name: in messages; the emoji on the right is what the regular Signal app shows for reactions.",
-            ))
+            .child(div().text_xs().text_color(t::faint()).pb_2().child(sw::emoji::WORDS.upload_note.text()))
             .child(col)
             .children(skipped)
     }
@@ -1190,7 +1194,7 @@ impl Render for EmojiForm {
 
 pub fn pick_emoji_files(app: Entity<GuildApp>, this: &mut GuildApp, _window: &mut Window, cx: &mut Context<GuildApp>) {
     let Some(sid) = this.server_id() else { return };
-    let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Choose PNG, APNG or WebP images".into()) }, cx);
+    let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(sw::emoji::WORDS.choose.text().into()) }, cx);
     cx.spawn(async move |_, cx| {
         let Ok(Ok(Some(paths))) = rx.await else { return };
         let _ = cx.update(|cx| {
@@ -1209,7 +1213,7 @@ pub fn open_emoji_dialog(app: Entity<GuildApp>, sid: ServerId, paths: Vec<PathBu
         .map(|p| {
             // Core's name from the file's, and its fallback.
             let stem = guild_core::admin_view::emoji_name_for_file(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-            let name = input(window, cx, "name", &stem);
+            let name = input(window, cx, sw::emoji::WORDS.name_hint.text(), &stem);
             let fallback = input(window, cx, guild_core::admin_view::EMOJI_FALLBACK, guild_core::admin_view::EMOJI_FALLBACK);
             let bytes = std::fs::read(&p).unwrap_or_default();
             let animated = guild_core::emoji::image_format(&bytes).is_some_and(|f| f.animated());
@@ -1219,7 +1223,7 @@ pub fn open_emoji_dialog(app: Entity<GuildApp>, sid: ServerId, paths: Vec<PathBu
     let form = cx.new(|_| EmojiForm { rows, skipped });
     window.open_dialog(cx, move |d, _, _| {
         let (form2, app2, sid2) = (form.clone(), app.clone(), sid.clone());
-        d.title("Upload emoji").w(px(480.)).child(form.clone()).footer(footer("Upload", move |_, cx| {
+        d.title(sw::emoji::WORDS.upload.text()).w(px(480.)).child(form.clone()).footer(footer(sw::emoji::WORDS.upload_go.text(), move |_, cx| {
             let f = form2.read(cx);
             let mut items = vec![];
             for r in &f.rows {
@@ -1266,10 +1270,10 @@ pub fn open_nickname(app: Entity<GuildApp>, this: &mut GuildApp, who: Aci, windo
         d.title(form.title.clone())
             .w(px(420.))
             .child(div().text_xs().text_color(t::muted()).words(form.body.clone()))
-            .child(label(form.label.to_uppercase()))
+            .child(label(guild_core::lang::capitals(&form.label).into_owned()))
             .child(Input::new(&nick).aria_label(form.label.clone()))
             .child(div().pt_1().text_xs().text_color(t::faint()).words(form.hint.clone()))
-            .footer(submit.footer("Save", cx))
+            .footer(submit.footer(SAVE.text(), cx))
     });
 }
 
@@ -1291,6 +1295,7 @@ pub fn member_panel(app: &mut GuildApp, mv: &MemberView, cx: &mut Context<GuildA
         roles = roles.child(
             div()
                 .id(("mrole", i))
+                .max_w_full()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1317,6 +1322,7 @@ pub fn member_panel(app: &mut GuildApp, mv: &MemberView, cx: &mut Context<GuildA
     let small = |id: &'static str, text: SharedString, danger: bool, risky: bool| {
         div()
             .id(id)
+            .max_w_full()
             .px_2()
             .py_1()
             .rounded(px(4.))
@@ -1343,8 +1349,8 @@ pub fn member_panel(app: &mut GuildApp, mv: &MemberView, cx: &mut Context<GuildA
                 .text_xs()
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.85))
-                .child(guild_core::menu_words::MESSAGE)
-                .says(guild_core::menu_words::MESSAGE)
+                .child(guild_core::menu_words::MESSAGE.text())
+                .says(guild_core::menu_words::MESSAGE.text())
                 .on_click(cx.listener(move |a, _, _, cx| a.open_dm_with(who2.clone(), cx))),
         );
         let who = who.clone();
@@ -1422,14 +1428,14 @@ pub fn member_panel(app: &mut GuildApp, mv: &MemberView, cx: &mut Context<GuildA
                 .flex()
                 .justify_between()
                 .child(div().font_weight(FontWeight::BOLD).text_color(t::role_color(mv.color)).words(mv.name.clone()))
-                .child(div().id("close-member").cursor_pointer().child(crate::twemoji::icon("x", px(16.)).text_color(t::muted())).says(crate::says::of("Close", &mv.name)).on_click(cx.listener(|a, _, _, cx| {
+                .child(div().id("close-member").cursor_pointer().child(crate::twemoji::icon("x", px(16.)).text_color(t::muted())).says(guild_core::spoken::does(guild_core::spoken::Does::Close, &mv.name)).on_click(cx.listener(|a, _, _, cx| {
                     a.clear_member_selection();
                     cx.notify();
                 }))),
         )
         .child(div().text_xs().text_color(t::faint()).words(mv.client_line.clone()))
         .children(timed_line)
-        .child(div().pt_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(if toggles { "ROLES (click to toggle)" } else { "ROLES" }))
+        .child(div().pt_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(if toggles { sw::roles::WORDS.toggle_heading } else { sw::roles::WORDS.heading }.text()))
         .child(roles)
         .children(actions)
         .children(app.render_map_buttons(&who, cx))

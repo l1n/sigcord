@@ -5,8 +5,10 @@
 //! device; a comparison sends five numbers.
 
 use super::atlas::atlas;
-use super::{footprint, geo, Aci, Fix, FriendMap, Out, Payload, ShareMode};
-use crate::when::Local;
+use super::{footprint, geo, words, Aci, Fix, FriendMap, Out, Payload, ShareMode};
+use crate::when::{self, Local};
+use crate::lang::{self, Grouped, Word};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,10 +106,8 @@ pub fn month_of(ms: u64, offset: i32) -> (u32, u32) {
     (y.max(0) as u32 * 100 + m, d)
 }
 
-const MONTH_NAMES: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
 pub fn month_name(month: u32) -> String {
-    format!("{} {}", MONTH_NAMES[(month % 100).clamp(1, 12) as usize - 1], month / 100)
+    when::month_of_year(month % 100, (month / 100).into())
 }
 
 impl Explored {
@@ -334,10 +334,43 @@ pub struct MonthView {
     pub name: String,
 }
 
+/// A number, drawn big, over what it's of.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Stat {
     pub value: String,
     pub label: String,
+}
+
+impl Stat {
+    /// From a phrase that counts ("{n} countries", for a [`Big`]), which is
+    /// whole: what stands beside a number goes by the number.
+    fn counted(n: usize, said: &str) -> Stat {
+        let (mut value, mut label) = (String::new(), String::new());
+        for s in lang::Line::marked(said).0 {
+            if s.bold { &mut value } else { &mut label }.push_str(&s.text);
+        }
+        // A language can say "two countries" in one word.
+        if value.is_empty() {
+            value = Grouped(n as u64).to_string();
+        }
+        // What marked the number as a name of its own is left with nothing in it.
+        Stat { value, label: label.replace("\u{2068}\u{2069}", "").trim().into() }
+    }
+}
+
+/// How many, marked for [`Stat::counted`] to find.
+struct Big(usize);
+
+impl std::fmt::Display for Big {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&lang::bold(&Grouped(self.0 as u64).to_string()))
+    }
+}
+
+impl lang::Count for Big {
+    fn count(&self) -> u64 {
+        self.0 as u64
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -414,23 +447,23 @@ pub struct Recap {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct RecapWords {
-    pub share: &'static str,
+    pub share: Word,
     /// Where there's nowhere to share it to but a file.
-    pub save: &'static str,
-    pub names: &'static str,
-    pub squares: &'static str,
-    pub note: &'static str,
+    pub save: Word,
+    pub names: Word,
+    pub squares: Word,
+    pub note: Word,
 }
 
 /// The pieces of a month's quilt, across and down.
 pub const QUILT: usize = 8;
 
 pub const RECAP_WORDS: RecapWords = RecapWords {
-    share: "Share picture",
-    save: "Save picture",
-    names: "Show place names",
-    squares: "Show my squares",
-    note: "Whoever you share it with sees what's on it. Your squares show the shape of where you went, without a map or a scale. Off, the pattern is made from the numbers alone.",
+    share: word!("Share picture", in "a button: of a month on the friend map"),
+    save: word!("Save picture", in "a button: of a month on the friend map"),
+    names: word!("Show place names", in "a switch: on a picture of a month on the friend map"),
+    squares: word!("Show my squares", in "a switch: the parts of the map somebody has been to, on a picture to share"),
+    note: word!("Whoever you share it with sees what's on it. Your squares show the shape of where you went, without a map or a scale. Off, the pattern is made from the numbers alone.", in "under the switches of a picture of a month on the friend map"),
 };
 
 /// The squares to draw in a view, at a level that suits its zoom.
@@ -443,33 +476,20 @@ pub struct Cells {
     pub coarse: Vec<(u32, u32)>,
 }
 
-fn many(n: usize, one: &str, more: &str) -> String {
-    format!("{} {}", grouped(n as u64), if n == 1 { one } else { more })
-}
-
-/// "12,345".
-pub fn grouped(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 fn km2(v: f64) -> String {
     if v < 10.0 {
-        format!("{v:.1} km²")
+        tr!("{n} km²", in "an area of the map somebody has been to", n = lang::tenths((v * 10.0).round() as u128))
     } else {
-        format!("{} km²", grouped(v.round() as u64))
+        tr!("{n} km²", in "an area of the map somebody has been to", n = Grouped(v.round() as u64))
     }
 }
 
 fn totals_line(t: &Totals) -> String {
-    [many(t.sq as usize, "square", "squares"), many(t.co as usize, "country", "countries"), many(t.ci as usize, "city", "cities")].join(" · ")
+    lang::facts([
+        tr_n!(n = Grouped(t.sq.into()), "1 square", "{n} squares", in "of the map, that somebody has been to"),
+        tr_n!(n = Grouped(t.co.into()), "1 country", "{n} countries"),
+        tr_n!(n = Grouped(t.ci.into()), "1 city", "{n} cities"),
+    ])
 }
 
 /// Where a map of `cells` opens: the middle of the patch (about 20 km
@@ -509,7 +529,7 @@ impl FriendMap {
             .filter_map(|(code, at)| {
                 let c = a.country(code)?;
                 let been = e.regions.keys().filter(|r| a.region(**r).is_some_and(|r| a.countries[r.country].code == *code)).count();
-                let line = if c.regions > 1 { format!("{been} of {} regions", c.regions) } else { String::new() };
+                let line = if c.regions > 1 { tr_n!(n = c.regions, "{been} of {n} regions", in "a country's, that somebody has been to: 3 of 51 regions") } else { String::new() };
                 Some((at, Named { name: c.name.clone(), line, icon: c.flag() }))
             })
             .collect();
@@ -536,26 +556,26 @@ impl FriendMap {
         let bare = |l: Vec<(&u64, Named)>| l.into_iter().map(|(_, n)| n).collect::<Vec<_>>();
         let around = self.state.me.map(|m| footprint::around(cells, m.lat, m.lon)).filter(|(n, _)| *n > 0);
         ExploredView {
-            title: "Explored",
-            intro: "Where you've been, uncovered square by square while the map can see your location. It stays on this device.",
-            empty: cells.is_empty().then_some("Nothing yet. Go somewhere with the friend map on, and the map uncovers behind you."),
+            title: tr!("Explored", in "a page of the friend map: where you've been"),
+            intro: tr!("Where you've been, uncovered square by square while the map can see your location. It stays on this device."),
+            empty: cells.is_empty().then(|| tr!("Nothing yet. Go somewhere with the friend map on, and the map uncovers behind you.")),
             stats: vec![
-                Stat { value: km2(footprint::area_km2(cells)), label: format!("in {}", many(cells.len(), "square", "squares")) },
-                Stat { value: e.countries.len().to_string(), label: if e.countries.len() == 1 { "country" } else { "countries" }.into() },
-                Stat { value: e.cities.len().to_string(), label: if e.cities.len() == 1 { "city" } else { "cities" }.into() },
+                Stat { value: km2(footprint::area_km2(cells)), label: tr_n!(n = Grouped(cells.len() as u64), "in 1 square", "in {n} squares", in "of the map, under how many km² somebody explored") },
+                Stat::counted(e.countries.len(), &tr_n!(n = Big(e.countries.len()), "{n} country", "{n} countries", in "that somebody has been to: the number big, over the rest")),
+                Stat::counted(e.cities.len(), &tr_n!(n = Big(e.cities.len()), "{n} city", "{n} cities", in "that somebody has been to: the number big, over the rest")),
             ],
-            around: around.map(|(n, all)| format!("{} of the 20 km around you", percent(n, all))),
+            around: around.map(|(n, all)| tr!("{percent} of the 20 km around you", in "how much of the map somebody has been to: 12% of the 20 km around you", percent = percent(n, all))),
             countries: bare(countries),
             regions: bare(regions),
             cities: bare(cities),
             months: e.months.iter().rev().filter(|(_, m)| m.days != 0).map(|(id, _)| MonthView { id: *id, name: month_name(*id) }).collect(),
-            recap: "Look back",
+            recap: tr!("Look back", in "a heading over months, each with what was new on the map in it"),
             most: most(cells),
-            world: "Whole world",
+            world: tr!("Whole world", in "a button that shows all of the map"),
             compare: self.compare_view(now, name),
-            forget: "Forget where I've been",
-            forget_ask: "Your squares, places and months go from this device, for good.",
-            credit: ("Places made with Natural Earth", "https://www.naturalearthdata.com/"),
+            forget: tr!("Forget where I've been"),
+            forget_ask: tr!("Your squares, places and months go from this device, for good.", in "asked before where somebody has been is forgotten"),
+            credit: (tr!("Places made with Natural Earth", in "whose data it is: Natural Earth is a name"), "https://www.naturalearthdata.com/"),
         }
     }
 
@@ -570,7 +590,7 @@ impl FriendMap {
         let mut rows: Vec<CompareRow> = ranked
             .iter()
             .enumerate()
-            .map(|(i, (t, a))| CompareRow { aci: a.cloned(), name: a.map_or("You".into(), name), on: true, rank: (ranked.len() > 1).then_some(i as u32 + 1), line: totals_line(t), asks: false })
+            .map(|(i, (t, a))| CompareRow { aci: a.cloned(), name: a.map_or_else(|| tr!("You", in "your own row among your friends").into(), name), on: true, rank: (ranked.len() > 1).then_some(i as u32 + 1), line: totals_line(t), asks: false })
             .collect();
         let mut rest: Vec<CompareRow> = friends
             .into_iter()
@@ -578,10 +598,10 @@ impl FriendMap {
             .map(|a| {
                 let (on, they) = (c.with.contains(a), c.theirs.contains_key(a));
                 let line = match (on, they) {
-                    (true, _) if self.ghost_to(a) => "Not while you're a ghost to them",
-                    (true, true) => "Their totals are on the way",
-                    (true, false) => "Shows once they choose you too",
-                    (false, true) => "Wants to compare with you",
+                    (true, _) if self.ghost_to(a) => tr!("Not while you're a ghost to them", in "why how much you've each explored isn't compared"),
+                    (true, true) => tr!("Their totals are on the way", in "how much of the map a friend explored"),
+                    (true, false) => tr!("Shows once they choose you too", in "how much of the map a friend explored"),
+                    (false, true) => tr!("Wants to compare with you", in "how much of the map you've each explored"),
                     (false, false) => "",
                 };
                 CompareRow { aci: Some(a.clone()), name: name(a), on, rank: None, line: line.into(), asks: they && !on }
@@ -590,10 +610,10 @@ impl FriendMap {
         rest.sort_by_key(|r| (!r.asks, !r.on, r.name.to_lowercase()));
         rows.extend(rest);
         CompareView {
-            title: "Compare with friends",
-            one: "Compare how much we've explored",
-            intro: "Only with friends who choose you too. Each sees the other's totals, at most once a day: how many squares, km², countries, regions and cities. Never which ones, or where.",
-            nobody: "Friends on your map show here.",
+            title: tr!("Compare with friends", in "a heading: how much of the map you've each explored"),
+            one: tr!("Compare how much we've explored"),
+            intro: tr!("Only with friends who choose you too. Each sees the other's totals, at most once a day: how many squares, km², countries, regions and cities. Never which ones, or where."),
+            nobody: tr!("Friends on your map show here."),
             me: None,
             rows,
         }
@@ -609,25 +629,31 @@ impl FriendMap {
         let cities: Vec<String> = e.cities.iter().filter(|(_, at)| then(at)).filter_map(|(c, _)| a.city(*c)).map(|c| c.name.clone()).collect();
         let regions = e.regions.values().filter(|at| then(at)).count();
         let area: f64 = m.cells.iter().map(|k| footprint::unkey(*k)).map(|(x, y)| geo::tile_area_km2(x, y, footprint::ZOOM)).sum();
-        let mut stats = vec![
-            Stat { value: km2(area), label: "new ground".into() },
-            Stat { value: m.days.count_ones().to_string(), label: if m.days.count_ones() == 1 { "day on the map" } else { "days on the map" }.into() },
-        ];
-        // Three numbers: the third is the furthest there is to tell.
-        let third = [(countries.len(), "new country", "new countries"), (cities.len(), "new city", "new cities"), (regions, "new region", "new regions"), (m.cells.len(), "new square", "new squares")];
-        if let Some((n, one, more)) = third.into_iter().find(|(n, ..)| *n > 0) {
-            stats.push(Stat { value: grouped(n as u64), label: if n == 1 { one } else { more }.into() });
-        }
+        let (days, co, ci, squares) = (m.days.count_ones() as usize, countries.len(), cities.len(), m.cells.len());
+        let said = || {
+            let mut stats = vec![
+                Stat { value: km2(area), label: tr!("new ground", in "under how many km² somebody was on for the first time").into() },
+                Stat::counted(days, &tr_n!(n = Big(days), "{n} day on the map", "{n} days on the map", in "in a month: the number big, over the rest")),
+            ];
+            // Three numbers: the third is the furthest there is to tell.
+            let third = match () {
+                _ if co > 0 => Some((co, tr_n!(n = Big(co), "{n} new country", "{n} new countries", in "in a month: the number big, over the rest"))),
+                _ if ci > 0 => Some((ci, tr_n!(n = Big(ci), "{n} new city", "{n} new cities", in "in a month: the number big, over the rest"))),
+                _ if regions > 0 => Some((regions, tr_n!(n = Big(regions), "{n} new region", "{n} new regions", in "in a month: the number big, over the rest"))),
+                _ if squares > 0 => Some((squares, tr_n!(n = Big(squares), "{n} new square", "{n} new squares", in "of the map, in a month: the number big, over the rest"))),
+                _ => None,
+            };
+            stats.extend(third.map(|(n, said)| Stat::counted(n, &said)));
+            (month_name(id), stats)
+        };
         let names: Vec<String> = countries.into_iter().chain(cities).collect();
-        let more = names.len().saturating_sub(6);
-        let mut line = names.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
-        if more > 0 {
-            line += &format!(" and {more} more");
-        }
-        let title = month_name(id);
-        let seed = std::iter::once(title.clone()).chain(stats.iter().map(|s| format!("{} {}", s.value, s.label))).collect::<Vec<_>>().join(" ");
+        let line = if names.len() > 6 { lang::and_more(&names[..6], names.len() - 6) } else { lang::commas(&names) };
+        let (title, stats) = said();
+        // The same picture of the same month in every language.
+        let (month, numbers) = lang::english(said);
+        let seed = std::iter::once(month).chain(numbers.iter().map(|s| format!("{} {}", s.value, s.label))).collect::<Vec<_>>().join(" ");
         let cells: Vec<_> = m.cells.iter().map(|k| footprint::unkey(*k)).collect();
-        Some(Recap { id, title, stats, names: (!line.is_empty()).then(|| format!("New: {line}")), shape: super::recap_art::patch(&cells), quilt: super::recap_art::quilt(&seed), words: RECAP_WORDS })
+        Some(Recap { id, title, stats, names: (!line.is_empty()).then(|| tr!("New: {places}", in "the countries and cities somebody was in for the first time that month", places = line)), shape: super::recap_art::patch(&cells), quilt: super::recap_art::quilt(&seed), words: RECAP_WORDS })
     }
 
     /// Explored squares inside a box of zoom-`z` tiles, for a map at about
@@ -685,10 +711,10 @@ impl FriendMap {
 fn percent(n: u32, all: u32) -> String {
     let p = f64::from(n) * 100.0 / f64::from(all.max(1));
     if p < 0.1 {
-        "less than 0.1%".into()
+        tr!("less than {percent}", in "how much of the map somebody has been to: less than 0.1%", percent = words::percent(lang::tenths(1)))
     } else if p < 10.0 {
-        format!("{p:.1}%")
+        words::percent(lang::tenths((p * 10.0).round() as u128))
     } else {
-        format!("{p:.0}%")
+        words::percent(p.round() as u32)
     }
 }

@@ -146,7 +146,7 @@ async fn handle(mut sock: TcpStream, client: Client, pictures: &Pictures) {
     match client.webhook_post(id, token, &payload).await {
         Ok(_) => respond(&mut sock, 204, "", None).await,
         Err(ClientError::Slowmode { wait }) => respond(&mut sock, 429, "rate limited", Some(wait.max(1))).await,
-        Err(ClientError::Invalid(e)) if e == "unknown webhook" => respond(&mut sock, 404, "unknown webhook", None).await,
+        Err(ClientError::Invalid(e)) if &*e == "unknown webhook" => respond(&mut sock, 404, "unknown webhook", None).await,
         Err(ClientError::Invalid(e)) => respond(&mut sock, 400, &e, None).await,
         Err(
             e @ (ClientError::NoSend

@@ -27,6 +27,7 @@ use guild_core::{Client, MessageRef, ServerId};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+// Not translated: the app's own mistake.
 fn reason(s: &str) -> anyhow::Result<Reason> {
     Reason::parse(s).ok_or_else(|| anyhow::anyhow!("unknown reason {s:?}"))
 }
@@ -52,6 +53,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
             json!({"moderator": c.is_moderator(&sid), "open": c.open_reports(&sid), "reports": c.reports(&sid)})
         }
         Req::ActOnReport { server, id, action, timeout_secs, reason } => {
+            // Not translated: the app's own mistake.
             let a = Action::parse(&action).ok_or_else(|| anyhow::anyhow!("unknown action {action:?}"))?;
             rt.block_on(c.act_on_report_with_reason(&ServerId(server), &id, a, timeout_secs, &reason))?;
             Value::Null
@@ -111,7 +113,7 @@ mod tests {
         let other = r["reports"].as_array().unwrap().iter().find(|v| v["status"].is_null()).unwrap().clone();
         ok(h, json!({"method": "act_on_report", "server": sid, "id": other["id"], "action": "timed_out", "reason": " cool\noff "}));
         let log = ok(h, json!({"method": "audit_log", "server": sid}));
-        assert!(log.as_array().unwrap().iter().any(|e| e["kind"] == "member_timeout" && e["reason_label"] == ": cool off"), "{log}");
+        assert!(log.as_array().unwrap().iter().any(|e| e["kind"] == "member_timeout" && e["line"].as_array().unwrap().last().unwrap()["text"] == ": cool off"), "{log}");
 
         // Report Ada's message in #general: goes to us (the owner) alone.
         let tree = ok(h, json!({"method": "channels", "server": sid}));

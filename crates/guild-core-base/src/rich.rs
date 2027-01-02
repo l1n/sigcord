@@ -57,6 +57,9 @@ pub struct Style {
     pub monospace: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler: bool,
+    /// Discord's ([`crate::discord`]): Signal has no such style.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub underline: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -87,9 +90,14 @@ pub struct Span {
     /// The mentioned person's ACI; the segment's text is "@Name".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention: Option<String>,
-    /// A web link: where it goes (the text is the link). Never in code.
+    /// A web link: where it goes (the text is the link, unless it's
+    /// `masked`). Never in code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// A link under other words ([`crate::discord`]): they don't say where
+    /// it goes, so the app does, before it opens it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub masked: bool,
     /// A group mention that counts (@everyone, @here or a role): its place
     /// in the message's `group_mentions`, for its colour. Exactly those
     /// that notify (see [`Manifest::group_mention_ranges`]).
@@ -211,14 +219,14 @@ pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
 }
 
 /// What opens and closes a code block.
-const FENCE: &str = "```";
+pub(crate) const FENCE: &str = "```";
 
 /// A code block, from just after its opening fence: its code and what
 /// follows the closing one, as Discord reads it. A first line that's only a
 /// language's name says how to colour it there and isn't shown; nor are the
 /// line breaks next to the fences. Signal has one style for code, so it's
 /// Monospace like any other. Unread, two backticks showed at each end.
-fn fenced(after: &str) -> Option<(&str, &str)> {
+pub(crate) fn fenced(after: &str) -> Option<(&str, &str)> {
     let block = |s: &'_ str| -> Option<(usize, usize)> {
         let code = s.trim_start_matches('\n');
         let first = code.chars().next()?.len_utf8();
@@ -270,14 +278,14 @@ pub fn render(body: &str, ranges: &[BodyRange], name_of: &dyn Fn(&Aci) -> String
     for run in render_runs(body, ranges, name_of, &links, groups) {
         let Run { text, style, mention, link, group } = run;
         if mention.is_some() {
-            out.push(Span { segment: Segment::Text { text }, style, mention, link: None, group: None });
+            out.push(Span { segment: Segment::Text { text }, style, mention, link: None, masked: false, group: None });
             continue;
         }
         // Code, links and group mentions show verbatim: no emoji images
         // or shortcodes inside.
         let segs = if style.monospace || link.is_some() || group.is_some() { vec![Segment::Text { text }] } else { emoji::segment(&text, manifest) };
         let link = link.map(|r| body[r].to_string());
-        out.extend(segs.into_iter().map(|segment| Span { segment, style, mention: None, link: link.clone(), group }));
+        out.extend(segs.into_iter().map(|segment| Span { segment, style, mention: None, link: link.clone(), masked: false, group }));
     }
     out
 }
@@ -288,43 +296,64 @@ pub fn render(body: &str, ranges: &[BodyRange], name_of: &dyn Fn(&Aci) -> String
 /// closing bracket it didn't open, so "(https://example.org)." links
 /// "https://example.org". As byte ranges of `text`.
 pub fn find_links(text: &str) -> Vec<Range<usize>> {
-    // ASCII lowering keeps every byte where it was.
-    let lower = text.to_ascii_lowercase();
-    let mut out = vec![];
-    let mut from = 0;
-    while let Some(i) = lower[from..].find("http").map(|i| i + from) {
-        let scheme = if lower[i..].starts_with("https://") {
-            8
-        } else if lower[i..].starts_with("http://") {
-            7
-        } else {
-            from = i + 4;
-            continue;
-        };
+    let (mut out, mut from) = (vec![], 0);
+    while let Some((i, scheme)) = next_scheme(text, from) {
+        from = i + scheme;
         if text[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()) {
-            from = i + scheme;
             continue;
         }
-        let end = text[i..].find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == MENTION).map_or(text.len(), |e| i + e);
-        let mut url = &text[i..end];
-        while let Some(last) = url.chars().next_back() {
-            let cut = match last {
-                '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
-                ')' => url.matches('(').count() < url.matches(')').count(),
-                ']' => url.matches('[').count() < url.matches(']').count(),
-                _ => false,
-            };
-            if !cut {
-                break;
-            }
-            url = &url[..url.len() - last.len_utf8()];
-        }
+        let end = link_end(text, i);
+        let url = trimmed_link(&text[i..end]);
         if url.len() > scheme {
             out.push(i..i + url.len());
         }
-        from = end.max(i + scheme);
+        from = end.max(from);
     }
     out
+}
+
+/// The link that starts right at the start of `text`, if one does.
+pub(crate) fn link_here(text: &str) -> Option<&str> {
+    let scheme = scheme(text.as_bytes())?;
+    let url = trimmed_link(&text[..link_end(text, 0)]);
+    (url.len() > scheme).then_some(url)
+}
+
+/// `http://` or `https://`, in any case: how long it is.
+fn scheme(text: &[u8]) -> Option<usize> {
+    [&b"https://"[..], b"http://"].into_iter().find(|s| text.len() >= s.len() && text[..s.len()].eq_ignore_ascii_case(s)).map(<[u8]>::len)
+}
+
+fn next_scheme(text: &str, from: usize) -> Option<(usize, usize)> {
+    let b = text.as_bytes();
+    (from..b.len()).filter(|i| matches!(b[*i], b'h' | b'H')).find_map(|i| Some((i, scheme(&b[i..])?)))
+}
+
+/// Where the word that starts as a link at `at` ends.
+fn link_end(text: &str, at: usize) -> usize {
+    text[at..].find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == MENTION).map_or(text.len(), |e| at + e)
+}
+
+/// A link without the sentence's punctuation after it.
+fn trimmed_link(mut url: &str) -> &str {
+    // Counted once: many closing brackets at its end would count it again each.
+    let count = |c: char| url.matches(c).count();
+    let (mut round, mut square) = ((count('('), count(')')), (count('['), count(']')));
+    while let Some(last) = url.chars().next_back() {
+        let cut = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
+            ')' => round.0 < round.1,
+            ']' => square.0 < square.1,
+            _ => false,
+        };
+        if !cut {
+            break;
+        }
+        round.1 -= usize::from(last == ')');
+        square.1 -= usize::from(last == ']');
+        url = &url[..url.len() - last.len_utf8()];
+    }
+    url
 }
 
 /// `body` with its code and mention placeholders blanked to spaces, byte

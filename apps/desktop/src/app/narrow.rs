@@ -5,12 +5,15 @@
 //! found, over it; then the member list, put away till its button (or
 //! Ctrl/⌘+U) brings it over the chat; then the channels, which take turns
 //! with the chat, as on a phone: a button in its header, or the server in
-//! the rail, brings them.
+//! the rail, brings them. Before any of them gives way it's as narrow as it
+//! can be made by hand (pane_handle.rs).
 
 use super::*;
+use guild_core::pane_width::{share, Pane, Picked};
 
 const RAIL: f32 = 72.;
-const CHANNELS: f32 = 240.;
+/// What a search found.
+const FOUND: f32 = 420.;
 /// The chat's, at least, with anything beside it.
 const CHAT: f32 = 440.;
 /// What a chat's header needs for its buttons and the search box. The
@@ -28,11 +31,12 @@ pub(super) enum Side {
 }
 
 impl Side {
-    fn width(self) -> f32 {
+    /// With a handle to change how wide it is.
+    fn pane(self) -> Option<Pane> {
         match self {
-            Side::Members => 240.,
-            Side::Search => 420.,
-            Side::Thread => 440.,
+            Side::Members => Some(Pane::Members),
+            Side::Search => None,
+            Side::Thread => Some(Pane::Thread),
         }
     }
 }
@@ -55,6 +59,12 @@ pub(super) struct Narrow {
     pub(super) covered: bool,
     /// The chat's own width.
     chat: Option<f32>,
+    /// What's at the right.
+    side: Option<Side>,
+    /// How wide each is to be where there's room (pane_handle.rs), and the
+    /// handle being dragged.
+    pub(super) picked: Picked,
+    pub(super) held: Option<pane_handle::Held>,
 }
 
 impl Narrow {
@@ -73,8 +83,22 @@ pub(super) struct Fit {
 }
 
 impl GuildApp {
+    /// How wide the channels and `side` are beside the chat, with `picked`;
+    /// none if there isn't room for them.
+    fn widths(&self, side: Option<Side>, picked: Picked) -> Option<[f32; 2]> {
+        let of = |p: Pane| (p.least(), picked.of(p));
+        let side = side.map_or((0., 0.), |s| s.pane().map_or((FOUND, FOUND), of));
+        share(self.window_width() - RAIL - CHAT, [of(Pane::Channels), side])
+    }
+
     fn beside(&self, side: Option<Side>) -> bool {
-        self.nav.narrow.width.is_none_or(|w| w >= RAIL + CHANNELS + CHAT + side.map_or(0., Side::width))
+        self.widths(side, self.nav.narrow.picked).is_some()
+    }
+
+    /// The channels', with `side` at the right, beside the chat or not.
+    fn channels_width(&self, side: Option<Side>) -> f32 {
+        let of = |side| self.widths(side, self.nav.narrow.picked);
+        of(side).or_else(|| of(None)).map_or(0., |[channels, _]| channels)
     }
 
     /// Right of the rail, and of the channels where they're always there.
@@ -83,16 +107,30 @@ impl GuildApp {
     }
 
     pub(super) fn left_width(&self) -> f32 {
-        RAIL + if self.beside(None) { CHANNELS } else { 0. }
+        RAIL + self.channels_width(self.nav.narrow.side)
     }
 
     /// How wide `side` is drawn.
     pub(super) fn side_width(&self, side: Side) -> Pixels {
-        px(match side {
-            _ if self.beside(Some(side)) => side.width(),
-            Side::Thread => self.room(),
-            _ => side.width().min(self.room()),
+        let picked = self.nav.narrow.picked;
+        let room = || self.window_width() - RAIL - self.channels_width(Some(side));
+        px(match (self.widths(Some(side), picked), side) {
+            (Some([_, wide]), _) => wide,
+            (None, Side::Thread) => room(),
+            (None, _) => side.pane().map_or(FOUND, |p| picked.of(p)).min(room()),
         })
+    }
+
+    /// How wide `pane` is beside the chat, and with another width picked.
+    pub(super) fn pane_width(&self, pane: Pane) -> f32 {
+        self.pane_width_if(pane, self.nav.narrow.picked.of(pane))
+    }
+
+    pub(super) fn pane_width_if(&self, pane: Pane, width: f32) -> f32 {
+        let side = self.nav.narrow.side;
+        let picked = self.nav.narrow.picked.with(pane, width);
+        let [channels, at_side] = self.widths(side, picked).or_else(|| Some([self.widths(None, picked)?[0], 0.])).unwrap_or_default();
+        if pane == Pane::Channels { channels } else { at_side }
     }
 
     pub(super) fn narrower_than(&self, width: f32) -> bool {
@@ -118,7 +156,8 @@ impl GuildApp {
     }
 
     /// Before anything's drawn.
-    pub(super) fn measure(&mut self, window: &Window) {
+    pub(super) fn measure(&mut self, window: &Window, cx: &App) {
+        self.nav.narrow.picked = pane_handle::picked(cx);
         let size = title_bar::room(window).size;
         (self.nav.narrow.width, self.nav.narrow.height) = (Some(size.width.into()), Some(size.height.into()));
     }
@@ -130,7 +169,8 @@ impl GuildApp {
         let channels = self.channels_up();
         let thread = side == Some(Side::Thread) && !beside;
         let covered = !other && (channels || thread);
-        self.nav.narrow.chat = Some(self.room() - side.filter(|_| beside).map_or(0., Side::width));
+        self.nav.narrow.side = side;
+        self.nav.narrow.chat = Some(self.room() - side.filter(|_| beside).map_or(0., |s| self.side_width(s).into()));
         if std::mem::replace(&mut self.nav.narrow.covered, covered) && !covered {
             // Seen again: what came meanwhile is read.
             cx.defer_in(window, |this, _, cx| {
@@ -190,13 +230,18 @@ impl GuildApp {
         }
     }
 
+    /// What changes how wide `side` is, where it's beside the chat.
+    pub(super) fn side_handle(&self, side: Side, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        side.pane().filter(|_| self.beside(Some(side))).map(|p| self.pane_handle(p, window, cx))
+    }
+
     /// The chat header's way back to them.
     pub(super) fn channels_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         (!self.beside(None)).then(|| {
             div()
                 .debug_selector(|| "to-channels".into())
                 .flex_none()
-                .child(Self::icon_btn("to-channels", "arrow-left", guild_core::app_words::TO_CHANNELS, false).on_click(cx.listener(|this, _, _, cx| this.show_channels(true, cx))))
+                .child(Self::icon_btn("to-channels", "arrow-left", guild_core::app_words::TO_CHANNELS.text(), false).on_click(cx.listener(|this, _, _, cx| this.show_channels(true, cx))))
                 .into_any_element()
         })
     }

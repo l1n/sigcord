@@ -4,6 +4,8 @@
 //! is. `link` then shows made-up codes by the real rules
 //! (guild_core::linking::codes), and `link_demo` plays the phone's part. The
 //! account it links to is a mock's, called Robin.
+//!
+//! Not translated: the demo's own.
 
 use crate::linking::{self, Say};
 use crate::Session;

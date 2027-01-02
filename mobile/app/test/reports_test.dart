@@ -377,6 +377,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   });
 
+  testWidgets('when a report came goes beside what it is for, and under it in large text', (tester) async {
+    tall(tester);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    // The test font is twice as wide as the app's.
+    for (final (scale, beside) in [(0.5, true), (2.0, false)]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(host((ctx) => showReports(ctx, _Store(_Guild()))));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final reason = tester.getRect(find.text('Spam or scam').first);
+      final when = tester.getRect(find.text(Pure.whenLabel(1700000000000)).first);
+      expect(when.top < reason.bottom, beside, reason: '$when beside $reason');
+      expect(reason.width, greaterThan(reason.height), reason: 'a line, not a column of letters');
+    }
+  });
+
   testWidgets('Jump closes Reports and opens the message', (tester) async {
     tall(tester);
     final store = _Store(_Guild());

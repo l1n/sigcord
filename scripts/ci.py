@@ -1,27 +1,40 @@
 #!/usr/bin/env python3
 """./dev ci: the full tests on GitHub's free runners (docs/design/ci.md).
 
-  push [BRANCH]          checks the branch's last commit (default: this
+  push [BRANCH] [--all]  checks the branch's last commit (default: this
                          checkout's branch) with scripts/public.py, then makes
                          its tree ci/NAME on GitHub, in place of the last one.
-                         Everyone can read that branch
+                         Everyone can read that branch. What runs is the groups
+                         the branch's changes can reach (scripts/changed.py);
+                         --all: the whole suite, which a merge needs:
+                         the last push before you report is push --all
   status [BRANCH]        a line per group, as test-all prints them
   wait [BRANCH] [--min M]
                          waits for the run (default: at most 120 min), prints
                          the same and what failed, and takes ci/NAME off GitHub
   log [BRANCH] [GROUP]   the failed groups' output (or GROUP's), once more
+  passed [REF]           whether the whole suite passed there for exactly REF's
+                         tree (default: this commit's), as `wait` saw it; which
+                         run, and when
   off [BRANCH]           takes ci/NAME off GitHub now: a push nobody waited for
+  shots BRANCH ['GLOB,...'] [--lang CODE] [--min M]
+                         the desktop's pictures (./dev shots' states) drawn on a
+                         Linux runner, into build/ci/NAME/shots: pushes the
+                         branch's last commit as push does, waits (default: at
+                         most 60 min) and fetches. With no GLOB: waits for the
+                         last ones asked for, and fetches them (again)
   history                the private list, looked for in everything ever public:
                          run it before a release (public.py --history)
 
 What's pushed is one commit on top of GitHub's main: the branch's tree, by
-"l1n", with the message "Tests: BRANCH" and nothing else of our history. The
+"l1n", with the message "Tests: BRANCH" (and which groups to run, when they
+aren't all; for pictures which ones) and nothing else of our history. The
 check runs in the same process on that same tree, just before the push, and
 nothing skips it. It goes by main's rules: this checkout's check, the list of
 what's allowed and the workflow must be main's, so a branch that changes them
 is merged first.
 
-status, wait and log exit 0 if every group passed, 1 if one failed, 2 if
+status, wait, log and shots exit 0 if all of it passed, 1 if not, 2 if
 there's no result (no run yet, cancelled, out of time). They only read from
 GitHub (gh), but for `wait` taking the branch off at the end. Off doesn't
 mean gone: whoever has the commit's id can still read it.
@@ -30,12 +43,14 @@ SG_CI_REMOTE, SG_CI_GH, SG_CI_PRIVATE and SG_CI_NAP are stand-ins for the
 tests (scripts/test_ci.py), which never reach GitHub."""
 
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -50,8 +65,12 @@ PUBLIC = "refs/sigcord/public/heads/main"
 WORKFLOW = ".github/workflows/tests.yml"
 # What decides what may be public, and what runs with it: main's, always.
 RULES = ["scripts/public.py", "scripts/public_pictures.py", "scripts/ci.py"]
+# The groups of scripts/test-all.sh, a job or more each.
+GROUPS = ["core", "desktop", "mobile", "flutter"]
+# What can be run: the branches it goes by there, and its workflow's name.
+KINDS = {"tests": ("ci", "Tests"), "shots": ("ci-shots", "Shots")}
 # How often to ask GitHub, in seconds.
-NAP = float(os.environ.get("SG_CI_NAP", "30"))
+NAP = float(os.environ.get("SG_CI_NAP", "15"))
 
 
 class Stop(Exception):
@@ -72,17 +91,18 @@ def git(*args, **more):
     return r.stdout.strip()
 
 
-def gh(*args):
-    """Reads from GitHub: what may be asked is here, and none of it writes."""
+def gh(*args, raw=False):
+    """Reads from GitHub: what may be asked is here, and none of it writes.
+    Text, or the bytes as they came (`raw`)."""
     if args[0] not in ("run", "api") or args[0] == "run" and args[1] not in ("list", "view") or args[0] == "api" and any(a.startswith("-") for a in args):
         raise Stop(f"gh {args[0]} isn't one of the calls that only read")
     for left in (3, 2, 1, 0):
-        r = subprocess.run([os.environ.get("SG_CI_GH", "gh"), *args], capture_output=True, text=True, errors="replace")
+        r = subprocess.run([os.environ.get("SG_CI_GH", "gh"), *args], capture_output=True)
         if r.returncode == 0:
-            return r.stdout
+            return r.stdout if raw else r.stdout.decode(errors="replace").replace("\r\n", "\n")
         if left:
             time.sleep(min(NAP, 10))
-    raise Stop(f"gh {args[0]} {args[1]}: {r.stderr.strip()[:300]}")
+    raise Stop(f"gh {args[0]} {args[1]}: {r.stderr.decode(errors='replace').strip()[:300]}")
 
 
 # --- names and records ---------------------------------------------------------
@@ -105,10 +125,10 @@ def private_list():
     return os.environ.get("SG_CI_PRIVATE", public.PRIVATE)
 
 
-def record(name):
+def record(name, kind="tests"):
     """Where what was last pushed for a name is kept: in the repository's own
     folder, shared by its worktrees, never in a tree."""
-    d = os.path.join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "sigcord-ci")
+    d = os.path.join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "sigcord-ci", *([] if kind == "tests" else [kind]))
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, name + ".json")
 
@@ -166,10 +186,9 @@ def rules_id():
     return h.hexdigest()
 
 
-def make_commit(tree, base, branch):
+def make_commit(tree, base, message):
     """The commit people will see: that tree on GitHub's main, by l1n, now
     (in UTC, which says nothing about where), and nothing else in it."""
-    message = f"Tests: {branch}"
     now = f"{int(time.time())} +0000"
     who = {"GIT_AUTHOR_NAME": WHO, "GIT_AUTHOR_EMAIL": MAIL, "GIT_AUTHOR_DATE": now, "GIT_COMMITTER_NAME": WHO, "GIT_COMMITTER_EMAIL": MAIL, "GIT_COMMITTER_DATE": now}
     commit = git("-c", "i18n.commitEncoding=UTF-8", "commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", message, env=who)
@@ -179,9 +198,47 @@ def make_commit(tree, base, branch):
     return commit
 
 
+def reached(commit):
+    """The groups of test-all that the branch's changes can reach, by
+    scripts/changed.py: a list, or None for all of them, as when in doubt.
+    It reads this checkout's sources, so only for the commit that's here."""
+    script = os.path.join(ROOT, "scripts/changed.py")
+    if commit != git("rev-parse", "HEAD") or not os.path.exists(script):
+        return None
+    files = git("diff", "--name-only", "--no-renames", "-z", git("merge-base", MAIN, commit), commit).split("\0")
+    files = [f for f in files if f]
+    if not files:
+        return None
+    r = subprocess.run([sys.executable, "-I", script, "--", *files], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    groups = list(dict.fromkeys(line.split("\t")[0] for line in r.stdout.splitlines()))
+    return None if set(GROUPS) <= set(groups) else groups
+
+
 def push(args):
-    branch = branch_of(args)
+    whole = "--all" in args
+    branch = branch_of([a for a in args if a != "--all"])
+    only = None if whole else reached(git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}"))
+    if only == []:
+        print(f"nothing that {public.Private(private_list()).hide(branch)} changes is read by a test: not pushed (--all runs them all the same)")
+        return 0
+    send(branch, "tests", f"only: {' '.join(f'[{g}]' for g in only)}" if only else "", only=only)
+    print(f"  ./dev ci wait {branch}")
+    if only:
+        print(f"  only {', '.join(only)} of test-all: what it changes reaches no more. GitHub will call that a success too;"
+              "\n  ./dev ci status says what ran. The last push before you report is the whole suite: ./dev ci push --all")
+    return 0
+
+
+def send(branch, kind, asked="", **more):
+    """Checks the branch's last commit and makes it the kind's branch on
+    GitHub, which starts its run. What's `asked` of the run is in the
+    commit's message, since a run has nothing else from here to go by; its
+    workflow reads it there."""
     name = name_of(branch)
+    ref, title = KINDS[kind]
+    ref, message = f"{ref}/{name}", f"{title}: {branch}" + (f"\n\n{asked}" if asked else "")
     same_as_main()
     commit = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
     if commit == git("rev-parse", "HEAD") and git("status", "--porcelain"):
@@ -197,37 +254,38 @@ def push(args):
     # (Not the branch's name: it hasn't been looked at yet.)
     print(f"… looking through {'what is new in ' if new else 'all of '}the tree for what mustn't be public", flush=True)
     try:
-        tree, n = public.check(ROOT, commit, base, MAIN, new=new, name=f"{branch} ci/{name}", message=f"Tests: {branch}", private=private_list())
+        tree, n = public.check(ROOT, commit, base, MAIN, new=new, name=f"{branch} {ref}", message=message, private=private_list())
     except public.Refused as e:
         raise Stop(f"not pushed. {e}", 1) from None
     except Exception as e:  # noqa: BLE001 - its text may hold a value
         raise Stop(f"not pushed: the check itself failed ({type(e).__name__})", 1) from None
     save(passed, {"rules": rules})
-    ours = make_commit(tree, base, branch)
-    git("-c", "push.gpgSign=false", "-c", "push.followTags=false", "push", "-q", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", REMOTE, f"+{ours}:refs/heads/ci/{name}")
-    save(record(name), {"commit": ours, "of": commit, "at": time.time()})
-    print(f"✓ {branch} ({commit[:8]}, {n} files) is ci/{name} on GitHub\n  https://github.com/{SLUG}/actions?query=branch%3Aci%2F{name}\n  ./dev ci wait {branch}")
-    return 0
+    ours = make_commit(tree, base, message)
+    git("-c", "push.gpgSign=false", "-c", "push.followTags=false", "push", "-q", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", REMOTE, f"+{ours}:refs/heads/{ref}")
+    save(record(name, kind), {"commit": ours, "of": commit, "tree": tree, "at": time.time(), **more})
+    print(f"✓ {branch} ({commit[:8]}, {n} files) is {ref} on GitHub\n  https://github.com/{SLUG}/actions?query=branch%3A{ref.replace('/', '%2F')}", flush=True)
 
 
 # --- what GitHub says --------------------------------------------------------------
 
-def find_run(name):
+def find_run(name, kind="tests"):
     """The run of what was last pushed: (its record, the run or None)."""
-    mine = load(record(name))
+    ref, title = KINDS[kind]
+    mine = load(record(name, kind))
     if not mine:
-        raise Stop(f"nothing was pushed as ci/{name} from here")
+        raise Stop(f"nothing was pushed as {ref}/{name} from here")
     # Not by --workflow: GitHub knows it by its file only once it has run.
-    runs = json.loads(gh("run", "list", "-R", SLUG, "--branch", f"ci/{name}", "--limit", "20", "--json", "databaseId,headSha,workflowName,status,conclusion,url"))
-    return mine, next((r for r in runs if r["headSha"] == mine["commit"] and r["workflowName"] == "Tests"), None)
+    runs = json.loads(gh("run", "list", "-R", SLUG, "--branch", f"{ref}/{name}", "--limit", "20", "--json", "databaseId,headSha,workflowName,status,conclusion,url"))
+    return mine, next((r for r in runs if r["headSha"] == mine["commit"] and r["workflowName"] == title), None)
 
 
-def jobs_of(run):
-    """{group: its jobs}, a job being named "GROUP" or "GROUP part"."""
+def jobs_of(run, only=None):
+    """{group: its jobs}, a job being named "GROUP" or "GROUP part". Of a
+    run of `only` some groups, those: GitHub lists the rest as skipped."""
     groups = {}
     for j in json.loads(gh("run", "view", str(run["databaseId"]), "-R", SLUG, "--json", "jobs"))["jobs"]:
         groups.setdefault(j["name"].split()[0], []).append(j)
-    return groups
+    return {g: groups.get(g, []) for g in only} if only else groups
 
 
 # A log's time stamps and colours, and GitHub's own marks.
@@ -245,7 +303,7 @@ def verdict(jobs):
         return "✗"
     if None in ends:
         return "…"
-    return "✓" if all(e == "success" for e in ends) else "–"
+    return "✓" if ends and all(e == "success" for e in ends) else "–"
 
 
 def said(group, job):
@@ -289,9 +347,35 @@ def result(run, groups):
     return 1 if any(verdict(j) == "✗" for j in groups.values()) or run["conclusion"] == "failure" else 2
 
 
-def show(run, groups):
+def keep(mine, run, groups):
+    """The exit code of a run that's over; and its tree is kept, when the
+    whole suite passed for it (`passed`)."""
+    code = result(run, groups)
+    if code == 0 and not mine.get("only") and set(groups) >= set(GROUPS) and mine.get("tree"):
+        known = load(record(".passed"))
+        known[mine["tree"]] = {"url": run["url"], "at": time.time()}
+        save(record(".passed"), dict(sorted(known.items(), key=lambda x: -x[1]["at"])[:50]))
+    return code
+
+
+def passed(args):
+    """A name or a time proves nothing: it's by the tree's own id, so what
+    was tested there is what's here, to the byte."""
+    ref = args[0] if args else "HEAD"
+    if not args and git("status", "--porcelain"):
+        raise Stop("this checkout has changes that aren't committed, and only commits are tested")
+    run = load(record(".passed")).get(git("rev-parse", "--verify", f"{ref}^{{tree}}"))
+    if not run:
+        raise Stop("GitHub hasn't passed the whole suite for this tree: ./dev ci push --all, then ./dev ci wait")
+    print(f"✓ GitHub passed the whole suite for this tree on {time.strftime('%Y-%m-%d at %H:%M', time.localtime(run['at']))}: {run['url']}")
+    return 0
+
+
+def show(mine, run, groups):
     for line in lines(groups):
         print(line)
+    if mine.get("only"):
+        print(f"  only {', '.join(mine['only'])} of test-all ran, what the branch's changes reach. Before you report, and before a merge, the whole of it: ./dev ci push --all")
     print(f"  {run['url']}")
 
 
@@ -307,21 +391,22 @@ def status(args):
     mine, run = find_run(name)
     if not run:
         raise Stop(f"ci/{name}: GitHub hasn't started on {mine['commit'][:8]} yet")
-    groups = jobs_of(run)
-    show(run, groups)
+    groups = jobs_of(run, mine.get("only"))
+    show(mine, run, groups)
     if run["status"] != "completed":
         return 2
-    return result(run, groups)
+    return keep(mine, run, groups)
 
 
-def take_off(name, commit):
+def take_off(name, commit, kind="tests"):
     """Deletes ci/NAME on GitHub, if it's still the commit we pushed."""
-    ref = f"refs/heads/ci/{name}"
+    at = f"{KINDS[kind][0]}/{name}"
+    ref = f"refs/heads/{at}"
     try:
         git("push", "-q", "--no-verify", "--no-follow-tags", f"--force-with-lease={ref}:{commit}", REMOTE, f":{ref}")
-        print(f"  ci/{name} is off GitHub")
+        print(f"  {at} is off GitHub")
     except Stop:
-        print(f"  ci/{name} on GitHub is another push's by now, or gone: left as it is")
+        print(f"  {at} on GitHub is another push's by now, or gone: left as it is")
 
 
 def off(args):
@@ -333,46 +418,134 @@ def off(args):
     return 0
 
 
-def wait(args):
-    most = 120
-    if "--min" in args:
-        i = args.index("--min")
-        try:
-            most = float(args[i + 1])
-        except (IndexError, ValueError):
-            raise Stop("--min needs a number of minutes") from None
-        del args[i:i + 2]
-    name = name_of(branch_of(args))
-    until, told = time.monotonic() + most * 60, None
+def option(args, name, shape, what, default=None):
+    """Takes `name VALUE` out of the arguments."""
+    if name not in args:
+        return default
+    i = args.index(name)
+    if not re.fullmatch(shape, "".join(args[i + 1:i + 2])):
+        raise Stop(f"{name} needs {what}")
+    value = args[i + 1]
+    del args[i:i + 2]
+    return value
+
+
+def over(name, kind, most):
+    """Waits for the run to be over: (its record, the run)."""
+    at, until, told = f"{KINDS[kind][0]}/{name}", time.monotonic() + most * 60, None
     while True:
-        mine, run = find_run(name)
+        mine, run = find_run(name, kind)
         if run and run["status"] == "completed":
-            break
+            return mine, run
         if time.monotonic() > until:
-            raise Stop(f"ci/{name}: no result after {most:g} min" + (f" ({run['url']})" if run else ": GitHub never started on it") + "; it's still on GitHub (./dev ci wait, or ./dev ci off)")
+            raise Stop(f"{at}: no result after {most:g} min" + (f" ({run['url']})" if run else ": GitHub never started on it") + "; it's still on GitHub (./dev ci wait, or ./dev ci off)")
         now = f"{run['status'].replace('_', ' ')}: {run['url']}" if run else "GitHub hasn't started yet"
         if now != told:
-            print(f"… ci/{name}: {now}", flush=True)
+            print(f"… {at}: {now}", flush=True)
             told = now
         time.sleep(NAP)
-    groups = jobs_of(run)
-    show(run, groups)
+
+
+def minutes(args, default):
+    return float(option(args, "--min", r"\d+(\.\d+)?|\.\d+", "a number of minutes", default))
+
+
+def wait(args):
+    most = minutes(args, 120)
+    name = name_of(branch_of(args))
+    mine, run = over(name, "tests", most)
+    groups = jobs_of(run, mine.get("only"))
+    show(mine, run, groups)
     show_failures(groups)
     take_off(name, mine["commit"])
-    code = result(run, groups)
+    code = keep(mine, run, groups)
     if code == 2:
         print(f"✗ no result: the run was {run['conclusion'].replace('_', ' ')}")
     return code
 
 
+# --- pictures ------------------------------------------------------------------------
+
+# What a run may hand back: nothing with a folder in its name, and each what
+# its name says it is.
+FILES = {".png": b"\x89PNG\r\n\x1a\n", ".txt": b""}
+# Of one file, and of all of them.
+MOST_FILE, MOST_ALL = 50 << 20, 2000 << 20
+
+
+def fetch(run, artifact, into):
+    """A run's pictures, in place of those there: their names."""
+    have = json.loads(gh("api", f"repos/{SLUG}/actions/runs/{run['databaseId']}/artifacts"))["artifacts"]
+    one = next((a for a in have if a["name"] == artifact), None)
+    if not one or one["expired"]:
+        print(f"  no {artifact} to fetch" + (": GitHub keeps them for a day" if one else ""))
+        return []
+    os.makedirs(into, exist_ok=True)
+    for f in os.listdir(into):
+        if os.path.splitext(f)[1] in FILES:
+            os.unlink(os.path.join(into, f))
+    names, total = [], 0
+    with zipfile.ZipFile(io.BytesIO(gh("api", f"repos/{SLUG}/actions/artifacts/{one['id']}/zip", raw=True))) as z:
+        for i in z.infolist():
+            start = FILES.get(os.path.splitext(i.filename)[1])
+            total += i.file_size
+            if start is None or not re.fullmatch(r"[A-Za-z0-9][\w.-]*", i.filename) or i.file_size > MOST_FILE or total > MOST_ALL:
+                print(f"  left out, not a picture of ours: {i.filename[:80]!r}")
+                continue
+            data = z.read(i)
+            if not data.startswith(start):
+                print(f"  left out, not a {i.filename[-3:]}: {i.filename}")
+                continue
+            with open(os.path.join(into, i.filename), "wb") as f:
+                f.write(data)
+            names.append(i.filename)
+    return sorted(names)
+
+
+def report(job):
+    """What the runner's own script said in a job's log (from its "== " line
+    on), or the log's end when it never got there."""
+    text = text_of(job)
+    m = re.search(r"^== (?:shots|phone)\b.*?(?=^##\[|^Post job cleanup|\Z)", text, re.M | re.S)
+    return m[0].rstrip() if m else failures(job["name"], job)
+
+
+def shots(args):
+    lang = option(args, "--lang", r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?", "a language's code")
+    most = minutes(args, 60)
+    if len(args) not in (1, 2) or lang and len(args) == 1:
+        raise Stop("usage: ./dev ci shots BRANCH ['GLOB[,GLOB...]'] [--lang CODE] [--min M]")
+    name = name_of(args[0])
+    if len(args) == 2:
+        if not re.fullmatch(r"[a-z0-9*?-]+(,[a-z0-9*?-]+)*", args[1]):
+            raise Stop("the states as ./dev shots --only takes them: '83*,05-create-channel-dialog'")
+        send(args[0], "shots", f"only: {args[1]}" + (f"\nlang: {lang}" if lang else ""))
+    return pictures(name, "shots", most)
+
+
+def pictures(name, kind, most):
+    """Waits for a run that takes pictures, and brings them here."""
+    mine, run = over(name, kind, most)
+    groups = jobs_of(run)
+    for jobs in groups.values():
+        for j in jobs:
+            if j["conclusion"] in ("success", "failure"):
+                print(report(j))
+    into = os.path.join(ROOT, "build/ci", name, kind)
+    got = fetch(run, kind, into)
+    print("\n".join(f"  {os.path.join(into, f)}" for f in got if f.endswith(".png")))
+    print(f"  {run['url']}")
+    take_off(name, mine["commit"], kind)
+    return result(run, groups)
+
+
 def log(args):
-    groups = ("core", "desktop", "mobile", "flutter")
-    only = args.pop() if args and args[-1] in groups else None
+    only = args.pop() if args and args[-1] in GROUPS else None
     name = name_of(branch_of(args))
-    _, run = find_run(name)
+    mine, run = find_run(name)
     if not run:
         raise Stop(f"ci/{name}: no run yet")
-    found = jobs_of(run)
+    found = jobs_of(run, mine.get("only"))
     show_failures(found, only)
     return result(run, found) if run["status"] == "completed" else 2
 
@@ -394,8 +567,9 @@ def history(_):
 
 
 def main(argv):
-    commands = {"push": push, "status": status, "wait": wait, "log": log, "off": off, "history": history}
-    if not argv or argv[0] not in commands or any(a.startswith("-") and a != "--min" for a in argv[1:]):
+    commands = {"push": push, "status": status, "wait": wait, "log": log, "passed": passed, "off": off, "history": history, "shots": shots}
+    options = {"push": ["--all"], "wait": ["--min"], "shots": ["--min", "--lang"]}
+    if not argv or argv[0] not in commands or any(a.startswith("-") and a not in options.get(argv[0], []) for a in argv[1:]):
         print(__doc__.split("\n\n")[1])
         return 2
     try:

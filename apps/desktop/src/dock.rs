@@ -49,6 +49,7 @@ static TITLE_SHOWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32:
 
 /// The main window's title with `n` unread.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
+// Not translated: a number and a name.
 pub fn title(n: u32) -> String {
     match label(n) {
         Some(l) => format!("({l}) sigcord"),

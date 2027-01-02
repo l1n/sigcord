@@ -83,14 +83,14 @@ impl MapScreen {
         let mut col = div().debug_selector(|| "map-seen".into()).flex().flex_col().gap_2().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(s.line.clone()));
         if let Some(p) = &s.pin {
             if let Some(x) = &p.status {
-                col = col.child(div().flex().items_center().gap_2().child(tw::icon(doing_icon(x.icon), px(14.)).text_color(t::muted())).child(div().min_w_0().text_sm().words(x.line.clone()))).children(x.aside.clone().map(note));
+                col = col.child(div().flex().items_center().gap_2().child(tw::icon(doing_icon(x.icon), px(14.)).text_color(t::muted())).child(div().min_w_0().text_sm().words(x.full.plain()))).children(x.aside.clone().map(note));
             }
             for x in &p.facts {
                 col = col.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().text_sm().words(x.text.clone())));
             }
         }
         let who = s.aci.clone();
-        let change = Button::new("map-seen-change").small().primary().label(words.change).on_click(cx.listener(move |m, _, _, cx| {
+        let change = Button::new("map-seen-change").small().primary().label(words.change.text()).on_click(cx.listener(move |m, _, _, cx| {
             if m.view.source {
                 m.share_with(&who, cx);
             } else {
@@ -98,7 +98,7 @@ impl MapScreen {
             }
         }));
         let story = s.story.clone();
-        let story = (!story.items.is_empty()).then(|| div().debug_selector(|| "map-seen-story".into()).child(Button::new("map-seen-story").small().outline().label(words.your_story).on_click(cx.listener(move |m, _, _, cx| m.play(story.clone(), Some(0), cx)))));
+        let story = (!story.items.is_empty()).then(|| div().debug_selector(|| "map-seen-story".into()).child(Button::new("map-seen-story").small().outline().label(words.your_story.text()).on_click(cx.listener(move |m, _, _, cx| m.play(story.clone(), Some(0), cx)))));
         col.child(div().pt_1().flex().flex_wrap().gap_2().child(div().debug_selector(|| "map-seen-change".into()).child(change)).children(story))
     }
 }

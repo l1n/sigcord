@@ -95,7 +95,7 @@ async fn a_text_still_going_comes_back_failed_and_retry_keeps_its_timestamp() {
     let m = row(&you, &g, at).expect("still there after the restart");
     let s = m.sending.clone().unwrap();
     assert!(s.failed());
-    assert_eq!(s.error.as_deref(), Some(INTERRUPTED));
+    assert_eq!(s.error.as_deref(), Some(INTERRUPTED.text()));
     assert!(m.body.ends_with("see you soon"), "{}", m.body);
     assert!(m.source.contains("**soon**"), "{}", m.source);
     assert_eq!(m.quote.as_ref().map(|q| q.sent_at), Some(hi));

@@ -13,6 +13,8 @@
 //! was, and the person is told why.
 
 use crate::views::{ChannelView, ThreadView};
+use crate::lang::{self, Word};
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// The open chat, as far as files waiting above its composer go. The
@@ -75,9 +77,10 @@ pub enum Composer {
 /// Words a send core refuses shares with [`upload_refusal`]
 /// (`ClientError::user_text`), so a file the composer won't take and a
 /// send core won't make say the same.
-pub(crate) const AGE_GATED: &str = "This channel is age-restricted: confirm you're old enough first.";
-pub(crate) const ARCHIVED: &str = "This thread is archived.";
-pub(crate) const FILES_IN_POSTS: &str = "Files go in a post here: start one with New Post.";
+pub(crate) const AGE_GATED: Word = word!("This channel is age-restricted: confirm you're old enough first.");
+pub(crate) const ARCHIVED: Word = word!("This thread is archived.");
+// For translators: "New Post" is a button's name.
+pub(crate) const FILES_IN_POSTS: Word = word!("Files go in a post here: start one with New Post.");
 
 /// Why files can't wait above that composer now, in a few words; None if
 /// they can. Discord's way: a picture that can't go says why, rather than
@@ -89,21 +92,21 @@ pub(crate) const FILES_IN_POSTS: &str = "Files go in a post here: start one with
 /// refuse them for the whole wait, as it shut its box.
 pub fn upload_refusal(chat: Option<&Chat>, at: Composer) -> Option<&'static str> {
     let Some(c) = chat else {
-        return Some("Open a chat to send files.");
+        return Some(tr!("Open a chat to send files."));
     };
     if !c.can_send {
-        return Some("You don't have permission to send files here.");
+        return Some(tr!("You don't have permission to send files here."));
     }
     if c.age_gate {
-        return Some(AGE_GATED);
+        return Some(AGE_GATED.text());
     }
     match at {
         // A forum's or media channel's files start a post (or go in one).
-        Composer::Chat if matches!(c.kind.as_str(), "forum" | "media") => Some(FILES_IN_POSTS),
+        Composer::Chat if matches!(c.kind.as_str(), "forum" | "media") => Some(FILES_IN_POSTS.text()),
         Composer::Chat => None,
-        Composer::Thread(None) => Some("Open a thread to send files in it."),
-        Composer::Thread(Some(t)) if t.archived => Some(ARCHIVED),
-        Composer::Thread(Some(t)) if t.sending => Some("Replies open once the post has been sent."),
+        Composer::Thread(None) => Some(tr!("Open a thread to send files in it.")),
+        Composer::Thread(Some(t)) if t.archived => Some(ARCHIVED.text()),
+        Composer::Thread(Some(t)) if t.sending => Some(tr!("Replies open once the post has been sent.")),
         Composer::Thread(Some(_)) => None,
     }
 }
@@ -130,22 +133,22 @@ pub struct EditPaste {
 }
 
 /// The first half of every [`EditPaste::notice`].
-const EDITS_ARE_TEXT: &str = "Edits can only change text.";
+const EDITS_ARE_TEXT: Word = word!("Edits can only change text.");
 
 /// A picture or files pasted into an edit of a message in `chat`, whose
 /// composer is `at` (the one under the edit). The edit itself is left as
 /// it was, open, its text unchanged.
 pub fn edit_paste(pasted: Pasted, chat: Option<&Chat>, at: Composer) -> EditPaste {
     if let Some(why) = upload_refusal(chat, at) {
-        return EditPaste { stage: false, notice: format!("{EDITS_ARE_TEXT} {why}") };
+        return EditPaste { stage: false, notice: lang::sentences([EDITS_ARE_TEXT.text(), why]) };
     }
     let waits = match pasted {
-        Pasted::Picture => "The picture is waiting below to send as a new message.",
-        Pasted::Files(1) => "The file is waiting below to send as a new message.",
+        Pasted::Picture => tr!("The picture is waiting below to send as a new message."),
+        Pasted::Files(1) => tr!("The file is waiting below to send as a new message."),
         // Each file goes as a message of its own.
-        Pasted::Files(_) => "The files are waiting below to send as new messages.",
+        Pasted::Files(_) => tr!("The files are waiting below to send as new messages."),
     };
-    EditPaste { stage: true, notice: format!("{EDITS_ARE_TEXT} {waits}") }
+    EditPaste { stage: true, notice: lang::sentences([EDITS_ARE_TEXT.text(), waits]) }
 }
 
 /// Why a paste into that composer (into an edit over it, with `editing`)
@@ -156,7 +159,7 @@ pub fn edit_paste(pasted: Pasted, chat: Option<&Chat>, at: Composer) -> EditPast
 /// was going to be refused read it for nothing.
 pub fn refusal(chat: Option<&Chat>, at: Composer, editing: bool) -> Option<String> {
     let why = upload_refusal(chat, at)?;
-    Some(if editing { format!("{EDITS_ARE_TEXT} {why}") } else { why.to_string() })
+    Some(if editing { lang::sentences([EDITS_ARE_TEXT.text(), why]) } else { why.to_string() })
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ pub(super) async fn shoot(states: &[(&str, bool, Seen)], shot: &impl Fn(&str) ->
     for (name, dark, seen) in states {
         let (w, h) = if matches!(seen, Seen::Narrow) { (500., 860.) } else { crate::link::SIZE };
         let opened = cx.update(|cx| gpui_kit::open_window(crate::window_options("sigcord", size(px(w), px(h)), cx), cx, |_, cx| cx.new(|_| LinkView::new(None))));
-        let Ok((window, view)) = opened.await else { continue };
+        let Ok((window, view)) = super::beside(opened.await, cx) else { continue };
         let _ = cx.update_window(window, |_, _, cx| {
             view.update(cx, |v, cx| {
                 v.dark = Some(*dark);

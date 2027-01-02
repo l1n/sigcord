@@ -2,6 +2,7 @@
 //! those off its edge. Who gathers, where the words go and who's at the
 //! edge are core's (guild_core::map_stage); this draws them.
 
+use crate::app::TooltipText as _;
 use crate::says::Says as _;
 use super::*;
 use guild_core::map_stage::look::{self, Battery, Look};
@@ -250,7 +251,7 @@ impl MapScreen {
                             .children(looks[i].battery.as_ref().map(|b| div().absolute().left(px(-8.)).top(px(-4.)).child(battery(b)))),
                     );
                 }
-                let mut names: Vec<&str> = if me { vec![look::WORDS.you] } else { vec![] };
+                let mut names: Vec<&str> = if me { vec![look::WORDS.you.text()] } else { vec![] };
                 names.extend(who.iter().map(|f| f.name.as_str()));
                 let said = if who.len() == 1 { line(&who[0], &looks[0]).filter(|_| s.line) } else { None };
                 (photo, wide, GATHERED + RING, look::together(&names), said)
@@ -259,7 +260,10 @@ impl MapScreen {
             let one = (who.len() == 1).then(|| who[0].aci.clone());
             let selector = if s.keys.len() == 1 { format!("map-pin-{}", who[0].name) } else { format!("map-together-{}", s.keys.len()) };
             let id = SharedString::from(format!("map-spot-{}", s.keys.join(" ")));
-            let said_of = guild_core::spoken::line([name.clone(), said.as_ref().map(|s| s.1.clone()).unwrap_or_default()]);
+            // Who's here and what each is doing, room for it on the map or not.
+            let mut names: Vec<&str> = if s.keys.iter().any(|k| k == ME) { vec![look::WORDS.you.text()] } else { vec![] };
+            names.extend(who.iter().map(|f| f.name.as_str()));
+            let said_of = look::spot(&names, &who.iter().zip(&looks).map(|(f, l)| (f.name.as_str(), l.line.as_str())).collect::<Vec<_>>());
             out.push(words(&s, wide, tall, name, said).into_any_element());
             let keys = s.keys.clone();
             out.push(
@@ -335,7 +339,8 @@ impl MapScreen {
                         )
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .says_tip(names)
+                    .tooltip_text(names.clone())
+                    .says(guild_core::spoken::line([names, e.away.clone()]))
                     .on_click(cx.listener(move |m, _, _, cx| match &keys[..] {
                         [_] => m.select(Some(f.aci.clone()), cx),
                         _ => m.act(Act::Fit { keys: keys.clone() }, cx),

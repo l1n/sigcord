@@ -10,7 +10,9 @@
 // [NoticeClear] around what they keep clear of: the bar, and a line where
 // the messages end and the composer begins. Each says after each frame
 // where it reaches: the composer growing, the keyboard or a banner move
-// them without building them again.
+// them without building them again. [NoticeLift.over] is for a Scaffold
+// that moves about (home's chat, which the trays push aside): notices lay
+// in it, so with the channels out only an edge of one was on the screen.
 
 import 'dart:math' as math;
 
@@ -33,10 +35,16 @@ enum NoticeUnder {
 /// Jump to present's bar while the bar shows ([NoticeClear]s in its body
 /// say where).
 class NoticeLift extends StatefulWidget {
-  const NoticeLift({super.key, required this.child});
+  const NoticeLift({super.key, required this.child}) : over = false;
 
-  /// The Scaffold.
+  /// Around all that a Scaffold moves about in, and as large as the screen:
+  /// notices go over all of it and stay put, at the height they'd have in
+  /// the Scaffold.
+  const NoticeLift.over({super.key, required this.child}) : over = true;
+
+  /// The Scaffold, or what it's in.
   final Widget child;
+  final bool over;
 
   @override
   State<NoticeLift> createState() => _NoticeLiftState();
@@ -47,6 +55,10 @@ class _NoticeLiftState extends State<NoticeLift> {
   /// while it shows, by what it is; and which one said so.
   final _tops = ValueNotifier<Map<NoticeUnder, double>>(const {});
   final _by = <NoticeUnder, Object>{};
+
+  /// The one of our own ([NoticeLift.over]): a ScaffoldMessenger shows its
+  /// notices in the outermost.
+  final _own = GlobalKey<ScaffoldState>();
 
   void _report(NoticeUnder under, Object by, double? top) {
     // One gone after another came: the new one's word stands.
@@ -68,25 +80,42 @@ class _NoticeLiftState extends State<NoticeLift> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => _Scope(
-        lift: this,
-        child: ValueListenableBuilder<Map<NoticeUnder, double>>(
-          valueListenable: _tops,
-          child: widget.child,
-          builder: (context, tops, scaffold) {
-            final theme = Theme.of(context);
-            // The same Theme either way, so the Scaffold under it stays.
-            if (tops.isEmpty) return Theme(data: theme, child: scaffold!);
-            // Floating: a fixed SnackBar can only sit at the very bottom.
-            final snackBars = theme.snackBarTheme.copyWith(
-              behavior: SnackBarBehavior.floating,
-              insetPadding: EdgeInsets.fromLTRB(12, 0, 12, Pure.noticeBottom(0, tops[NoticeUnder.composer], tops[NoticeUnder.bar])),
-            );
-            return Theme(data: theme.copyWith(snackBarTheme: snackBars), child: scaffold!);
-          },
-        ),
+  /// [child] has the insets and the theme it would have without: room for
+  /// the keyboard is the inner Scaffold's to make (one that makes none tells
+  /// its body of another inset while it's up), and each step of the
+  /// keyboard's moves the notices, not all that has a theme.
+  Widget _over(BuildContext context, ThemeData theme) => Scaffold(
+        key: _own,
+        primary: false,
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: MediaQuery(data: MediaQuery.of(context), child: Theme(data: theme, child: widget.child)),
       );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // Ours makes no room for the keyboard, and there may be no composer over it.
+    final keys = widget.over ? MediaQuery.viewInsetsOf(context).bottom - MediaQuery.viewPaddingOf(context).bottom : 0.0;
+    return _Scope(
+      lift: this,
+      child: ValueListenableBuilder<Map<NoticeUnder, double>>(
+        valueListenable: _tops,
+        child: widget.over ? _over(context, theme) : widget.child,
+        builder: (context, tops, scaffold) {
+          // The same Theme either way, so the Scaffold under it stays.
+          if (tops.isEmpty && keys <= 0) return Theme(data: theme, child: scaffold!);
+          // Floating: a fixed SnackBar can only sit at the very bottom.
+          final up = tops.isEmpty ? 0.0 : Pure.noticeBottom(0, tops[NoticeUnder.composer], tops[NoticeUnder.bar]);
+          final snackBars = theme.snackBarTheme.copyWith(
+            behavior: SnackBarBehavior.floating,
+            insetPadding: EdgeInsets.fromLTRB(12, 0, 12, math.max(up, keys)),
+          );
+          return Theme(data: theme.copyWith(snackBarTheme: snackBars), child: scaffold!);
+        },
+      ),
+    );
+  }
 }
 
 class _Scope extends InheritedWidget {
@@ -137,7 +166,7 @@ class _NoticeClearState extends State<NoticeClear> {
   void _measure(Duration _) {
     final lift = _lift;
     if (!mounted || lift == null || !lift.mounted) return;
-    final scaffold = Scaffold.maybeOf(context);
+    final scaffold = lift.widget.over ? lift._own.currentState : Scaffold.maybeOf(context);
     final bar = context.findRenderObject();
     final box = scaffold?.context.findRenderObject();
     if (bar is RenderBox && bar.attached && bar.hasSize && box is RenderBox && box.attached && box.hasSize) {

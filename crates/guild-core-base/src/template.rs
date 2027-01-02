@@ -4,6 +4,7 @@
 
 use crate::ids::{CategoryId, RoleId};
 use crate::manifest::*;
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 pub const FORMAT: u32 = 1;
@@ -95,27 +96,31 @@ impl Template {
         }
     }
 
+    /// "Night Owls — 6 channels · 3 roles": a pasted one, before it's used.
+    pub fn line(&self) -> String {
+        tr!("{name} — {summary}", in "a server template, and what's in it: Night Owls — 6 channels · 3 roles", name = self.name, summary = self.summary())
+    }
+
     /// "6 channels · 3 roles · 2 categories · AutoMod · 4 rules": what
     /// creating from it makes (a server always gets one channel).
     pub fn summary(&self) -> String {
-        let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
-        let mut parts = vec![n(self.channels.len().max(1), "channel", "channels"), n(self.roles.len(), "role", "roles"), n(self.categories.len(), "category", "categories")];
-        if !self.automod.words.is_empty() {
-            parts.push("AutoMod".into());
-        }
-        if !self.rules.is_empty() {
-            parts.push(n(self.rules.len(), "rule", "rules"));
-        }
-        parts.join(" · ")
+        lang::facts([
+            tr_n!(n = self.channels.len().max(1), "1 channel", "{n} channels"),
+            tr_n!(n = self.roles.len(), "1 role", "{n} roles"),
+            tr_n!(n = self.categories.len(), "1 category", "{n} categories"),
+            // Not translated: a name.
+            if self.automod.words.is_empty() { String::new() } else { "AutoMod".into() },
+            if self.rules.is_empty() { String::new() } else { tr_n!(n = self.rules.len(), "1 rule", "{n} rules") },
+        ])
     }
 
     /// Read one, dropping what points nowhere (a channel's missing
     /// category, roles that aren't in it, member overrides, bits a channel
     /// override can't carry).
     pub fn parse(json: &str) -> Result<Template, String> {
-        let mut t: Template = serde_json::from_str(json).map_err(|e| format!("not a server template: {e}"))?;
+        let mut t: Template = serde_json::from_str(json).map_err(|e| tr!("not a server template: {why}", why = e))?;
         if t.template != FORMAT {
-            return Err(format!("template format {} (this app reads {FORMAT})", t.template));
+            return Err(tr!("template format {theirs} (this app reads {ours})", in "a server template from another version of sigcord: each is a number", theirs = t.template, ours = FORMAT));
         }
         let mut seen = std::collections::BTreeSet::new();
         t.roles.retain(|r| seen.insert(r.id.clone()));
@@ -126,8 +131,9 @@ impl Template {
         t.automod.exempt_roles.retain(|r| roles.contains(r));
         t.automod.alert_channel = None;
         t.automod.responder = None;
-        if t.channels.len() > 500 {
-            return Err("a template has at most 500 channels".into());
+        const MOST: usize = 500;
+        if t.channels.len() > MOST {
+            return Err(tr_n!(n = MOST, "a template has at most 1 channel", "a template has at most {n} channels"));
         }
         for c in &mut t.channels {
             if c.category.as_ref().is_some_and(|k| !cats.contains(k)) {

@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/appearance.dart';
 import 'package:signal_guilds/main.dart';
@@ -105,6 +106,81 @@ void main() {
       expect(_contrast(p.dangerText, p.chat), greaterThanOrEqualTo(4.5), reason: '${p.id} red text');
       expect(_contrast(p.onAccent, p.accent), greaterThanOrEqualTo(4.5), reason: '${p.id} on accent');
       expect(_contrast(Colors.white, p.danger), greaterThanOrEqualTo(4.5), reason: '${p.id} on red');
+    }
+  });
+
+  // Read off the picture, so that it's what's drawn and not what was asked for.
+  test('a theme built again is the same theme: a chat isn\'t drawn again for it', () {
+    for (final p in palettes) {
+      expect(buildTheme(p) == buildTheme(p), isTrue, reason: p.id);
+    }
+  });
+
+  testWidgets('a switch, a checkbox and a radio that are off stand out 3:1 on every surface', (tester) async {
+    for (final p in palettes) {
+      final theme = buildTheme(p);
+      final grounds = {
+        'rail': p.rail, 'sidebar': p.sidebar, 'chat': p.chat, 'input': p.input, 'panel': p.panel, 'modal': p.modal, 'menu': p.menu, //
+        'hover': p.hover, 'hoverStrong': p.hoverStrong, 'selected': p.selected, 'chip': p.chip,
+        'a Card': theme.cardTheme.color ?? theme.colorScheme.surfaceContainerLow,
+      };
+      final whole = GlobalKey();
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(p.id),
+        theme: theme,
+        home: Material(
+          child: RepaintBoundary(
+            key: whole,
+            child: Column(children: [
+              for (final MapEntry(key: name, value: c) in grounds.entries)
+                ColoredBox(
+                  key: ValueKey(name),
+                  color: c,
+                  child: RadioGroup<int>(
+                    groupValue: 0,
+                    onChanged: (_) {},
+                    child: Row(children: [
+                      Switch(value: false, onChanged: (_) {}),
+                      Checkbox(value: false, onChanged: (_) {}),
+                      const Radio<int>(value: 1),
+                    ]),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final boundary = whole.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final (image, bytes) = (await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 2);
+        return (image, (await image.toByteData())!);
+      }))!;
+      Color at(Offset where) {
+        final to = boundary.globalToLocal(where) * 2;
+        final i = (to.dy.floor() * image.width + to.dx.floor()) * 4;
+        return Color.fromARGB(bytes.getUint8(i + 3), bytes.getUint8(i), bytes.getUint8(i + 1), bytes.getUint8(i + 2));
+      }
+
+      for (final MapEntry(key: name, value: page) in grounds.entries) {
+        Rect of(Type t) => tester.getRect(find.descendant(of: find.byKey(ValueKey(name)), matching: find.byType(t)));
+        // The strongest line met from the middle of its top edge down to its middle.
+        Color edge(Rect r) => [for (var y = r.top; y < r.center.dy; y += 0.5) at(Offset(r.center.dx, y))]
+            .reduce((a, b) => _contrast(b, page) > _contrast(a, page) ? b : a);
+        void apart(Color a, Color b, String what) =>
+            expect(_contrast(a, b), greaterThanOrEqualTo(3), reason: '${p.id}, on $name: $what, $a on $b');
+
+        // 52 by 32 in its middle; off, the knob's is 16 from its start.
+        final sw = of(Switch);
+        final knob = at(Offset(sw.center.dx - 10, sw.center.dy)), track = at(Offset(sw.center.dx + 12, sw.center.dy));
+        apart(edge(sw), page, 'the switch’s outline and the page');
+        apart(edge(sw), track, 'the switch’s outline and its track');
+        apart(knob, page, 'the knob and the page');
+        apart(knob, track, 'the knob and its track');
+        apart(edge(of(Checkbox)), page, 'the checkbox');
+        apart(edge(of(Radio<int>)), page, 'the radio');
+      }
+      image.dispose();
     }
   });
 

@@ -31,12 +31,14 @@ mod names;
 mod new_group;
 mod notify_profiles;
 mod pack_list;
+mod phone_files;
 mod profile;
 mod profile_misses;
 mod reconnect;
 mod report_spam;
 mod restore;
 mod retry;
+pub mod same_file;
 pub mod stickers;
 mod send_log;
 mod session_lock;
@@ -52,6 +54,7 @@ mod unsaved_tests;
 mod upload;
 mod view_once;
 mod viewed;
+mod web;
 
 #[cfg(test)]
 mod live_map;
@@ -68,8 +71,10 @@ mod sim;
 
 use async_trait::async_trait;
 use std::ops::ControlFlow;
+use guild_core::{lang, tr};
 use guild_core::at_rest::Vault;
 use guild_core::backend::*;
+use guild_core::files_again::Seal;
 use guild_core::ids::{now_ms, Aci, GroupId, GroupRef, MessageRef, PackRef};
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::prelude::Uuid;
@@ -110,44 +115,57 @@ fn redirect_ok(to: &reqwest::Url) -> bool {
 /// halves a map tile. (By hand: reqwest's own feature would turn it on for
 /// every client in the app, those talking to Signal included.)
 pub(crate) async fn http_get(url: &str, max: usize) -> BResult<Vec<u8>> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        // A generic one: nothing that tells who, or which app, is asking.
-        .user_agent("Mozilla/5.0")
-        .redirect(reqwest::redirect::Policy::custom(|a| if a.previous().len() < 5 && redirect_ok(a.url()) { a.follow() } else { a.stop() }))
-        .build()
-        .map_err(other)?;
+    get(url, max, None).await?.ok_or_else(|| BackendError::Other(tr!("too big", in "why a picture or a page on the web wasn't loaded").into()))
+}
+
+/// [`http_get`], or None for more than `max` bytes, and `within` a time of
+/// its own: a video isn't a page.
+async fn get(url: &str, max: usize, within: Option<std::time::Duration>) -> BResult<Option<Vec<u8>>> {
     // reqwest's errors quote the URL, and with it a search, a place or a
     // link someone sent: not for the debug log (docs/design/debug-log.md).
-    let mut resp = client.get(url).header(reqwest::header::ACCEPT_ENCODING, "gzip").send().await.map_err(|e| other(e.without_url()))?;
+    let lost = |e: reqwest::Error| {
+        web::failed();
+        other(e.without_url())
+    };
+    let mut ask = web::client()?.get(url).header(reqwest::header::ACCEPT_ENCODING, "gzip");
+    if let Some(t) = within {
+        ask = ask.timeout(t);
+    }
+    let mut resp = ask.send().await.map_err(lost)?;
     if !resp.status().is_success() {
         return Err(BackendError::Other(format!("HTTP {}", resp.status())));
     }
     if resp.content_length().is_some_and(|n| n as usize > max) {
-        return Err(BackendError::Other("too big".into()));
+        return Ok(None);
     }
     let gzipped = resp.headers().get(reqwest::header::CONTENT_ENCODING).is_some_and(|e| e.as_bytes().eq_ignore_ascii_case(b"gzip"));
     let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| other(e.without_url()))? {
+    while let Some(chunk) = resp.chunk().await.map_err(lost)? {
         body.extend_from_slice(&chunk);
         if body.len() > max {
-            return Err(BackendError::Other("too big".into()));
+            return Ok(None);
         }
     }
     if !gzipped {
-        return Ok(body);
+        return Ok(Some(body));
     }
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(flate2::read::GzDecoder::new(&body[..]), max as u64 + 1), &mut out).map_err(other)?;
-    if out.len() > max {
-        return Err(BackendError::Other("too big".into()));
-    }
-    Ok(out)
+    Ok((out.len() <= max).then_some(out))
 }
 
 pub(crate) fn other(e: impl std::fmt::Display) -> BackendError {
-    BackendError::Other(e.to_string())
+    let why = e.to_string();
+    let dir = STORE_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if guild_core::at_rest::is_full(&why, dir.as_deref()) {
+        tracing::warn!("the storage is full: {why}");
+        return BackendError::Full;
+    }
+    BackendError::Other(why)
 }
+
+/// Where the last account opened is, to ask about its disk.
+static STORE_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 enum Cmd {
     HistorySettled,
@@ -169,7 +187,10 @@ enum Cmd {
     StickerPack(PackRef, Reply<StickerPackInfo>),
     InstalledPacks(Reply<Vec<(PackRef, String)>>),
     InstallPack(PackRef, bool, Reply<()>),
-    Attachment(String, Reply<Vec<u8>>),
+    Attachment(String, Reply<(Vec<u8>, Option<Seal>)>),
+    FindSeal(String, Vec<u8>, Reply<Option<Seal>>),
+    PutAgain(String, Vec<u8>, Seal, Reply<String>),
+    AskPhone(MessageRef, Reply<()>),
     CreateGroup(String, String, Vec<Aci>, Reply<GroupRef>),
     CreatePlainGroup(NewPlainGroup, Reply<GroupRef>),
     UpdateGroup(GroupId, GroupChange, Reply<()>),
@@ -225,6 +246,7 @@ pub struct PresageBackend {
 async fn open_store(path: &Path, vault: &Vault) -> anyhow::Result<SqliteStore> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+        *STORE_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_owned());
     }
     let url = format!("sqlite://{}", path.display());
     // A plain one opens as it is, whatever the vault (at_rest moves it).
@@ -344,6 +366,7 @@ impl PresageBackend {
                     let _ = ready_tx.send(Ok(None));
                 }
                 Err(e) => {
+                    // Not translated: what to tell us, as the store says it.
                     let _ = ready_tx.send(Err(anyhow::anyhow!("loading presage store: {e}")));
                 }
             }
@@ -452,6 +475,7 @@ impl PresageBackend {
         self.call(move |r| Cmd::Data(g, dm, r)).await.map(|_| ())
     }
 
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     async fn call<T>(&self, make: impl FnOnce(Reply<T>) -> Cmd) -> BResult<T> {
         let (reply, rx) = oneshot::channel();
         self.tx.send(make(reply)).map_err(|_| other("presage thread has stopped"))?;
@@ -707,6 +731,11 @@ impl Backend for PresageBackend {
         http_get(url, max).await
     }
 
+    /// As [`Backend::http_get`], with the time a file of that size needs.
+    async fn http_file(&self, url: &str, max: usize) -> BResult<Option<Vec<u8>>> {
+        get(url, max, Some(cdn::limit(Some(max as u64)))).await
+    }
+
     /// In a 1:1 NullMessage, which Signal's apps drop unseen (to our own
     /// other devices, in an otherwise empty sync message).
     async fn send_app_payload(&self, to: &Aci, bytes: Vec<u8>) -> BResult<()> {
@@ -821,8 +850,43 @@ impl Backend for PresageBackend {
     }
 
     async fn attachment(&self, id: &str) -> BResult<Vec<u8>> {
+        Ok(self.attachment_sealed(id).await?.0)
+    }
+
+    async fn attachment_sealed(&self, id: &str) -> BResult<(Vec<u8>, Option<Seal>)> {
         let id = id.to_string();
         self.call(move |r| Cmd::Attachment(id, r)).await
+    }
+
+    fn file_mark(&self, id: &str) -> Option<[u8; 32]> {
+        same_file::mark(id)
+    }
+
+    fn file_uploaded_at(&self, id: &str) -> Option<u64> {
+        same_file::uploaded_at(id)
+    }
+
+    fn file_place(&self, id: &str) -> Option<String> {
+        same_file::place(id)
+    }
+
+    fn file_at(&self, id: &str, place: &str) -> Option<String> {
+        same_file::at(id, place)
+    }
+
+    async fn find_seal(&self, id: &str, bytes: Vec<u8>) -> BResult<Option<Seal>> {
+        let id = id.to_string();
+        self.call(move |r| Cmd::FindSeal(id, bytes, r)).await
+    }
+
+    async fn put_again(&self, id: &str, bytes: Vec<u8>, seal: Seal) -> BResult<String> {
+        let id = id.to_string();
+        self.call(move |r| Cmd::PutAgain(id, bytes, seal, r)).await
+    }
+
+    async fn ask_phone(&self, message: &MessageRef) -> BResult<()> {
+        let m = message.clone();
+        self.call(move |r| Cmd::AskPhone(m, r)).await
     }
 
     async fn set_member_label(&self, group: &GroupId, emoji: Option<&str>, text: &str) -> BResult<()> {
@@ -1096,6 +1160,7 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                 }
                 let since = *down_since.get_or_insert_with(Instant::now);
                 if !asked {
+                    // Not translated: for the log.
                     report_outage(since.elapsed(), false, "message stream ended");
                     if !through {
                         retry.failed();
@@ -1107,6 +1172,7 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                 // 401/403: Signal no longer accepts this device (unlinked
                 // from the phone, or deregistered). Retrying won't fix that.
                 let text = e.to_string();
+                // Not translated: read, not said.
                 let refused = ["401", "403", "Unauthorized", "Forbidden"].iter().any(|k| text.contains(k));
                 report_outage(since.elapsed(), refused, &reconnect::chain(&e));
                 refusals = if refused { refusals + 1 } else { 0 };
@@ -1217,7 +1283,9 @@ pub(crate) async fn emit_group(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>
     }
 }
 
+// Not translated: ours, or Signal's, and nothing a person can mend.
 async fn profile_target(m: &Mgr, who: &Aci) -> BResult<(presage::libsignal_service::protocol::Aci, presage::libsignal_service::prelude::ProfileKey)> {
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let uuid = mapping::uuid_of(who).ok_or_else(|| other("bad ACI"))?;
     let aci = presage::libsignal_service::protocol::Aci::from(uuid);
     let key = admin::profile_key_of(m, aci)
@@ -1287,6 +1355,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
         }
         Cmd::React(g, target, emoji, remove, r) => {
             let res = async {
+                // Not translated: ours, or Signal's, and nothing a person can mend.
                 let author = mapping::uuid_of(&target.author).ok_or_else(|| other("bad target author"))?;
                 let dm = DataMessage {
                     reaction: Some(data_message::Reaction {
@@ -1383,14 +1452,26 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             let size = mapping::pointer_from_id(&id).ok().and_then(|p| p.size).map(u64::from);
             let res = cdn::within(cdn::limit(size), async {
                 if let Some(file) = transfer::attachment_file(&m, &id).await {
-                    return file.map_err(other);
+                    return file.map(|f| (f, None)).map_err(|e| other(words(&e)));
                 }
                 let p = mapping::pointer_from_id(&id).map_err(other)?;
                 // Not presage's get_attachment: it holds the thread (download.rs).
-                download::attachment(&m, &p).await.map_err(other)
+                download::attachment(&m, &p).await
             })
             .await;
             let _ = r.send(res);
+        }
+        Cmd::FindSeal(id, bytes, r) => {
+            let _ = r.send(match mapping::pointer_from_id(&id) {
+                Ok(p) => cdn::within(cdn::limit(Some(16)), download::find_seal(&m, p, bytes)).await,
+                Err(e) => Err(other(e)),
+            });
+        }
+        Cmd::PutAgain(id, bytes, seal, r) => {
+            let _ = r.send(same_file::put(&m, &id, bytes, seal).await);
+        }
+        Cmd::AskPhone(message, r) => {
+            let _ = r.send(phone_files::ask(m, message).await);
         }
         Cmd::CreateGroup(title, desc, members, r) => {
             let res = admin::create_group(m, &st, &ev, &title, &desc, &members).await;
@@ -1459,7 +1540,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             // An unauthenticated lookup: it doesn't touch our receiving
             // connection.
             let mut m = m;
-            let found = m.lookup_username(&u).await.map_err(|e| BackendError::Other(format!("username lookup: {e}")));
+            let found = m.lookup_username(&u).await.map_err(|e| BackendError::Other(lang::because(tr!("username lookup", in "what didn't work, and why follows"), &e.to_string())));
             let _ = r.send(found.map(|a| a.map(|a| mapping::aci_of(a.into()))));
         }
         Cmd::LookupUsernameLink(link, r) => {
@@ -1501,6 +1582,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             let _ = r.send(call_keys(&m, &peer).await);
         }
         Cmd::CallRelays(r) => {
+            // Not translated: for the log: a call goes on without them.
             let relays = m.calling_relays().await.map_err(|e| other(format!("call relays: {e}")));
             let _ = r.send(relays.map(|list| {
                 list.into_iter()
@@ -1547,7 +1629,9 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
     }
 }
 
+// Not translated: ours, or Signal's, and nothing a person can mend.
 fn uuid_bytes(a: &Aci) -> BResult<Vec<u8>> {
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     Ok(mapping::uuid_of(a).ok_or_else(|| other("bad ACI"))?.as_bytes().to_vec())
 }
 
@@ -1611,6 +1695,7 @@ async fn mark_read(mut m: Mgr, read: Vec<MessageRef>, receipts: bool) -> BResult
 async fn answer_request(mut m: Mgr, peer: Aci, answer: RequestAnswer) -> BResult<()> {
     use presage::proto::sync_message::{message_request_response::Type, MessageRequestResponse};
     use presage::proto::SyncMessage;
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let u = mapping::uuid_of(&peer).ok_or_else(|| other("bad ACI"))?;
     let t = match answer {
         RequestAnswer::Accept => Type::Accept,
@@ -1646,8 +1731,9 @@ async fn identity_of(m: &Mgr, u: Uuid) -> Option<presage::libsignal_service::pro
 /// Signal's apps give RingRTC), and our device.
 async fn call_keys(m: &Mgr, peer: &Aci) -> BResult<guild_core::backend::CallKeys> {
     use presage::libsignal_service::protocol::IdentityKeyStore;
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let u = mapping::uuid_of(peer).ok_or_else(|| other("bad ACI"))?;
-    let theirs = identity_of(m, u).await.ok_or_else(|| other("no session with them yet: send them a message first"))?;
+    let theirs = identity_of(m, u).await.ok_or_else(|| other(tr!("no session with them yet: send them a message first", in "why somebody can't be called")))?;
     let mine = presage::store::Store::aci_protocol_store(m.store()).get_identity_key_pair().await.map_err(other)?;
     Ok(guild_core::backend::CallKeys {
         ours: mine.identity_key().serialize()[1..].to_vec(),
@@ -1672,10 +1758,11 @@ async fn report_identity(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, st: 
 /// apps have computed them since 2023), 5200 iterations, 60 digits.
 async fn safety_number(m: &Mgr, peer: Aci) -> BResult<String> {
     use presage::libsignal_service::protocol::{Fingerprint, IdentityKeyStore};
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let them = mapping::uuid_of(&peer).ok_or_else(|| other("bad ACI"))?;
     let me = Uuid::from(m.registration_data().service_ids.aci);
     let mine = presage::store::Store::aci_protocol_store(m.store()).get_identity_key_pair().await.map_err(other)?;
-    let theirs = identity_of(m, them).await.ok_or_else(|| other("no safety number yet: no messages exchanged with them"))?;
+    let theirs = identity_of(m, them).await.ok_or_else(|| other(tr!("no safety number yet: no messages exchanged with them")))?;
     Fingerprint::new(2, 5200, me.as_bytes(), mine.identity_key(), them.as_bytes(), &theirs)
         .and_then(|f| f.display_string())
         .map_err(other)
@@ -1751,6 +1838,7 @@ enum Dest {
 
 async fn dest(m: &Mgr, st: &State, g: &GroupId) -> BResult<Dest> {
     match guild_core::ids::dm_peer(g) {
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         Some(peer) => Ok(Dest::Peer(mapping::uuid_of(&peer).ok_or_else(|| other("bad ACI"))?)),
         None => Ok(Dest::Group(master_key(m, st, g).await?)),
     }
@@ -1822,6 +1910,7 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
         dm.required_protocol_version = Some(data_message::ProtocolVersion::Polls as u32);
     }
     if let Some(q) = &msg.quote {
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         let author = mapping::uuid_of(&q.author).ok_or_else(|| other("bad quote author"))?;
         dm.quote = Some(data_message::Quote {
             id: Some(q.sent_at),
@@ -1925,10 +2014,19 @@ mod outage_tests {
     }
 }
 
+/// What people read of an error: our words for them, or all its causes, as
+/// they come.
+pub(crate) fn words(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<lang::Reason>() {
+        Some(why) => why.0.to_string(),
+        None => format!("{e:#}"),
+    }
+}
+
 async fn lookup_username_link(m: &Mgr, link: &str) -> BResult<Option<Aci>> {
     use presage::libsignal_service::push_service::PushService;
     use presage::libsignal_service::websocket::{SignalWebSocket, Unidentified};
-    let err = |e: &dyn std::fmt::Display| BackendError::Other(format!("username link: {e}"));
+    let err = |e: &dyn std::fmt::Display| BackendError::Other(lang::because(tr!("username link", in "what didn't work, and why follows"), &e.to_string()));
     let url = url::Url::parse(link).map_err(|e| err(&e))?;
     let mut push = PushService::new(m.registration_data().signal_servers, None, "presage-rs-0.8.0-dev");
     let mut ws: SignalWebSocket<Unidentified> = push.ws("/v1/websocket/", "/v1/keepalive", &[], None).await.map_err(|e| err(&e))?;
@@ -1984,6 +2082,11 @@ mod http_tests {
         assert_eq!(super::http_get(&format!("{base}/gz"), 5000).await.unwrap(), [7u8; 5000], "unzipped");
         assert!(super::http_get(&format!("{base}/gz"), 4999).await.unwrap_err().to_string().contains("too big"), "however small it came");
         assert!(super::http_get(&format!("{base}/nothing"), 100).await.unwrap_err().to_string().contains("404"));
+        // A file that's too big isn't an error: there may be a smaller one.
+        let file = async |path: &str, max| super::get(&format!("{base}/{path}"), max, Some(std::time::Duration::from_secs(20))).await;
+        assert_eq!(file("big", 100).await.unwrap(), Some(vec![7u8; 100]));
+        assert_eq!((file("big", 99).await.unwrap(), file("gz", 4999).await.unwrap()), (None, None));
+        assert!(file("nothing", 100).await.is_err() && file("away", 100).await.is_err());
         // Redirects go only to GIPHY or OpenFreeMap over https.
         assert!(super::http_get(&format!("{base}/away"), 100).await.unwrap_err().to_string().contains("302"));
     }
@@ -2006,6 +2109,7 @@ mod http_tests {
 /// fetching a page with a good certificate, then two with bad ones (badssl.com's
 /// test pages). Each line "ok" or "refused", and why. For the Android
 /// build's certificate verifier (see guild-ffi's `sg_tls_selftest`).
+// Not translated: ours.
 pub fn tls_selftest() -> String {
     use presage::model::previews;
     let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {

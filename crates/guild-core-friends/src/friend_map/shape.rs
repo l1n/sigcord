@@ -8,6 +8,8 @@ use super::stickers::ShelfArt;
 use super::{FriendView, Person};
 use crate::backend::Sticker;
 use crate::ids::Aci;
+use crate::lang::{self, Word};
+use crate::word;
 use serde::{Deserialize, Serialize};
 
 /// What someone is doing, in one line.
@@ -23,10 +25,15 @@ pub struct StatusView {
     /// The same where there's little room, under a face: "On the way".
     /// None where `line` is as short as it gets.
     pub short: Option<String>,
-    /// Since when (ms), and that in words: "for 2 h", "just now". None where
-    /// it isn't known.
+    /// What to draw where there's room: `line`, which is bold, and since when
+    /// or how long still, where that's known: "At home for 2 h", "On the way
+    /// to you · about 10 min to go".
+    pub full: lang::Line,
+    /// Since when (ms). None where it isn't known.
     pub since: Option<u64>,
-    pub lasting: Option<String>,
+    /// `full` says "just now": a card that says so below already has `line`.
+    #[serde(skip)]
+    pub just: bool,
     /// A smaller line under it, on a few of them: "The kettle has been on".
     pub aside: Option<String>,
     /// The place the line names, as they call it: a card needn't again.
@@ -62,8 +69,8 @@ pub struct Play {
 pub struct IntroLine {
     /// "pick", "looking", "story", "stop".
     pub icon: &'static str,
-    pub title: &'static str,
-    pub text: &'static str,
+    pub title: Word,
+    pub text: Word,
 }
 
 /// A moment of someone's last 24 hours.
@@ -285,30 +292,30 @@ pub struct SeenAs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct PlayWords {
     /// Ask a friend to hang out, or for their location.
-    pub hang: &'static str,
-    pub ask_location: &'static str,
+    pub hang: Word,
+    pub ask_location: Word,
     /// The menu row that opens `map_ask_pick`.
-    pub ask_someone: &'static str,
+    pub ask_someone: Word,
     /// Opens "How Ada sees you".
-    pub seen_as: &'static str,
-    pub your_story: &'static str,
+    pub seen_as: Word,
+    pub your_story: Word,
     /// Heads the list of who can't ask again, and undoes it.
-    pub refused: &'static str,
-    pub allow: &'static str,
-    pub change: &'static str,
-    pub save: &'static str,
-    pub send: &'static str,
+    pub refused: Word,
+    pub allow: Word,
+    pub change: Word,
+    pub save: Word,
+    pub send: Word,
 }
 
 pub const PLAY_WORDS: PlayWords = PlayWords {
-    hang: "Hang out",
-    ask_location: "Ask where they are",
-    ask_someone: "Ask someone where they are…",
-    seen_as: "How they see you",
-    your_story: "Your last 24 hours",
-    refused: "Can't ask where you are",
-    allow: "Let them ask again",
-    change: "Change",
-    save: "Save",
-    send: "Send",
+    hang: word!("Hang out", in "a button: asks a friend whether they want to"),
+    ask_location: word!("Ask where they are", in "a button: asks a friend"),
+    ask_someone: word!("Ask someone where they are…"),
+    seen_as: word!("How they see you", in "a friend, on their map"),
+    your_story: word!("Your last 24 hours"),
+    refused: word!("Can't ask where you are", in "a heading over friends who can't"),
+    allow: word!("Let them ask again", in "a button: a friend, where you are"),
+    change: word!("Change", in "a button: what a friend sees of where you are"),
+    save: word!("Save", in "a button: the emoji and stickers in a ring"),
+    send: word!("Send", in "a button: what was chosen, to a friend on the map"),
 };

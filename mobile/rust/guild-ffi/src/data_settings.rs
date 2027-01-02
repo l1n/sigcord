@@ -2,7 +2,9 @@
 //! which files come by themselves, the room everything takes, deleting
 //! files here, the chat limits and how big photos go.
 //! `{"type":"downloads"}` says that what may come by itself, or what's
-//! here, changed: ask `file_comes` again.
+//! here, changed: ask `file_comes` again. `{"type":"file","id"}` says the
+//! same of `file_again` and one file that Signal has deleted: it's found
+//! gone, asked for, or here at last.
 //!
 //! ```text
 //! set_connection {on: "wifi" | "mobile" | "roaming"} → null
@@ -15,6 +17,10 @@
 //!   fetched if file_comes says so)
 //! data_settings → Page (guild_core::data_settings)
 //! set_auto_download {connection, kind, on} → null
+//! set_data_switch {which, on} → null (one of the page's `switches`)
+//! file_again {id} → AgainView (guild_core::files_again): what the box of a
+//!   file that Signal has deleted says, and its button; null for any other
+//! ask_for_file {id} → null (that button)
 //! set_photo_quality {quality} → null
 //! chat_limits_ask {limits} → Confirm, or null: it deletes nothing more
 //! set_chat_limits {limits} → null
@@ -36,7 +42,7 @@ use crate::{Config, Session};
 use guild_core::auto_download::{self, Connection, Kind};
 use guild_core::client::data_settings::Elsewhere;
 use guild_core::client::group_id;
-use guild_core::data_settings::{self, Device};
+use guild_core::data_settings::{self, Device, Switch};
 use guild_core::keep_messages::Limits;
 use guild_core::photo_quality::Quality;
 use guild_core::storage_use::Which;
@@ -63,6 +69,16 @@ enum DataReq {
     },
     DataSettings,
     SetAutoDownload { connection: Connection, kind: Kind, on: bool },
+    SetDataSwitch { which: Switch, on: bool },
+    FileAgain { id: String },
+    AskForFile { id: String },
+    /// The demo's: files that Signal has deleted, in a chat (guild_core::
+    /// demo::deleted). `quick`: nobody has them after a moment.
+    DemoDeletedFiles {
+        group: String,
+        #[serde(default)]
+        quick: bool,
+    },
     SetPhotoQuality { quality: Quality },
     ChatLimitsAsk { limits: Limits },
     SetChatLimits { limits: Limits },
@@ -76,12 +92,16 @@ enum DataReq {
     DeleteFiles { which: Which },
 }
 
-const SESSION: [&str; 12] = [
+const SESSION: [&str; 16] = [
     "set_connection",
     "file_comes",
     "fetch_ahead",
     "data_settings",
     "set_auto_download",
+    "set_data_switch",
+    "file_again",
+    "ask_for_file",
+    "demo_deleted_files",
     "set_photo_quality",
     "chat_limits_ask",
     "set_chat_limits",
@@ -112,6 +132,17 @@ fn handle(s: &Arc<Session>, req: DataReq) -> anyhow::Result<Value> {
         DataReq::FetchAhead { attachment, group } => json!(s.rt.block_on(c.fetch_ahead(&attachment, chat(group)?.as_ref()))?),
         DataReq::DataSettings => json!(c.data_page(DEVICE)),
         DataReq::SetAutoDownload { connection, kind, on } => json!(c.set_auto_download(connection, kind, on)),
+        DataReq::SetDataSwitch { which, on } => json!(c.set_data_switch(which, on)),
+        DataReq::FileAgain { id } => json!(c.file_again(&id)),
+        DataReq::AskForFile { id } => json!(c.ask_for_file(&id)),
+        DataReq::DemoDeletedFiles { group, quick } => {
+            let demo = s.demo.lock().unwrap();
+            // Not translated: the demo.
+            let d = demo.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has bots"))?;
+            let nobody = if quick { 1_500 } else { 600_000 };
+            c.set_file_limits(guild_core::files_again::Limits { gather: 100, between: 100, nobody, phone: nobody, phone_first: 50, ..Default::default() });
+            json!(guild_core::demo::deleted::post(&d.network, &d.bots[0].me(), &group_id(&group)?))
+        }
         DataReq::SetPhotoQuality { quality } => json!(c.set_photo_quality(quality)),
         DataReq::ChatLimitsAsk { limits } => json!(c.chat_limits_ask(&limits)),
         DataReq::SetChatLimits { limits } => json!(c.set_chat_limits(limits)),
@@ -189,6 +220,23 @@ mod tests {
         ok(json!({"method": "set_auto_download", "connection": "mobile", "kind": "videos", "on": true}));
         assert_eq!(comes(), true);
 
+        // The switches: a phone has one, and it's off once it's put off.
+        let share = || ok(json!({"method": "data_settings"}))["switches"].clone();
+        assert_eq!((share().as_array().unwrap().len(), &share()[0]["id"], &share()[0]["on"]), (1, &json!("share_files"), &json!(true)));
+        ok(json!({"method": "set_data_switch", "which": "share_files", "on": false}));
+        assert_eq!(share()[0]["on"], false);
+
+        // One that Signal has deleted: nothing is said of any other file;
+        // then it's asked for, nobody has it, and it can be asked for again.
+        assert_eq!(ok(json!({"method": "file_again", "id": mine["id"]})), Value::Null);
+        let gone = ok(json!({"method": "demo_deleted_files", "group": g, "quick": true}))[3]["id"].clone();
+        let stands = || ok(json!({"method": "file_again", "id": gone}));
+        crate::test_wait::until_blocking("its message is here", || ok(json!({"method": "messages", "group": g, "limit": 50})).as_array().unwrap().iter().any(|m| m["attachments"][0]["id"] == gone));
+        assert_eq!(ask(json!({"method": "attachment", "id": gone}))["code"], "gone");
+        crate::test_wait::until_blocking("nobody has it", || stands()["button"] == "Ask Again");
+        ok(json!({"method": "ask_for_file", "id": gone}));
+        assert_eq!(stands()["asking"], true, "{}", stands());
+
         let u = ok(json!({"method": "storage_use"}));
         assert!(u["kinds"].as_array().unwrap().iter().any(|k| k["id"] == "files" && k["bytes"] == 4_000 && k["opens"] == true), "{u}");
         let which = json!({"group": g, "kind": "files"});
@@ -216,9 +264,9 @@ mod tests {
         assert_eq!(ask(json!({"method": "download_label", "size": 2_000}))["ok"], "Download · 2 KB");
         assert_eq!(ask(json!({"method": "quality_choice", "files": [{"path": "/a.jpg"}], "picked": "high"}))["ok"]["value"], "High");
         assert_eq!(ask(json!({"method": "quality_choice", "files": [{"path": "/a.pdf"}], "picked": "high"}))["ok"], Value::Null);
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+        let dir = format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap());
         for m in super::METHODS {
-            assert!(std::path::Path::new(dir).join(format!("{m}.json")).exists(), "{m} has no vectors");
+            assert!(std::path::Path::new(&dir).join(format!("{m}.json")).exists(), "{m} has no vectors");
         }
     }
 }

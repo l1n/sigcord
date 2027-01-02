@@ -210,7 +210,7 @@ class _GifPanelState extends State<GifPanel> {
       ),
       ListTile(
         leading: const Icon(Icons.send_rounded),
-        title: const Text('Send'),
+        title: Text(Pure.chat('gifs', 'send')),
         onTap: () => Navigator.pop(ctx, 'send'),
       ),
     ]);
@@ -233,12 +233,10 @@ class _GifPanelState extends State<GifPanel> {
   Widget _title(String text, [Widget? end]) => SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
-          child: Row(children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-              ),
+          child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
+            Semantics(
+              header: true,
+              child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
             ),
             if (end != null) end,
           ]),
@@ -287,16 +285,16 @@ class _GifPanelState extends State<GifPanel> {
       else ...[
         _title(browsing ? w['trending'] as String : Pure.pickerWords['results'] as String, const PoweredByGiphy()),
         if (found.isEmpty && error != null)
-          _note(Icons.cloud_off_rounded, error!, '', TextButton(onPressed: _restart, child: const Text('Try again')))
+          _note(Icons.cloud_off_rounded, error!, '', TextButton(onPressed: _restart, child: Text(Pure.chat('gifs', 'try_again'))))
         else if (found.isEmpty && loading)
           const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())))
         else if (found.isEmpty)
-          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Center(child: Text('No GIFs found.', style: TextStyle(color: Palette.muted)))))
+          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(Pure.chat('gifs', 'none'), style: TextStyle(color: Palette.muted)))))
         else
           _grid(found.length + (loading || error != null ? 1 : 0), (i) {
             if (i == found.length) {
               return error != null
-                  ? IconButton(tooltip: 'Load more', icon: const Icon(Icons.refresh_rounded), onPressed: _more)
+                  ? IconButton(tooltip: Pure.chat('gifs', 'load_more'), icon: const Icon(Icons.refresh_rounded), onPressed: _more)
                   : const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)));
             }
             final g = found[i];
@@ -344,12 +342,12 @@ class _GifTile extends StatelessWidget {
     final video = (gif['content_type'] as String? ?? '').startsWith('video/');
     return Semantics(
       button: true,
-      label: 'Favourite GIF',
+      label: Pure.chat('gifs', 'favourite'),
       child: Material(
         color: Palette.rail,
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
-        child: HeldMenu(open: onLongPress, name: 'Remove', child: InkWell(
+        child: HeldMenu(open: onLongPress, name: Pure.chat('gifs', 'remove'), child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
           child: Stack(fit: StackFit.expand, children: [
@@ -399,7 +397,7 @@ class PoweredByGiphy extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(color: Colors.black, borderRadius: BorderRadius.circular(4)),
-        child: const Text('Powered by GIPHY',
+        child: Text(Pure.chat('gifs', 'powered'),
             style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.2)),
       );
 }
@@ -422,7 +420,7 @@ class _FoundGifTileState extends State<_FoundGifTile> {
     final title = widget.gif['title'] as String? ?? '';
     return Semantics(
       button: true,
-      label: title.isEmpty ? 'GIF' : 'GIF: $title',
+      label: Pure.chatLine('gif', {'title': title}),
       child: Material(
         color: Palette.rail,
         borderRadius: BorderRadius.circular(6),
@@ -498,7 +496,7 @@ class _GifSearchSettingsScreenState extends State<GifSearchSettingsScreen> {
       if (!mounted) return;
       setState(() => on = v == true);
       key.clear();
-      store.showNotice(value == null ? 'GIF search is off.' : 'GIF search is on.');
+      store.showNotice(Pure.chat('gifs', value == null ? 'is_off' : 'is_on'));
     } catch (e) {
       if (mounted) setState(() => error = Pure.begun('$e'));
     } finally {
@@ -509,19 +507,20 @@ class _GifSearchSettingsScreenState extends State<GifSearchSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('GIF search')),
+      appBar: AppBar(title: Text(Pure.chat('gifs', 'page'))),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Row(children: [
           Icon(on == true ? Icons.check_circle_rounded : Icons.do_not_disturb_on_outlined,
               color: on == true ? Palette.green : Palette.muted, size: 20),
           const SizedBox(width: 8),
-          Text(on == null ? '…' : (on! ? 'On, with your GIPHY API key' : 'Off'),
-              style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+          Expanded(
+            child: Text(on == null ? '…' : Pure.chat('gifs', on! ? 'on' : 'off'),
+                style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+          ),
         ]),
         const SizedBox(height: 12),
         Text(
-          'GIF search uses your own free GIPHY API key. Make one at developers.giphy.com and paste its key here. '
-          'It stays on this device.',
+          Pure.chatLine('gif_key_about'),
           style: TextStyle(color: Palette.text),
         ),
         const SizedBox(height: 12),
@@ -533,8 +532,7 @@ class _GifSearchSettingsScreenState extends State<GifSearchSettingsScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Searches go straight to GIPHY, which sees your IP address and what you search for. '
-                'Signal’s apps send them through Signal’s proxy instead.',
+                Pure.chatLine('gif_privacy'),
                 style: TextStyle(color: Palette.text),
               ),
             ),
@@ -549,11 +547,13 @@ class _GifSearchSettingsScreenState extends State<GifSearchSettingsScreen> {
           enableSuggestions: false,
           keyboardType: TextInputType.visiblePassword,
           decoration: InputDecoration(
-            labelText: on == true ? 'Replace the key' : 'GIPHY API key',
+            labelText: Pure.chat('gifs', 'key'),
+            helperText: on == true ? Pure.chat('gifs', 'replace') : null,
+            helperMaxLines: 3,
             errorText: error,
             errorMaxLines: 3,
             suffixIcon: IconButton(
-              tooltip: hidden ? 'Show key' : 'Hide key',
+              tooltip: Pure.chat('gifs', hidden ? 'show_key' : 'hide_key'),
               icon: Icon(hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
               onPressed: () => setState(() => hidden = !hidden),
             ),
@@ -566,12 +566,12 @@ class _GifSearchSettingsScreenState extends State<GifSearchSettingsScreen> {
           if (on == true)
             TextButton(
               onPressed: busy ? null : () => _set(null),
-              child: Text('Remove key', style: TextStyle(color: Palette.danger)),
+              child: Text(Pure.chat('gifs', 'remove_key'), style: TextStyle(color: Palette.danger)),
             ),
           const SizedBox(width: 8),
           FilledButton(
             onPressed: busy || key.text.trim().isEmpty ? null : () => _set(key.text.trim()),
-            child: const Text('Save'),
+            child: Text(Pure.button('save')),
           ),
         ]),
       ]),

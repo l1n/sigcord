@@ -2,6 +2,8 @@
 
 use super::*;
 use std::collections::BTreeSet;
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 
 /// Discord's: a folder nobody gave a colour.
 pub const DEFAULT_COLOR: u32 = 0x5865F2;
@@ -42,7 +44,7 @@ pub struct FolderView {
 /// "Owls, Cooks, Night Shift", as Discord calls one without a name.
 pub fn title(name: &str, servers: &[&str]) -> String {
     if name.is_empty() {
-        servers.join(", ")
+        lang::commas(servers)
     } else {
         name.into()
     }
@@ -50,26 +52,30 @@ pub fn title(name: &str, servers: &[&str]) -> String {
 
 /// How a screen reader says one: "Work, folder, 3 servers, closed".
 pub fn spoken(f: &FolderView) -> String {
-    let n = f.servers.len();
-    let unread = match (&f.badge, f.unread) {
-        (Some(b), _) => format!(", {} mention{}", b.text, if b.text == "1" { "" } else { "s" }),
-        (None, true) => ", unread".into(),
-        _ => String::new(),
-    };
-    format!("{}, folder, {n} server{}, {}{unread}", f.title, if n == 1 { "" } else { "s" }, if f.open { "open" } else { "closed" })
+    lang::said([
+        f.title.clone(),
+        tr!("folder", in "what a screen reader says of a folder of servers, after its name").into(),
+        tr_n!(n = f.servers.len(), "1 server", "{n} servers"),
+        if f.open { tr!("open", in "what a screen reader says of a folder of servers") } else { tr!("closed", in "what a screen reader says of a folder of servers") }.into(),
+        match (&f.badge, f.unread) {
+            (Some(b), _) => crate::spoken::badge(b),
+            (None, true) => crate::spoken::UNREAD.to_string(),
+            _ => String::new(),
+        },
+    ])
 }
 
-pub const FOLDER_SETTINGS: &str = "Folder Settings";
-pub const FOLDER_NAME: &str = "Folder Name";
-pub const FOLDER_COLOR: &str = "Folder Color";
-pub const MARK_READ: &str = "Mark Folder As Read";
-pub const REMOVE: &str = "Remove Folder";
-pub const ADD_TO: &str = "Add to Folder";
-pub const NEW: &str = "New Folder";
-pub const TAKE_OUT: &str = "Remove from Folder";
-pub const MOVE_UP: &str = "Move Up";
-pub const MOVE_DOWN: &str = "Move Down";
-pub const SAVE: &str = "Done";
+pub const FOLDER_SETTINGS: Word = word!("Folder Settings", in "a menu, and the title of what it opens: a folder of servers");
+pub const FOLDER_NAME: Word = word!("Folder Name", in "over the box for the name of a folder of servers");
+pub const FOLDER_COLOR: Word = word!("Folder Color", in "over the colors a folder of servers can have");
+pub const MARK_READ: Word = word!("Mark Folder As Read", in "a menu: a folder of servers");
+pub const REMOVE: Word = word!("Remove Folder", in "a menu: a folder of servers; the servers stay");
+pub const ADD_TO: Word = word!("Add to Folder", in "a server's menu: a folder of servers");
+pub const NEW: Word = word!("New Folder", in "a server's menu: makes a folder of servers");
+pub const TAKE_OUT: Word = word!("Remove from Folder", in "a server's menu: a folder of servers");
+pub const MOVE_UP: Word = word!("Move Up");
+pub const MOVE_DOWN: Word = word!("Move Down");
+pub const SAVE: Word = word!("Done", in "a button: keeps what was changed about a folder of servers");
 
 /// A menu's row: an `op` to give back, or one of the kinds with something
 /// of their own.
@@ -115,15 +121,15 @@ pub struct Settings {
 pub fn settings(f: &Folder, servers: &[&str]) -> Settings {
     let own = f.color.is.filter(|c| *c != DEFAULT_COLOR && !COLORS.contains(c));
     Settings {
-        title: FOLDER_SETTINGS.into(),
-        name_label: FOLDER_NAME.into(),
+        title: FOLDER_SETTINGS.text().into(),
+        name_label: FOLDER_NAME.text().into(),
         name: f.name.is.clone(),
         hint: title("", servers),
         max_name: MAX_NAME,
-        color_label: FOLDER_COLOR.into(),
+        color_label: FOLDER_COLOR.text().into(),
         color: f.color.is,
         colors: std::iter::once(DEFAULT_COLOR).chain(own).chain(COLORS.into_iter().filter(|c| *c != DEFAULT_COLOR)).collect(),
-        save: SAVE.into(),
+        save: SAVE.text().into(),
     }
 }
 
@@ -177,27 +183,27 @@ pub fn menu(rail: &[RailItem], item: &Item) -> Vec<MenuRow> {
     match item {
         Item::Folder(id) => {
             if folders.iter().any(|f| f.id == *id && (f.unread || f.badge.is_some())) {
-                out.push(MenuRow { kind: RowKind::MarkRead, label: MARK_READ.into(), op: None, rows: vec![], danger: false });
+                out.push(MenuRow { kind: RowKind::MarkRead, label: MARK_READ.text().into(), op: None, rows: vec![], danger: false });
             }
-            out.push(MenuRow { kind: RowKind::Settings, label: FOLDER_SETTINGS.into(), op: None, rows: vec![], danger: false });
+            out.push(MenuRow { kind: RowKind::Settings, label: FOLDER_SETTINGS.text().into(), op: None, rows: vec![], danger: false });
         }
         Item::Server(s) => {
             let into = folders.iter().filter(|f| around.is_none_or(|a| a.id != f.id)).map(|f| does(&f.title, Op::Put { server: s.clone(), folder: f.id.clone() }));
-            let rows = std::iter::once(does(NEW, Op::NewFolder { server: s.clone() })).chain(into).collect();
-            out.push(MenuRow { kind: RowKind::Into, label: ADD_TO.into(), op: None, rows, danger: false });
+            let rows = std::iter::once(does(NEW.text(), Op::NewFolder { server: s.clone() })).chain(into).collect();
+            out.push(MenuRow { kind: RowKind::Into, label: ADD_TO.text().into(), op: None, rows, danger: false });
             if around.is_some() {
-                out.push(does(TAKE_OUT, Op::TakeOut { server: s.clone() }));
+                out.push(does(TAKE_OUT.text(), Op::TakeOut { server: s.clone() }));
             }
         }
     }
     if at > 0 {
-        out.push(does(MOVE_UP, Op::Step { item: item.clone(), up: true }));
+        out.push(does(MOVE_UP.text(), Op::Step { item: item.clone(), up: true }));
     }
     if at + 1 < list.len() {
-        out.push(does(MOVE_DOWN, Op::Step { item: item.clone(), up: false }));
+        out.push(does(MOVE_DOWN.text(), Op::Step { item: item.clone(), up: false }));
     }
     if let Item::Folder(id) = item {
-        out.push(MenuRow { danger: true, ..does(REMOVE, Op::Remove { folder: id.clone() }) });
+        out.push(MenuRow { danger: true, ..does(REMOVE.text(), Op::Remove { folder: id.clone() }) });
     }
     out
 }
@@ -234,14 +240,14 @@ mod tests {
         let folder = |id: &str, servers: &[&str], unread| RailItem::Folder(FolderView { id: id.into(), title: id.to_uppercase(), servers: here(servers), unread, ..Default::default() });
         let rail = [RailItem::Server { id: "a".into() }, folder("f", &["b", "c"], true), folder("g", &["d"], false)];
         let labels = |i: Item| menu(&rail, &i).iter().map(|r| r.label.clone()).collect::<Vec<_>>();
-        assert_eq!(labels(s("a")), [ADD_TO, MOVE_DOWN]);
-        assert_eq!(labels(s("b")), [ADD_TO, TAKE_OUT, MOVE_DOWN]);
-        assert_eq!(labels(s("d")), [ADD_TO, TAKE_OUT]);
-        assert_eq!(labels(Item::Folder("f".into())), [MARK_READ, FOLDER_SETTINGS, MOVE_UP, MOVE_DOWN, REMOVE]);
-        assert_eq!(labels(Item::Folder("g".into())), [FOLDER_SETTINGS, MOVE_UP, REMOVE]);
+        assert_eq!(labels(s("a")), [ADD_TO.text(), MOVE_DOWN.text()]);
+        assert_eq!(labels(s("b")), [ADD_TO.text(), TAKE_OUT.text(), MOVE_DOWN.text()]);
+        assert_eq!(labels(s("d")), [ADD_TO.text(), TAKE_OUT.text()]);
+        assert_eq!(labels(Item::Folder("f".into())), [MARK_READ.text(), FOLDER_SETTINGS.text(), MOVE_UP.text(), MOVE_DOWN.text(), REMOVE.text()]);
+        assert_eq!(labels(Item::Folder("g".into())), [FOLDER_SETTINGS.text(), MOVE_UP.text(), REMOVE.text()]);
         assert!(menu(&rail, &s("gone")).is_empty());
         let into: Vec<_> = menu(&rail, &s("b"))[0].rows.iter().map(|r| r.label.clone()).collect();
-        assert_eq!(into, [NEW, "G"], "not the one it's in");
+        assert_eq!(into, [NEW.text(), "G"], "not the one it's in");
         let r = menu(&rail, &Item::Folder("f".into())).pop().unwrap();
         assert!(r.danger && r.op == Some(Op::Remove { folder: "f".into() }));
         assert_eq!(serde_json::to_value(Op::Step { item: s("a"), up: true }).unwrap(), serde_json::json!({"op": "step", "item": {"server": "a"}, "up": true}));

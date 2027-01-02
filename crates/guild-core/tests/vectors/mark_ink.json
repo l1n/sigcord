@@ -1,0 +1,97 @@
+{
+ "about": "A service's own colour (Discord's blurple) for its mark, on a wallpaper (`ground`) or the theme's own pane: as it is where a mark stands out in it, else lighter or darker until it does.",
+ "core": "guild_core::chat_style::ink::mark_ink",
+ "pure": "mark_ink",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "ink": 5793266,
+    "theme": {
+     "dark": false,
+     "high": false,
+     "chat": 16514043,
+     "hover": 15724528,
+     "mention_bar": 11499029,
+     "accent": 5793266,
+     "text": 3026484,
+     "text_strong": 2631725,
+     "muted": 6053222,
+     "faint": 7105910,
+     "link": 28116,
+     "mention_text": 3030152,
+     "danger_text": 12134195,
+     "green": 2397006,
+     "warning": 11499029,
+     "unread": 2631725,
+     "border": 14671841,
+     "spoiler": 9408663
+    }
+   },
+   "out": 5793266
+  },
+  {
+   "in": {
+    "ink": 5793266,
+    "theme": {
+     "dark": true,
+     "high": false,
+     "chat": 1710622,
+     "hover": 2697517,
+     "mention_bar": 15774258,
+     "accent": 5793266,
+     "text": 15724529,
+     "text_strong": 16514043,
+     "muted": 9869214,
+     "faint": 8487562,
+     "link": 5084910,
+     "mention_text": 11123711,
+     "danger_text": 16285306,
+     "green": 2336090,
+     "warning": 15774258,
+     "unread": 16514043,
+     "border": 2697517,
+     "spoiler": 6711152
+    }
+   },
+   "out": 6122488
+  },
+  {
+   "in": {
+    "ink": 5793266,
+    "theme": {
+     "dark": true,
+     "high": true,
+     "chat": 1710622,
+     "hover": 2697517,
+     "mention_bar": 15774258,
+     "accent": 5793266,
+     "text": 15724529,
+     "text_strong": 16514043,
+     "muted": 9869214,
+     "faint": 8487562,
+     "link": 5084910,
+     "mention_text": 11123711,
+     "danger_text": 16285306,
+     "green": 2336090,
+     "warning": 15774258,
+     "unread": 16514043,
+     "border": 2697517,
+     "spoiler": 6711152
+    }
+   },
+   "out": 8295167
+  },
+  {
+   "in": {
+    "ink": 5793266,
+    "ground": {
+     "worst": 4210752,
+     "dark": true,
+     "high": false
+    }
+   },
+   "out": 7110655
+  }
+ ]
+}

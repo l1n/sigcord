@@ -4,8 +4,10 @@
 //! not in yet").
 
 use super::*;
+use crate::lang::Word;
+use crate::word;
 
-pub(super) const TITLE: &str = "Pending";
+pub(super) const TITLE: Word = word!("Pending", in "a heading in a server's member list: those who aren't in yet");
 
 impl Engine {
     /// The line under `who`'s name if they aren't in yet; None if they are,
@@ -26,9 +28,9 @@ impl Engine {
         if groups().any(|g| g.members.contains(who)) {
             None
         } else if groups().any(|g| g.pending.contains(who)) {
-            Some("Invited, hasn’t accepted in Signal yet")
+            Some(tr!("Invited, hasn’t accepted in Signal yet", in "under a member's name"))
         } else {
-            Some("Not in its Signal groups yet")
+            Some(tr!("Not in its Signal groups yet", in "under a member's name: the server's groups"))
         }
     }
 }

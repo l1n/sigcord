@@ -22,7 +22,7 @@ import 'downloads.dart';
 import 'enter_key.dart';
 import 'forward.dart' show Forwarding;
 import 'held_messages.dart';
-import 'jump.dart' show MoreBelow, ScrollSpots, actedSince;
+import 'jump.dart' show MoreBelow, ScrollSpots, actedSince, rowOf;
 import 'lock_call.dart';
 import 'native.dart';
 import 'notify.dart';
@@ -53,7 +53,7 @@ class GuildStore extends ChangeNotifier {
     // intent shows it.
     calls.addListener(lockCall.changed);
     calls.addListener(_ringNotice);
-    calls.mutedBy.listen((by) => showNotice('${nameOf(by)} muted you.'));
+    calls.mutedBy.listen((by) => showNotice(Pure.mutedYou(nameOf(by))));
     NativeBackground.onCallAction(_callAction);
   }
 
@@ -80,9 +80,9 @@ class GuildStore extends ChangeNotifier {
   String? _ringKey;
   final _groupPlaces = <String, (String, String?)>{};
 
-  /// Answer was tapped on a group call's ring notification: its ring
-  /// screen joins (call_ui.dart).
-  bool answerRing = false;
+  /// Answer was tapped on a group call's ring notification: that ring's
+  /// screen joins (call_ui.dart), and no later one's, if it's over first.
+  String? answerRing;
 
   /// Shared from another app, for this chat's composer (share_in.dart).
   ShareDraft? shareDraft;
@@ -143,7 +143,7 @@ class GuildStore extends ChangeNotifier {
       } else if (calls.groupRing != null) {
         // Its ring screen, which joins, is behind App lock's.
         if (AppLock.instance.locked) return lockCall.press('join');
-        answerRing = true;
+        answerRing = calls.groupRing!.ring;
         notifyListeners();
       }
     } else {
@@ -404,6 +404,11 @@ class GuildStore extends ChangeNotifier {
       case 'downloads':
         // What may come by itself changed (downloads.dart).
         Downloads.of(this).changed();
+        return;
+      case 'file':
+        // One that Signal has deleted: found out, asked for, or here at
+        // last (files_again.dart).
+        unawaited(Downloads.of(this).look(c['id'] as String?));
         return;
       case 'chat_style':
         // A chat's colour or wallpaper (chat_style.dart).
@@ -1045,7 +1050,7 @@ class GuildStore extends ChangeNotifier {
     }
     if (this.group != group) return;
     if (depth == null) {
-      showNotice('That message is too far back to show here.');
+      showNotice(Pure.notice('too_far_back'));
       return;
     }
     if (already) {
@@ -1062,7 +1067,7 @@ class GuildStore extends ChangeNotifier {
   /// shown (a reply's original). False if the chat doesn't show it.
   Future<bool> reachBack(String author, int sentAt) async {
     final g = group;
-    bool here() => messages.any((m) => m['author'] == author && m['sent_at'] == sentAt);
+    bool here() => rowOf('$author:$sentAt', messages) != null;
     if (g == null) return false;
     if (here()) return true;
     final int? depth;
@@ -1164,20 +1169,30 @@ class GuildStore extends ChangeNotifier {
   /// channel (one of [followTargets]).
   Future<void> followInto(Json target) => run(() async {
         await guild.call('follow_into', {'group': channel!['group'], 'server': target['server'], 'channel': target['channel']});
-        notice = 'Following: new posts here go to ${target['label']}.';
+        notice = Pure.following('${target['label']}');
         await _loadFollowTargets();
         notifyListeners();
       });
 
   // ---------------------------------------------------------------- actions
 
-  Future<void> run(Future<dynamic> Function() f) async {
+  Future<void> run(Future<dynamic> Function() f) => _run(f, (why) => notice = why);
+
+  /// [run], for a form that stays until it's saved: null once it is, else
+  /// what it says itself, as a notice would lie under it.
+  Future<String?> tried(Future<dynamic> Function() f) async {
+    String? refused;
+    await _run(f, (why) => refused = why);
+    return refused;
+  }
+
+  Future<void> _run(Future<dynamic> Function() f, void Function(String why) say) async {
     try {
       await f();
     } on NativeError catch (e) {
       // Core's words for a refusal (as the desktop's); the code says what
       // else to do.
-      notice = e.text ?? e.toString();
+      say(e.text ?? e.toString());
       switch (e.code) {
         case 'slowmode':
           slowUntil = DateTime.now().add(Duration(seconds: e.wait ?? 0));
@@ -1187,7 +1202,7 @@ class GuildStore extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      notice = e.toString();
+      say(e.toString());
       notifyListeners();
     }
   }
@@ -1346,7 +1361,7 @@ class GuildStore extends ChangeNotifier {
       final g = group;
       if (g == null) return;
       final ext = viewOnceExtOf(file);
-      if (ext == null) throw 'View-once is for photos and videos.';
+      if (ext == null) throw Pure.notice('view_once_only');
       final path = await pathWithExtension(file, ext);
       try {
         await guild.call('send_view_once', {'group': g, 'path': path, if (file.photos != null) 'photos': file.photos});
@@ -1479,6 +1494,7 @@ class GuildStore extends ChangeNotifier {
         // every redraw, it flashed the spinner and started another download.
         // Anything else is asked again next time.
         final held = e is NativeError && e.code == 'unreachable';
+        if (e is NativeError && e.code == 'gone') await Downloads.of(this).look(a['id'] as String?);
         if (!held) _files.remove(key);
         _fileFailed(e, held ? () => _files.remove(key) : () {});
         return null;
@@ -1533,7 +1549,7 @@ class GuildStore extends ChangeNotifier {
     final f = File('$dir/${copyFolder(raw)}/$name');
     if (!await f.exists()) {
       final b = await attachmentBytes(a);
-      if (b == null) throw 'Couldn’t download $name';
+      if (b == null) throw Pure.notDownloaded(name);
       await f.parent.create(recursive: true);
       await f.writeAsBytes(b, flush: true);
     }
@@ -1991,10 +2007,10 @@ class GuildStore extends ChangeNotifier {
   /// DMs, our contacts); "Someone" until it's known.
   String nameOf(String aci) {
     for (final m in memberList) {
-      if (m['aci'] == aci) return _names[aci] = m['name'] as String? ?? 'Someone';
+      if (m['aci'] == aci) return _names[aci] = m['name'] as String? ?? Pure.notice('someone');
     }
     for (final c in allChannels) {
-      if (c['kind'] == 'dm' && c['peer'] == aci) return _names[aci] = c['name'] as String? ?? 'Someone';
+      if (c['kind'] == 'dm' && c['peer'] == aci) return _names[aci] = c['name'] as String? ?? Pure.notice('someone');
     }
     final known = _names[aci] ?? _contacts?.where((c) => c['aci'] == aci).firstOrNull?['name'] as String?;
     if (known != null) return known;
@@ -2002,7 +2018,7 @@ class GuildStore extends ChangeNotifier {
       _askedContacts = true;
       contacts().then((_) => notifyListeners()).catchError((_) {});
     }
-    return 'Someone';
+    return Pure.notice('someone');
   }
 
   /// Whether [group] is a voice channel's (in the open server).

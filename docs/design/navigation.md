@@ -99,6 +99,9 @@
     them again. The chat's Scaffold, a channel's, a DM's or a thread's,
     then floats its SnackBars just above. Screens with no composer leave
     them at the bottom, as Flutter puts them.
+    Home's go over its trays too (`NoticeLift.over`): in the chat they were
+    pushed aside with it, and with the channels out, where a server's pages
+    are opened from, only an edge of "AutoMod saved" showed.
 * **One "copied".** Android 13 and later shows its own confirmation,
   with a preview, whenever an app copies, and asks apps not to add theirs
   (Android's Copy and paste, "Avoid duplicate notifications"): ours
@@ -140,6 +143,9 @@
   * The phone shows the key and the address as plain text, not
     selectable, as the computer does: the selection menu's Copy would put
     them on unmarked.
+  * A field the key goes into: hidden, it copies nothing (importing
+    Signal's backup); shown, what's copied or cut from it goes as the key
+    does (the restore screen; `secret_field.dart`, `copied::field`).
 * **Keeping your place.** Staying where you are takes work in both apps.
   * Phone: a list that grows up counts scroll offsets from the bottom, and
     Flutter keeps rows where their index was, with the newest message at
@@ -402,3 +408,49 @@
   the phone's channel sheet has them, by the tree's `can`. They open the
   forms the channel's gear opens. Follow is core's `can_follow` on both
   (Scale and storage, Opt-in channels).
+
+### The sidebar's width (`guild_core::pane_width`, `app/pane_handle.rs`, `app/narrow.rs`)
+
+The channels' edge towards the chat can be dragged on a computer, and so can
+the member list's and a thread's. A double click puts it back.
+
+* **Core has how far each goes** and who gets what's there when it isn't
+  enough, the app the handle. Pixels are the window's own, so zoom makes
+  them bigger with the rest:
+
+  | | least | usual | most |
+  |---|---|---|---|
+  | the sidebar, the member list | 200 | 240 | 400 |
+  | a thread | 360 | 440 | 800 |
+
+  At the least, everything to press in it is still whole, in the made-up
+  longer words too: a call's buttons go below the name there, and a row's
+  words are cut or wrap. The server's menu is wider and goes over the chat.
+* **The chat keeps its 440** ([zoom.md](zoom.md), A narrow window). A window
+  that hasn't room for all that was picked holds the right side in first,
+  then the sidebar, each down to its least; only then does one of them go.
+  What was picked stays picked: with room again it's as wide as it was. A
+  drag picks only what's seen, so pulling at an edge that can't go further
+  changes nothing.
+* **Kept on this computer** (`panes.json`), one width for every server and
+  Home, read before the first window opens. It's written as the handle is
+  let go, not on the way.
+* **The handle is all inside its pane**, 6 pixels of the 8 that every row
+  there leaves free. So the chat beside it has its own edge to itself, its
+  scroll bar too when the handle is a thread's. The wheel on it turns the
+  list, and it ends under the title bar, which moves the window.
+* **A frame for each whole pixel**, none for what the pointer does between
+  two or past the limit. The chat's rows are measured again at each new
+  width as when the window is resized: those in view and a screenful either
+  way ([chat-list.md](chat-list.md)). In a server of 200 channels a frame at
+  a new width took 20.6 ms and one at the old 16.9 (the middle of 200 and
+  100, the demo's build on a busy Mac, 2027-01-01; `SIGNAL_GUILDS_LIST_LOAD`
+  times both). While it's held, nothing else lights up under the pointer.
+* **Without a mouse** it's the sidebar's last stop for Tab: ← and → move it
+  by 10, Enter puts it back. A screen reader has it as a splitter with its
+  name ("Sidebar width"), what it's at and its limits.
+* **Which edge** is one function (`at_left`), for when the app is laid out
+  from right to left; nothing on the desktop is yet
+  ([languages.md](languages.md)).
+* What a search found stays 420 wide. The phones have drawers, as wide as
+  the screen lets them be.

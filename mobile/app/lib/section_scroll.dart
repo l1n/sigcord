@@ -14,6 +14,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
+import 'pure.dart';
 
 class ScrollSection {
   const ScrollSection({required this.key, required this.title, this.icon, this.count = 0, this.cell, this.state = SectionState.ready, this.onRetry});
@@ -94,7 +95,7 @@ class _Layout {
 
 class SectionScroll extends StatefulWidget {
   const SectionScroll(
-      {super.key, required this.sections, required this.target, required this.least, this.footer, this.footerHeight = 0, this.place, this.stripEnd, this.wrap, this.retryLabel = 'Try again'});
+      {super.key, required this.sections, required this.target, required this.least, this.footer, this.footerHeight = 0, this.place, this.stripEnd, this.wrap, this.retryLabel});
   final List<ScrollSection> sections;
 
   /// About how wide a cell is, and the fewest across.
@@ -113,7 +114,7 @@ class SectionScroll extends StatefulWidget {
   final Widget? stripEnd;
 
   /// On a section that couldn't be loaded.
-  final String retryLabel;
+  final String? retryLabel;
 
   /// Around the scroll, not the strip (a hold's preview).
   final Widget Function(Widget scroll)? wrap;
@@ -340,7 +341,7 @@ class SectionScrollState extends State<SectionScroll> {
       case _Row.failed:
         return Align(
           alignment: Alignment.centerLeft,
-          child: TextButton.icon(onPressed: s.onRetry, icon: const Icon(Icons.refresh_rounded, size: 18), label: Text(widget.retryLabel, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          child: TextButton.icon(onPressed: s.onRetry, icon: const Icon(Icons.refresh_rounded, size: 18), label: Text(widget.retryLabel ?? Pure.chat('gifs', 'try_again'), maxLines: 1, overflow: TextOverflow.ellipsis)),
         );
     }
     return Row(children: [

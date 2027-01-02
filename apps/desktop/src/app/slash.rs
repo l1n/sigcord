@@ -8,6 +8,7 @@
 
 use super::*;
 use guild_core::views::CommandView;
+use guild_core::chat_pages::bots::{self, WORDS as W};
 
 /// The open command list: what's typed after `/`, and the highlighted row.
 pub(super) struct SlashPopup {
@@ -89,11 +90,7 @@ impl GuildApp {
             );
         }
         let detail = h.hint.options.iter().find(|o| o.name == h.hint.current).map(|o| {
-            let mut d = div().flex().items_baseline().gap_1().text_sm().child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(o.name.clone()))).child(div().text_color(t::muted()).child(SharedString::from(o.kind.clone())));
-            if !o.description.is_empty() {
-                d = d.child(div().min_w(px(0.)).truncate().text_color(t::muted()).child(SharedString::from(format!("— {}", o.description))));
-            }
-            d
+            crate::settings::bold_names(&bots::option(&o.name, &o.kind, &o.description)).truncate().text_sm().text_color(t::muted())
         });
         let mut choices = div().flex().flex_col();
         let typed = h.hint.typed.len();
@@ -129,7 +126,7 @@ impl GuildApp {
                 .child(chips)
                 .children(detail)
                 .when(!h.hint.choices.is_empty(), |d| d.child(choices))
-                .when(!h.hint.problem.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(format!("{} · type name: value, or the values in order", h.hint.problem)))))
+                .when(!h.hint.problem.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(bots::problem(&h.hint.problem)))))
                 .when(!h.app.is_empty(), |d| d.child(app_note(&h.app)))
                 .into_any_element(),
         )
@@ -207,8 +204,8 @@ impl GuildApp {
                             .gap_1()
                             .text_xs()
                             .text_color(t::faint())
-                            .child(div().px_1().rounded(px(3.)).bg(t::accent()).font_weight(FontWeight::BOLD).text_color(t::on_accent()).child("APP"))
-                            .child(SharedString::from(format!("{} · answers here as you", c.app)))
+                            .child(div().px_1().rounded(px(3.)).bg(t::accent()).font_weight(FontWeight::BOLD).text_color(t::on_accent()).child(W.app.text()))
+                            .child(SharedString::from(bots::answers_as_you(&c.app)))
                             .into_any_element()
                     })
                     .says_row(Role::ListBoxOption, guild_core::spoken::line([format!("/{}", c.name), c.description.clone()])).aria_selected(on)
@@ -225,7 +222,7 @@ impl GuildApp {
                 .shadow_lg()
                 .flex()
                 .flex_col()
-                .child(div().px_3().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("COMMANDS"))
+                .child(div().px_3().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(bots::heading(&format!("/{}", p.prefix)))))
                 .child(list)
                 .child(
                     div()
@@ -235,7 +232,7 @@ impl GuildApp {
                         .border_color(t::border())
                         .text_xs()
                         .text_color(t::faint())
-                        .child("↑↓ to choose • tab or enter to pick • a bot's app answers while it's running"),
+                        .child(W.keys.text()),
                 )
                 .into_any_element(),
         )
@@ -273,7 +270,7 @@ fn builtin_chip() -> AnyElement {
         .text_xs()
         .font_weight(FontWeight::BOLD)
         .text_color(t::muted())
-        .child("BUILT-IN")
+        .child(SharedString::from(bots::WORDS.built_in.text().into_owned()))
         .into_any_element()
 }
 
@@ -285,8 +282,8 @@ fn app_note(app: &str) -> AnyElement {
         .gap_1()
         .text_xs()
         .text_color(t::muted())
-        .child(div().px_1().rounded(px(3.)).bg(t::accent()).font_weight(FontWeight::BOLD).text_color(t::on_accent()).child("APP"))
-        .child(SharedString::from(format!("Goes to {app} privately. Its answer is posted here under your name.")))
+        .child(div().px_1().rounded(px(3.)).bg(t::accent()).font_weight(FontWeight::BOLD).text_color(t::on_accent()).child(W.app.text()))
+        .child(SharedString::from(bots::goes_to(app)))
         .into_any_element()
 }
 

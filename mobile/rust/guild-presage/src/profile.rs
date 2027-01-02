@@ -14,6 +14,7 @@
 use crate::admin::{checked_bytes, identified_push};
 use crate::{other, Mgr};
 use base64::Engine as _;
+use guild_core::{lang, tr};
 use guild_core::backend::{AvatarUpdate, BResult, BackendError, BackendEvent, ProfileUpdate};
 use guild_core::ids::now_ms;
 use presage::libsignal_service::configuration::Endpoint;
@@ -42,6 +43,7 @@ pub(crate) struct Current {
 
 impl Current {
     /// From `GET /v1/profile/{aci}/{version}`.
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     pub(crate) fn parse(json: &[u8]) -> BResult<Current> {
         let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| other(format!("your profile, as Signal sent it: {e}")))?;
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_owned);
@@ -60,6 +62,7 @@ fn version_of(key: ProfileKey, aci: LAci) -> BResult<String> {
 }
 
 /// The `PUT /v1/profile` body.
+// Not translated: ours, or Signal's, and nothing a person can mend.
 pub(crate) fn body<R: rand::RngCore + rand::CryptoRng>(
     key: ProfileKey,
     aci: LAci,
@@ -102,6 +105,7 @@ pub(crate) fn body<R: rand::RngCore + rand::CryptoRng>(
 /// The photo as the CDN gets it: a random nonce, then AES-256-GCM under our
 /// profile key, unpadded (as Signal's apps send it; `ProfileCipher`
 /// decrypts it).
+// Not translated: ours, or Signal's, and nothing a person can mend.
 pub(crate) fn encrypt_avatar<R: rand::RngCore + rand::CryptoRng>(key: ProfileKey, jpeg: &[u8], rng: &mut R) -> BResult<Vec<u8>> {
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, KeyInit};
@@ -133,7 +137,7 @@ async fn current(push: &mut PushService, aci: LAci, key: ProfileKey) -> BResult<
         .map_err(other)?
         .send()
         .await
-        .map_err(|e| other(format!("could not reach Signal: {e}")))?;
+        .map_err(|e| other(lang::because(tr!("could not reach Signal", in "why something wasn't saved or sent, and what the system says follows"), &e.to_string())))?;
     match checked_bytes(resp).await {
         Ok(json) => Current::parse(&json),
         // Nothing at this version yet: nothing to keep.
@@ -143,6 +147,7 @@ async fn current(push: &mut PushService, aci: LAci, key: ProfileKey) -> BResult<
 }
 
 /// Upload a new photo to the form the PUT answered with; its path.
+// Not translated: ours, or Signal's, and nothing a person can mend.
 async fn upload_photo(push: &mut PushService, key: ProfileKey, answer: &[u8], jpeg: &[u8]) -> BResult<String> {
     // The form's key is the photo's path in the profile.
     let form: serde_json::Value = serde_json::from_slice(answer).map_err(|e| other(format!("Signal's photo upload form: {e}")))?;
@@ -170,7 +175,7 @@ pub(crate) async fn set(mut m: Mgr, ev: &tokio::sync::mpsc::UnboundedSender<Back
         .body(serde_json::to_vec(&body).map_err(other)?)
         .send()
         .await
-        .map_err(|e| other(format!("could not reach Signal: {e}")))?;
+        .map_err(|e| other(lang::because(tr!("could not reach Signal", in "why something wasn't saved or sent, and what the system says follows"), &e.to_string())))?;
     let answer = checked_bytes(resp).await?;
     let avatar = match &u.avatar {
         AvatarUpdate::Keep => current.avatar.clone(),
@@ -190,7 +195,7 @@ pub(crate) async fn set(mut m: Mgr, ev: &tokio::sync::mpsc::UnboundedSender<Back
                 if let Err(e) = tell_my_devices(&mut m).await {
                     tracing::warn!("profile saved, but our other devices weren't told: {e}");
                 }
-                return Err(other(format!("your name and About are saved, but the photo didn't upload: {e}")));
+                return Err(other(lang::because(tr!("your name and About are saved, but the photo didn't upload"), &e.user_text())));
             }
         },
     };

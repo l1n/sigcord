@@ -252,6 +252,24 @@ async fn a_server_left_offline_is_left_later() {
     until("Zed is in none of its groups", || w.groups().iter().all(|g| !w.net.group(g).unwrap().members.contains(&w.zed.me()))).await;
 }
 
+/// An admin's app took us out of a group just before we'd have left it:
+/// Signal refuses our leaving, and there's nothing left to do.
+#[tokio::test]
+async fn taken_out_of_a_group_while_leaving_it_is_left() {
+    let w = world(opts(), opts(), once()).await;
+    w.owner.shutdown();
+    w.ada.shutdown();
+    let zed = w.zed.me();
+    for g in w.groups() {
+        w.net.interpose(&g, &w.owner.me(), GroupChange { remove_members: vec![zed.clone()], ..Default::default() });
+    }
+    let mut rx = w.zed.subscribe();
+    w.zed.leave_server(&w.sid).await.unwrap();
+    until("Zed is in none of its groups", || w.groups().iter().all(|g| !w.net.group(g).unwrap().members.contains(&zed))).await;
+    until("nothing is left", || card(&w.zed).is_none()).await;
+    assert_eq!(notices(&mut rx), Vec::<String>::new());
+}
+
 /// The same with the app closed in between.
 #[tokio::test]
 async fn leaving_a_server_survives_a_restart() {

@@ -43,6 +43,13 @@ that's building is skipped):
    what its newest builds weren't built from: a change of the app's
    features leaves every dependency behind with no newer copy to match (on
    2026-12-24, 6.5 of its 12 GB; 2.4 of them past two days).
+   And in the units that stay, **the objects of earlier builds**. An edited
+   crate is built into the same unit again, but rustc names a build's
+   object files after that build, so each edit of the desktop app left
+   another 256 that nothing ever deleted: 148,915 files in all checkouts
+   on 2027-01-01. On a Mac a program's debug info stays in the objects it
+   was linked from, and it names them: those stay, as do the newest
+   build's, and a backtrace still says file and line.
 2. **Dead profiles**: nothing built in them for four days. Not the live
    ones, `target-signal/debug` and `target-ffi`'s release profiles, which
    `./dev install` and `./dev apk` keep current and which are slow to

@@ -24,7 +24,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart';
+import 'card_video.dart' show withCardVideos;
+import 'files_again.dart';
 import 'forward.dart' show showForward;
+import 'jump.dart' show messageKey, rowOf;
 import 'message_view.dart' show messageActions;
 import 'pictures.dart' show within;
 import 'player.dart';
@@ -44,6 +47,7 @@ class ViewerItem {
     this.height = 0,
     this.mime = '',
     this.file,
+    this.store,
     this.message,
     this.link,
     this.forward,
@@ -85,6 +89,10 @@ class ViewerItem {
 
   /// The attachment it is, for Save and Share.
   final Json? file;
+
+  /// Whose attachment it is: says so if Signal has deleted it
+  /// (files_again.dart).
+  final GuildStore? store;
 
   /// The message it came in: Go to message.
   final Json? message;
@@ -503,9 +511,9 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
                 container: true,
                 image: true,
                 label: item.name,
-                value: n > 1 ? '${index + 1} of $n' : null,
-                increasedValue: index + 1 < n ? '${index + 2} of $n' : null,
-                decreasedValue: index > 0 ? '$index of $n' : null,
+                value: n > 1 ? Pure.chatLine('nth', {'at': index + 1, 'of': n}) : null,
+                increasedValue: index + 1 < n ? Pure.chatLine('nth', {'at': index + 2, 'of': n}) : null,
+                decreasedValue: index > 0 ? Pure.chatLine('nth', {'at': index, 'of': n}) : null,
                 onIncrease: index + 1 < n ? () => go(index + 1) : null,
                 onDecrease: index > 0 ? () => go(index - 1) : null,
                 child: GestureDetector(
@@ -570,6 +578,12 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   }
 
   Widget _page(int i) {
+    final it = items[i], store = it.store, a = it.file;
+    if (store == null || a == null) return _stage(i);
+    return GoneInViewer(key: ValueKey('viewer-${a['id']}'), store: store, a: a, back: () => _bytes.remove(it), child: (_) => _stage(i));
+  }
+
+  Widget _stage(int i) {
     final it = items[i];
     if (it.video) {
       return VideoStage(
@@ -615,13 +629,13 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
               decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(20)),
               // In large text, Retry goes under the words, which wrap.
               child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                Text(thumb == null ? 'Couldn’t load this picture' : 'Couldn’t load the full-size picture',
+                Text(Pure.chat('media', thumb == null ? 'not_loaded' : 'not_full'),
                     textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
                 TextButton(
                   onPressed: () => setState(() {
                     _bytes.remove(it);
                   }),
-                  child: const Text('Retry'),
+                  child: Text(Pure.chat('media', 'retry')),
                 ),
               ]),
             ),
@@ -634,11 +648,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   List<Widget> _chrome(BuildContext context, int n) {
     final it = item;
     final dims = _size(it);
-    final details = [
-      if (it.size > 0) Pure.sizeText(it.size),
-      if (dims != null) '${dims.width.round()}×${dims.height.round()}',
-      if (n > 1) '${index + 1} of $n',
-    ].join(' · ');
+    final details = Pure.pictureLine(dims == null ? null : (dims.width.round(), dims.height.round()), it.size, index, n);
     final bytes = _got[it];
     const fg = Colors.white;
     Widget action(String key, IconData icon, String label, VoidCallback? onTap) => TextButton.icon(
@@ -664,7 +674,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
               padding: const EdgeInsets.fromLTRB(4, 4, 12, 16),
               child: Row(children: [
                 IconButton(
-                    key: const ValueKey('viewer-close'), tooltip: 'Close', icon: const Icon(Icons.close_rounded, color: fg), onPressed: close),
+                    key: const ValueKey('viewer-close'), tooltip: Pure.button('close'), icon: const Icon(Icons.close_rounded, color: fg), onPressed: close),
                 const SizedBox(width: 4),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -696,16 +706,16 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
                 if (it.message != null && widget.onGoTo != null)
                   action('viewer-goto', Icons.chat_bubble_outline_rounded, Pure.chatMediaWords['go_to'] as String, () => widget.onGoTo!(it.message!)),
                 if (it.link != null && widget.onOpenLink != null)
-                  action('viewer-link', Icons.open_in_new_rounded, 'Open link', () => widget.onOpenLink!(it.link!)),
+                  action('viewer-link', Icons.open_in_new_rounded, Pure.chat('media', 'open_link'), () => widget.onOpenLink!(it.link!)),
                 if (it.forward != null && widget.onForward != null)
                   action('viewer-forward', Icons.forward_rounded, Pure.chatMediaWords['forward'] as String, () => widget.onForward!(it.forward!)),
                 // A video: the share sheet (Save Video, Save to Files, an app).
                 if (it.video && widget.onShareFile != null)
-                  action('viewer-share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share', () => widget.onShareFile!(it)),
+                  action('viewer-share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, Pure.chat('media', 'share'), () => widget.onShareFile!(it)),
                 if (widget.onSave != null && !it.video)
-                  action('viewer-save', Icons.download_rounded, 'Save', bytes == null ? null : () => _run(widget.onSave!, it, bytes)),
+                  action('viewer-save', Icons.download_rounded, Pure.chat('media', 'save'), bytes == null ? null : () => _run(widget.onSave!, it, bytes)),
                 if (widget.onShare != null && !it.video)
-                  action('viewer-share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share',
+                  action('viewer-share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, Pure.chat('media', 'share'),
                       bytes == null ? null : () => _run(widget.onShare!, it, bytes)),
                 // Core's words, as the small ✕'s.
                 if (widget.onRemove != null)
@@ -785,7 +795,7 @@ class _PictureState extends State<_Picture> {
             key: const ValueKey('viewer-play'),
             onPressed: widget.onPlay,
             icon: const Icon(Icons.play_arrow_rounded),
-            label: const Text('Play'),
+            label: Text(Pure.chat('media', 'play')),
           ),
         ),
       ]);
@@ -872,12 +882,12 @@ Future<String?> saveImage(GuildStore store, ViewerItem it, Uint8List b) async {
   try {
     final path = await _fileFor(store, it, b);
     if (await NativeFiles.saveImage(path, _mimeOf(it, b), it.name)) {
-      return Platform.isIOS ? 'Saved to Photos' : 'Saved to Pictures/sigcord';
+      return Pure.chat('media', Platform.isIOS ? 'saved_ios' : 'saved_android');
     }
     await NativeFiles.share(path, _mimeOf(it, b));
     return null;
   } catch (e) {
-    return 'Couldn’t save ${it.name}: $e';
+    return Pure.chatLine('not_saved', {'file': it.name, 'why': '$e'});
   }
 }
 
@@ -891,6 +901,7 @@ ViewerItem attachmentItem(GuildStore store, Json a, {Json? msg, Uint8List? thumb
       height: (a['height'] as num?)?.toInt() ?? 0,
       mime: attachmentMime(a),
       file: a,
+      store: store,
       message: msg,
       link: link,
       forward: forward,
@@ -908,12 +919,11 @@ String _key(Json a) => (a['local_path'] ?? a['id'] ?? '') as String;
 /// [msg]'s when it isn't in the chat shown (a thread, the pins).
 ({List<ViewerItem> items, int index}) chatGallery(GuildStore store, Json a, {Json? msg, Uint8List? thumb}) {
   final want = _key(a);
-  bool same(Json m) => msg != null && m['sent_at'] == msg['sent_at'] && m['author'] == msg['author'];
-  final inChat = msg == null || store.messages.any(same);
+  final inChat = msg == null || rowOf(messageKey(msg), store.messages) != null;
   final source = inChat ? store.messages : [msg];
   final items = <ViewerItem>[];
   var at = -1;
-  for (final m in source) {
+  for (final m in withCardVideos(source)) {
     if (m['view_once'] == true || m['deleted'] == true) continue;
     for (final x in store.attachmentsOf(m)) {
       if (!viewable(x)) continue;

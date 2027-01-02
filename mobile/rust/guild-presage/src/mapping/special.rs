@@ -95,6 +95,7 @@ pub(super) fn of(d: &DataMessage) -> Option<Special> {
 }
 
 /// Also for the phone's history (transfer.rs).
+// Not translated: Signal's kinds, by the names a card of ours is matched with as it's sent.
 pub(crate) fn card(c: &data_message::Contact) -> ContactCard {
     let organization = c.organization.clone().unwrap_or_default();
     ContactCard {

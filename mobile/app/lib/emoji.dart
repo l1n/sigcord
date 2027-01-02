@@ -19,6 +19,7 @@ import 'theme.dart';
 /// Copied in from `<repo>/assets/twemoji` by `mobile/build.sh assets`.
 const twemojiDir = 'assets/twemoji/72x72/';
 
+// Not translated: the licence's own credit, and its text.
 const twemojiAttribution = 'Emoji graphics: Twemoji, © Twitter, Inc and other contributors, '
     'licensed under CC-BY 4.0 (creativecommons.org/licenses/by/4.0). Source: github.com/jdecked/twemoji';
 
@@ -59,6 +60,7 @@ class Twemoji {
       } catch (_) {
         text = twemojiAttribution;
       }
+      // Not translated: as above.
       yield LicenseEntryWithLineBreaks(['Twemoji graphics'], '$twemojiAttribution\n\n$text');
     });
   }
@@ -269,7 +271,7 @@ void showAbout(BuildContext context, {String sourceUrl = sourceCodeUrl}) => show
       applicationName: 'sigcord',
       applicationVersion: '1.0.0',
       applicationLegalese:
-          'Discord-style servers, channels, roles and custom emoji on ordinary Signal groups.\n\n'
+          '${Pure.appWords['what_it_is']}\n\n'
           '${Pure.independence['full']}\n\n$licenceNotice\n\n$twemojiAttribution',
       children: sourceCodeRows(sourceUrl),
     );

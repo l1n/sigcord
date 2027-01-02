@@ -12,6 +12,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::notify_profiles::page::{self, Allowed, List, Naming, Page, Place, Press, Row, Suggested};
 use guild_core::notify_profiles::{Op, Schedule};
+use guild_core::lang;
 
 /// The status menu's part of it.
 #[derive(Default)]
@@ -35,10 +36,7 @@ fn badge(emoji: &str, color: u32, size: f32) -> Div {
 
 /// Under its name: when it's on.
 fn when(r: &Row) -> String {
-    match &r.from {
-        Some(from) => format!("{from} · {}", r.line),
-        None => r.line.clone(),
-    }
+    lang::facts([r.from.clone().unwrap_or_default(), r.line.clone()])
 }
 
 /// Its name, and under it when it's on.
@@ -47,7 +45,7 @@ fn named(r: &Row) -> Div {
         .flex_1()
         .min_w(px(0.))
         .child(div().text_color(t::text_strong()).child(tw::line(&r.name, px(16.))))
-        .child(div().text_xs().text_color(if r.on { t::green() } else { t::muted() }).truncate().child(SharedString::from(when(r))))
+        .child(div().text_xs().text_color(if r.on { t::green() } else { t::muted() }).child(SharedString::from(when(r))))
 }
 
 fn heading(text: &str) -> Div {
@@ -89,7 +87,7 @@ impl GuildApp {
                     .flex_1()
                     .min_w(px(0.))
                     .child(div().text_sm().text_color(t::text_strong()).child(page::TITLE.text()))
-                    .children(on.map(|s| div().text_xs().text_color(t::green()).truncate().child(SharedString::from(format!("{} · {}", s.name, s.line))))),
+                    .children(on.map(|s| div().text_xs().text_color(t::green()).truncate().child(SharedString::from(lang::facts([&s.name, &s.line]))))),
             )
             .child(tw::icon("chevron-right", px(14.)).text_color(t::muted()))
             .says(page::TITLE.text())
@@ -129,7 +127,7 @@ impl GuildApp {
                             .justify_center()
                             .hover(|s| s.bg(t::selected()))
                             .child(tw::icon(if open { "chevron-up" } else { "chevron-down" }, px(14.)).text_color(t::muted()))
-                            .says(format!("{}, {}", page::TITLE, r.name)).aria_expanded(open)
+                            .says(guild_core::spoken::line([page::TITLE.to_string(), r.name.clone()])).aria_expanded(open)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.profiles.times = if this.profiles.times.as_ref() == Some(&id) { None } else { Some(id.clone()) };
@@ -151,7 +149,7 @@ impl GuildApp {
                     this.profiles.times = None;
                 })));
             }
-            rows = rows.child(sub(r.quick.len(), page::VIEW.into()).on_click(cx.listener(move |this, _, w, cx| {
+            rows = rows.child(sub(r.quick.len(), page::VIEW.text().into()).on_click(cx.listener(move |this, _, w, cx| {
                 this.faces.menu = false;
                 this.open_profile(&id2, w, cx);
             })));
@@ -164,7 +162,7 @@ impl GuildApp {
                     .debug_selector(|| "profiles-back".into())
                     .child(tw::icon("arrow-left", px(16.)).text_color(t::muted()))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(list.title.clone())))
-                    .says("Back")
+                    .says(guild_core::button_words::BACK.text())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.profiles = Menu::default();
                         cx.notify();
@@ -216,8 +214,8 @@ impl GuildApp {
         let form = cx.new(|cx| ProfilePage::new(app, id.into(), &times, window, cx));
         let page = form.clone();
         window.open_dialog(cx, move |d, _, _| {
-            d.title(page::ONE).w(px(480.)).child(page.clone()).footer(
-                div().flex().justify_end().pt_3().child(Button::new("profile-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+            d.title(page::ONE.text()).w(px(480.)).child(page.clone()).footer(
+                div().flex().justify_end().pt_3().child(Button::new("profile-done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
         Some(form)
@@ -276,10 +274,12 @@ impl GuildApp {
             self.name_profile(None, window, cx);
             return None;
         }
+        // Not translated: the demo's own profile.
         let had = self.client.notify_profiles(true).rows.into_iter().find(|r| r.name == "Work").map(|r| r.id);
         let id = match had {
             Some(id) => id,
             None => {
+                // Not translated: as above.
                 let id = self.change_profile(&Op::Look { id: None, name: "Work".into(), emoji: "💪".into(), color: None }, cx)?;
                 for q in ["night owls", "linus", "book"] {
                     if let Some(op) = self.client.notify_profile_places(&id, q).into_iter().next().and_then(|a| a.op) {
@@ -342,7 +342,7 @@ pub fn settings_section(app: Entity<GuildApp>, list: List) -> Div {
                     })
                 }))
                 .child(tw::icon("chevron-right", px(16.)).text_color(t::muted()))
-                .says(crate::says::of(&r.name, &when(r)))
+                .says(guild_core::spoken::line([r.name.clone(), when(r)]))
                 .on_click(move |_, w, cx| {
                     app.update(cx, |a, cx| {
                         a.open_profile(&id, w, cx);
@@ -469,7 +469,7 @@ impl ProfilePage {
 
     /// Pick who's allowed, or done with that.
     pub fn pick(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.adding = on.then(|| cx.new(|cx| InputState::new(window, cx).placeholder(page::SEARCH)));
+        self.adding = on.then(|| cx.new(|cx| InputState::new(window, cx).placeholder(page::SEARCH.text())));
         self._search = self.adding.as_ref().map(|s| cx.observe(s, |_, _, cx| cx.notify()));
         if let Some(s) = &self.adding {
             s.update(cx, |s, cx| s.focus(window, cx));
@@ -505,7 +505,7 @@ impl ProfilePage {
                         .debug_selector(move || format!("remove-{name}"))
                         .cursor_pointer()
                         .child(tw::icon("circle-minus", px(18.)).text_color(t::muted()))
-                        .says_tip("Remove")
+                        .says_tip(guild_core::tr!("Remove", in "a button: somebody or a place, from a notification profile"))
                         .on_click(cx.listener(move |f, _, _, cx| f.does(&op, cx))),
                 ),
                 None => d.cursor_default(),
@@ -525,7 +525,7 @@ impl ProfilePage {
 
     fn picker(&self, title: String, search: &Entity<InputState>, cx: &mut Context<Self>) -> Div {
         let places = self.app.read(cx).client.notify_profile_places(&self.id, &search.read(cx).value());
-        let none = places.is_empty().then_some(page::NO_RESULTS);
+        let none = places.is_empty().then_some(page::NO_RESULTS.text());
         let rows = places.iter().enumerate().map(|(i, a)| self.row(i, a, cx).into_any_element()).collect();
         let back = div()
             .id("profile-picked")
@@ -537,7 +537,7 @@ impl ProfilePage {
             .cursor_pointer()
             .child(tw::icon("arrow-left", px(16.)).text_color(t::muted()))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(title)))
-            .says("Back")
+            .says(guild_core::button_words::BACK.text())
             .on_click(cx.listener(|f, _, w, cx| f.pick(false, w, cx)));
         div()
             .child(back)
@@ -580,7 +580,7 @@ impl Render for ProfilePage {
         let max_h = (window.viewport_size().height - px(230.)).max(px(240.));
         let body = div().id("profile-page").max_h(max_h).overflow_y_scroll().track_scroll(&self.scroll).pr_1().flex().flex_col();
         // Deleted, here or on another of our devices.
-        let Some(v) = self.view(cx) else { return body.child(div().py_4().text_color(t::muted()).words(guild_core::notify_profiles::GONE)) };
+        let Some(v) = self.view(cx) else { return body.child(div().py_4().text_color(t::muted()).words(guild_core::notify_profiles::GONE.text())) };
         if let Some(search) = self.adding.clone() {
             return body.child(self.picker(v.add.clone(), &search, cx));
         }

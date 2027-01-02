@@ -13,13 +13,19 @@ import 'package:signal_guilds/calls.dart';
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart' show GuildStore;
 
-/// A session with nothing in it; its changes are what the test says.
+/// A session with nothing in it; its changes are what the test says, and
+/// the calls it's told to write in their chats are kept.
 class _Guild extends Fake implements Guild {
+  final logged = <Map<String, dynamic>>[];
   final changes$ = StreamController<Map<String, dynamic>>.broadcast(sync: true);
   @override
   Stream<Map<String, dynamic>> get changes => changes$.stream;
   @override
-  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async => method == 'messages' ? <dynamic>[] : null;
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    if (method == 'call_log') logged.add(params);
+    return method == 'messages' ? <dynamic>[] : null;
+  }
+
   @override
   Future<dynamic> callApart(String method, [Map<String, dynamic> params = const {}]) => call(method, params);
 }
@@ -75,7 +81,7 @@ void main() {
     expect(rings.last, isEmpty);
   });
 
-  testWidgets('the phone’s RingRTC: a call id past 2^63 rings, and its end takes the ring down', (tester) async {
+  testWidgets('the phone’s RingRTC: a call id past 2^63 rings, and its end takes the ring down and is written in their chat', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     MockStreamHandlerEventSink? native;
     messenger.setMockStreamHandler(const EventChannel('signal_guilds/calls/events'), MockStreamHandler.inline(onListen: (_, sink) {
@@ -89,7 +95,8 @@ void main() {
       messenger.setMockMethodCallHandler(const MethodChannel('signal_guilds/calls'), null);
       messenger.setMockStreamHandler(const EventChannel('signal_guilds/calls/events'), null);
     });
-    final s = RingRtcCallService(_Guild());
+    final g = _Guild();
+    final s = RingRtcCallService(g);
     addTearDown(s.dispose);
     await s.start('me');
     final c = CallController(s)..me = 'me';
@@ -103,5 +110,7 @@ void main() {
     say({'event': 'phase', 'peer': 'ada', 'call': big, 'phase': 'ended', 'reason': 'RemoteHangup'});
     await tester.pumpAndSettle();
     expect((c.ringingUs, c.ringNotice, c.ringNoticeKey), (false, null, null), reason: 'the end reached the call state');
+    // Its line in the chat, which says it was missed (core's log_call).
+    expect([for (final l in g.logged) (l['peer'], l['call'], l['outgoing'], l['accepted'])], [('ada', big, false, false)]);
   });
 }

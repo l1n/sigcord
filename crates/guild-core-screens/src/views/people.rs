@@ -6,6 +6,7 @@
 
 use super::{PollView, ReactionView, ViewedView};
 use crate::ids::Aci;
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 /// Someone in a list: whose photo and card, and what to call them ("You"
@@ -20,7 +21,7 @@ pub struct PersonRef {
 
 impl PersonRef {
     pub fn new(aci: &Aci, name: String, me: bool) -> Self {
-        PersonRef { aci: aci.clone(), name: if me { "You".into() } else { name }, me }
+        PersonRef { aci: aci.clone(), name: if me { tr!("You", in "yourself, in a list of people").into() } else { name }, me }
     }
 }
 
@@ -88,8 +89,8 @@ pub fn list(of: &PeopleOf) -> PeopleList {
     }
 }
 
-fn times(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+fn said(tab: &str, n: usize) -> String {
+    lang::said([tab.to_string(), tr_n!(n, "1 reaction", "{n} reactions")])
 }
 
 /// Who reacted: "All", then each reaction in the message's order; in
@@ -102,7 +103,7 @@ pub fn reactors(reactions: &[ReactionView]) -> PeopleList {
         .map(|(i, r)| {
             let row = |burst| move |p: &PersonRef| PeopleRow { person: p.clone(), gave: vec![Gave { reaction: i, burst }] };
             let rows: Vec<PeopleRow> = r.burst_people.iter().map(row(true)).chain(r.people.iter().map(row(false))).collect();
-            PeopleTab { key: r.label.clone(), label: r.label.clone(), reaction: Some(i), count: rows.len(), spoken: format!("{}, {}", r.label, times(rows.len(), "reaction")), rows }
+            PeopleTab { key: r.label.clone(), label: r.label.clone(), reaction: Some(i), count: rows.len(), spoken: said(&r.label, rows.len()), rows }
         })
         .collect();
     let mut tabs = vec![];
@@ -115,10 +116,11 @@ pub fn reactors(reactions: &[ReactionView]) -> PeopleList {
             }
         }
         let count = each.iter().map(|t| t.count).sum();
-        tabs.push(PeopleTab { key: "all".into(), label: "All".into(), reaction: None, count, spoken: format!("All, {}", times(count, "reaction")), rows });
+        let all = tr!("All", in "the first tab of who reacted: with every emoji");
+        tabs.push(PeopleTab { key: "all".into(), label: all.into(), reaction: None, count, spoken: said(all, count), rows });
     }
     tabs.extend(each);
-    PeopleList { title: "Reactions".into(), tabs }
+    PeopleList { title: tr!("Reactions", in "a title: who reacted to a message").into(), tabs }
 }
 
 fn plain(people: &[PersonRef]) -> Vec<PeopleRow> {
@@ -128,19 +130,19 @@ fn plain(people: &[PersonRef]) -> Vec<PeopleRow> {
 /// A poll's votes, a tab for each answer.
 pub fn voters(poll: &PollView) -> PeopleList {
     PeopleList {
-        title: "Votes".into(),
+        title: tr!("Votes", in "a title: who voted for what in a poll").into(),
         tabs: poll
             .options
             .iter()
             .enumerate()
-            .map(|(i, o)| PeopleTab { key: i.to_string(), label: o.text.clone(), reaction: None, count: o.people.len(), spoken: format!("{}, {}", o.text, times(o.people.len(), "vote")), rows: plain(&o.people) })
+            .map(|(i, o)| PeopleTab { key: i.to_string(), label: o.text.clone(), reaction: None, count: o.people.len(), spoken: lang::said([o.text.clone(), tr_n!(n = o.people.len(), "1 vote", "{n} votes")]), rows: plain(&o.people) })
             .collect(),
     }
 }
 
 /// Everyone who has opened or played one of ours.
 pub fn viewers(v: &ViewedView) -> PeopleList {
-    let title = if v.played { "Played by" } else { "Viewed by" };
+    let title = if v.played { tr!("Played by", in "a title: the people who played a voice message of yours") } else { tr!("Viewed by", in "a title: the people who opened a photo of yours that can be seen once") };
     PeopleList { title: title.into(), tabs: vec![PeopleTab { key: "viewers".into(), label: title.into(), reaction: None, count: v.people.len(), spoken: title.into(), rows: plain(&v.people) }] }
 }
 

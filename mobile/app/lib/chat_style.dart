@@ -48,6 +48,7 @@ Map<String, dynamic> lookTheme() {
 /// one for each session.
 class ChatStyles extends ChangeNotifier {
   ChatStyles._(this._store);
+  // Not translated: for us.
   static final _of = Expando<ChatStyles>('chat styles');
   static ChatStyles of(GuildStore store) => _of[store] ??= ChatStyles._(store);
 

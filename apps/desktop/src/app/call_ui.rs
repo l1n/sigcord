@@ -72,10 +72,17 @@ pub(super) struct CallUi {
     pub ring_off: HashSet<String>,
 }
 
+/// Where a ringing call's card goes, in a place as big as the window: in the
+/// middle, a little under the top, and higher in a window too short for that.
+pub(super) fn ring_place() -> Div {
+    div().size_full().pb_2().flex().flex_col().items_center().child(div().flex_shrink(1.).h(px(72.)))
+}
+
 /// A round answer button with its label under it (Decline, Accept, Join).
 pub(super) fn answer_btn(id: &'static str, icon: &'static str, label: &'static str, bg: Rgba, hover: Rgba) -> Stateful<Div> {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .group(id)
         .flex()
         .flex_col()
@@ -264,16 +271,12 @@ impl GuildApp {
         };
         let open = peer.clone();
         Some(
-            div()
-                .absolute()
-                .top(px(72.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
+            ring_place()
                 .child(
                     div()
                         .id("incoming-call")
+                        .debug_selector(|| "incoming-call".into())
+                        .flex_none()
                         .w(px(300.))
                         .p_6()
                         .rounded(px(12.))
@@ -290,6 +293,8 @@ impl GuildApp {
                         .child(
                             div()
                                 .id("incoming-name")
+                                .debug_selector(|| "incoming-name".into())
+                                .max_w_full()
                                 .pt_1()
                                 .text_xl()
                                 .font_weight(FontWeight::BOLD)
@@ -300,7 +305,7 @@ impl GuildApp {
                                 .says(name.clone())
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_dm(open.clone(), cx))),
                         )
-                        .child(div().flex().items_center().gap_1p5().text_sm().text_color(t::muted()).child(tw::icon("phone-incoming", px(14.)).text_color(t::muted())).words(status))
+                        .child(div().max_w_full().flex().items_center().gap_1p5().text_sm().text_color(t::muted()).child(div().flex_none().child(tw::icon("phone-incoming", px(14.)).text_color(t::muted()))).child(div().min_w(px(0.)).words(status)))
                         .child(
                             div()
                                 .pt_3()
@@ -364,6 +369,8 @@ impl GuildApp {
                     .child(
                         div()
                             .flex()
+                            // In the narrowest sidebar the buttons go below.
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
@@ -393,12 +400,13 @@ impl GuildApp {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w(px(0.))
+                                    .min_w(px(60.))
                                     .flex()
                                     .flex_col()
                                     .child(
                                         div()
                                             .id("call-peer")
+                                            .debug_selector(|| "call-peer".into())
                                             .min_w(px(0.))
                                             .text_color(t::text_strong())
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -412,9 +420,16 @@ impl GuildApp {
                                         d.child(div().flex().items_center().gap_1().text_xs().text_color(t::danger_text()).child(tw::icon("mic-off", px(11.)).text_color(t::danger_text())).words("muted"))
                                     }),
                             )
-                            .child(ctl("call-mute", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, muted, false).on_click(cx.listener(|this, _, _, cx| this.toggle_call_mute(cx))))
-                            .children(deafen_btn)
-                            .child(ctl("call-hangup", "phone-off", "Hang Up", false, true).on_click(cx.listener(|this, _, _, cx| this.hang_up(cx)))),
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .ml_auto()
+                                    .flex()
+                                    .gap_2()
+                                    .child(ctl("call-mute", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, muted, false).on_click(cx.listener(|this, _, _, cx| this.toggle_call_mute(cx))))
+                                    .children(deafen_btn)
+                                    .child(ctl("call-hangup", "phone-off", "Hang Up", false, true).on_click(cx.listener(|this, _, _, cx| this.hang_up(cx)))),
+                            ),
                     )
                     .children(video_row)
                     .into_any_element(),

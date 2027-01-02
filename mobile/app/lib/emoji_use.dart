@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'emoji.dart';
+import 'fit_title.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -131,23 +132,18 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final categories = store.emojiCategories;
-    final from = switch (widget.source) {
-      'signal' => 'From your Signal account.',
-      'here' => 'Chosen on this phone.',
-      _ => "Signal's defaults.",
-    };
     return DefaultTabController(
       length: categories.length,
       child: Scaffold(
         backgroundColor: Palette.chat,
         appBar: AppBar(
-          title: const Text('Customize reactions'),
-          actions: [TextButton(key: const ValueKey('quick-reset'), onPressed: () => _save('reset_quick_reactions'), child: const Text('Reset'))],
+          title: FitTitle(Pure.chat('emoji', 'customize')),
+          actions: [TextButton(key: const ValueKey('quick-reset'), onPressed: () => _save('reset_quick_reactions'), child: Text(Pure.chat('emoji', 'reset')))],
         ),
         body: Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Text('Tap a reaction, then the emoji to put in its place.', style: TextStyle(color: Palette.muted)),
+            child: Text(Pure.chat('emoji', 'pick'), style: TextStyle(color: Palette.muted)),
           ),
           Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
             for (var i = 0; i < slots.length; i++)
@@ -171,7 +167,7 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
             child: Text(
-              "$from Saved on this phone only: sigcord can't change the list Signal keeps for your account yet, and a change there takes over again.",
+              Pure.chatLine('quick_note', {'source': widget.source}),
               style: TextStyle(fontSize: 12, color: Palette.muted),
             ),
           ),
@@ -211,7 +207,7 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
                 child: FilledButton(
                   key: const ValueKey('quick-save'),
                   onPressed: () => _save('set_quick_reactions', {'emoji': slots}),
-                  child: const Text('Save'),
+                  child: Text(Pure.button('save')),
                 ),
               ),
             ),

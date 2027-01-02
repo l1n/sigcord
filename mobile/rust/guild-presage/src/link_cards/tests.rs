@@ -109,9 +109,8 @@ fn serve(s: &mut rustls::StreamOwned<rustls::ServerConnection, std::net::TcpStre
     s.flush()
 }
 
-fn client() -> reqwest::Result<reqwest::Client> {
-    previews::client_builder()
-        .tls_certs_only([reqwest::Certificate::from_der(&cert()).unwrap()])
+fn client(b: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
+    b.tls_certs_only([reqwest::Certificate::from_der(&cert()).unwrap()])
         .resolve(HOST, "127.0.0.1:0".parse().unwrap())
         .no_proxy()
         .build()
@@ -365,4 +364,78 @@ async fn a_forwarded_card_has_a_picture_of_its_own() {
     assert_eq!(got.map(|p| (p.title, p.image)), Some((first.title, None)));
     assert!(said.contains("without its picture"), "{said}");
     assert_eq!(site.asked().len(), asked, "the site isn't asked again");
+}
+
+// ------------------------------------------------------- posts on X
+
+const POST: &str = "https://fixupx.com/owls/status/21";
+
+/// What fixupx.com says of a post nobody wrote.
+fn post(sensitive: bool, still: &str) -> Page {
+    let body = serde_json::json!({"code": 200, "tweet": {
+        "id": "21", "text": "Big eyes", "possibly_sensitive": sensitive,
+        "author": {"name": "Owls", "screen_name": "owls"},
+        "media": {"videos": [{"type": "video", "thumbnail_url": still, "formats": []}]},
+    }});
+    page("/owls/status/21", "application/json", body.to_string())
+}
+
+/// The card for a text with [`POST`], with `site` in place of fixupx.com,
+/// what it's asked at, and X's picture server.
+async fn mirror(site: &Site, limit: Duration) -> (Option<Preview>, String) {
+    let at: std::net::SocketAddr = format!("127.0.0.1:{}", site.base.rsplit(':').next().unwrap()).parse().unwrap();
+    // The certificate names none of them.
+    let client = |b: reqwest::ClientBuilder| {
+        let b = ["fixupx.com", "api.fxtwitter.com", "pbs.twimg.com"].into_iter().fold(b, |b, h| b.resolve(h, at));
+        b.tls_danger_accept_invalid_certs(true).no_proxy().build()
+    };
+    logged(make(true, &text(format!("look at {POST}")), client, limit, up)).await
+}
+
+#[tokio::test]
+async fn a_posts_card_is_made_from_what_its_site_says_of_it() {
+    let site = Site::new(vec![post(false, "https://pbs.twimg.com/still.png"), page("/still.png", "image/png", PNG)]);
+    let (p, said) = mirror(&site, LIMIT).await;
+    let p = p.unwrap();
+    assert_eq!((p.url.as_deref(), p.title.as_deref(), p.description.as_deref()), (Some(POST), Some("Owls (@owls)"), Some("Big eyes")));
+    assert!(p.image.is_some());
+    assert_eq!((site.asked(), said.as_str()), (vec!["/owls/status/21".to_string(), "/still.png".into()], ""));
+}
+
+#[tokio::test]
+async fn a_sensitive_posts_card_has_no_picture() {
+    let site = Site::new(vec![post(true, "https://pbs.twimg.com/still.png"), page("/still.png", "image/png", PNG)]);
+    let p = mirror(&site, LIMIT).await.0.unwrap();
+    assert_eq!((p.title.as_deref(), p.image), (Some("Owls (@owls)"), None));
+    assert_eq!(site.asked(), ["/owls/status/21"], "nor is it fetched");
+}
+
+/// Nothing says the post is for everyone: its page's picture stays out.
+#[tokio::test]
+async fn a_post_its_site_wont_tell_of_has_its_page_without_the_picture() {
+    let site = Site::new(vec![html("/owls/status/21", OWLS), page("/owl.png", "image/png", PNG)]);
+    let p = mirror(&site, LIMIT).await.0.unwrap();
+    assert_eq!((p.url.as_deref(), p.title.as_deref(), p.image), (Some(POST), Some("Owls & you"), None));
+    assert_eq!(site.asked(), ["/owls/status/21"; 2]);
+}
+
+#[tokio::test]
+async fn a_posts_picture_comes_from_x_alone() {
+    let away = |path| Page { head: format!("302 Found\r\nLocation: https://{HOST}/still.png"), ..page(path, "image/png", "") };
+    for (still, asked) in [("https://fixupx.com/still.png", 1), ("https://pbs.twimg.com/away.png", 2)] {
+        let site = Site::new(vec![post(false, still), page("/still.png", "image/png", PNG), away("/away.png")]);
+        let p = mirror(&site, LIMIT).await.0.unwrap();
+        assert_eq!((p.title.as_deref(), p.image), (Some("Owls (@owls)"), None), "{still}");
+        assert_eq!(site.asked().len(), asked, "{still}");
+    }
+}
+
+#[tokio::test]
+async fn a_site_that_takes_long_about_a_post_leaves_time_for_its_page() {
+    let site = Site::new(vec![Page { stalls: true, ..page("/owls/status/21", "application/json", "{") }]);
+    let started = Instant::now();
+    let (p, said) = mirror(&site, Duration::from_secs(2)).await;
+    assert_eq!(p, None);
+    assert!(said.contains("no link card") && started.elapsed() < LIMIT, "{said}");
+    assert_eq!(site.asked().len(), 2, "its page was still asked for");
 }

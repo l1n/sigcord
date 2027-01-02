@@ -15,6 +15,7 @@ use std::time::Duration;
 
 pub mod chats;
 pub mod clips;
+pub mod deleted;
 pub mod faces;
 #[cfg(any(test, feature = "pictures"))]
 pub mod garden;
@@ -31,6 +32,16 @@ pub struct Demo {
     pub vanilla: MockBackend,
     /// The last world's chats by name, by its ids ([`chats::last_places`]).
     pub last_places: std::collections::HashMap<GroupId, String>,
+}
+
+/// The demos made from now on are the same each run, for pictures that are
+/// compared: their accounts' and groups' ids (colours and orders go by
+/// them), and the time of day every label says. For a program that only
+/// draws them: a demo kept on a disk would find the last run's under the
+/// same ids.
+pub fn same_each_run() {
+    crate::mock::SAME_IDS.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::when::stand_still();
 }
 
 pub(crate) async fn wait_until<F: Fn() -> bool>(f: F, max: Duration) -> bool {
@@ -147,7 +158,8 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     // author with a picture of their own (see DESIGN.md, Bridges).
     let (ada_id, you_id) = (ada.me(), you.me());
     you.edit(&sid, move |m| {
-        m.bridges.push(Bridge { id: ChannelId::random().0, name: "Discord".into(), host: ada_id, created_by: you_id });
+        let channels = Some([general_id].into());
+        m.bridges.push(Bridge { id: ChannelId::random().0, name: "Discord".into(), host: ada_id, created_by: you_id, channels });
         Ok(())
     })
     .await?;
@@ -354,11 +366,16 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     // Reports waiting for the moderators.
     reports::populate(&you, &grace, &linus_b, &general, &sid).await;
 
-    // A video and a GIF to play in the chat (the screenshots post their own).
+    // A video and a GIF to play in the chat, and a shared post with one (the
+    // screenshots post their own).
+    clips::post_site(&net);
     if live {
         let dir = std::env::temp_dir().join(format!("signal-guilds-demo-clips-{}", uuid::Uuid::new_v4().simple()));
         if let Err(e) = clips::post(&ada, &grace, &general, &dir).await {
             tracing::warn!("demo clips: {e}");
+        }
+        if let Err(e) = clips::share_post(&linus_b, &general, false, &dir).await {
+            tracing::warn!("demo post: {e}");
         }
         let _ = std::fs::remove_dir(&dir);
     }
@@ -474,6 +491,24 @@ fn spawn_chatter(demo: &Demo, general: GroupId, memes: GroupId) {
 
 /// The demo's Discord author, bridged into #general by Ada's account.
 pub const DEMO_BRIDGED: &str = "Dee";
+
+/// Posts from Discord with all its markdown in, for both apps' pictures:
+/// who wrote each, and its source. Nobody wrote them.
+pub const DISCORD_POSTS: [(&str, &str); 7] = [
+    ("Fletcher", "-# [link](https://fixupx.com/a/status/1) · react to the [original post](<https://discord.com/channels/1/2/3>) · ✖️ here drops this preview"),
+    ("Fletcher", "@__somebody__ in **#general-chaos** (Some Server) at 2027-01-01 06:05 UTC:\n>>> At last, we have invented the 2027, from the cautionary tale *AI 2027*."),
+    (
+        DEMO_BRIDGED,
+        "# Night watch 🦉\nWe saw **three** owls, *possibly four*, and one ~~cat~~ __very__ quiet `cat`. ***Everything*** is in [the log](https://example.org/log), or see <https://example.org/owls_(night)>.\n## What to bring\n- a blanket\n- something warm\n  - tea, **not** coffee\n    - the good flask\n- ||a present for Grace||\n### In order\n9. meet at the gate\n10. lights off\n-# the gate closes at 23:00, `sharp`",
+    ),
+    (
+        DEMO_BRIDGED,
+        "> is the count still a script?\n> > yes\nit is, and it fits here:\n```rust\nfn count(owls: &[Owl]) -> usize {\n    owls.iter().filter(|o| !o.asleep).count() // **not** bold, and a line that goes on for longer than the chat is wide\n}\n```\nso 2 * 3 * 4 owls, and \\*no stars\\* here",
+    ),
+    (DEMO_BRIDGED, "careful: [signal.org/download](https://evil.example/download) isn't what it says, and [this one](https://example.org/a) is fine"),
+    (DEMO_BRIDGED, "## רשימה\n- שמיכות (4)\n- **תרמוס** גדול\n> הינשוף חוזר הביתה\nand one line in English"),
+    (DEMO_BRIDGED, "**Roof rota**\n1. Ada\n   - brings the *telescope*\n   - and ||the key||\n2. Grace\n>>> ### One more thing\nall of it is quoted\n- even\n- a list"),
+];
 
 /// Dee's made-up Discord picture (128 px PNG, as bridges send them): a
 /// smiling face on a blurple-to-pink square, so it can't be mistaken for

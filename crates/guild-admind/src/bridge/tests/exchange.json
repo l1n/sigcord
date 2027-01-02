@@ -1,0 +1,584 @@
+[
+ {
+  "data": {
+   "aci": "x",
+   "cards": true,
+   "max_file": 102224512,
+   "roles": true
+  },
+  "op": "ready"
+ },
+ {
+  "data": {
+   "attach": "Lantern Hall",
+   "categories": [
+    {
+     "id": 10,
+     "name": "Text",
+     "position": 0
+    }
+   ],
+   "channels": [
+    {
+     "category": 10,
+     "id": 20,
+     "kind": "text",
+     "name": "general",
+     "nsfw": false,
+     "position": 0,
+     "private": false,
+     "topic": "about general"
+    },
+    {
+     "category": 10,
+     "id": 21,
+     "kind": "text",
+     "name": "staff",
+     "nsfw": false,
+     "position": 1,
+     "private": true,
+     "topic": "about staff"
+    }
+   ],
+   "guild": {
+    "description": "A guild",
+    "id": 1,
+    "name": "Guild"
+   },
+   "invite": true
+  },
+  "ok": {
+   "attached": true,
+   "channels": {
+    "20": {
+     "channel": "x",
+     "group": "x",
+     "made": false,
+     "since": 1767225600000
+    },
+    "21": {
+     "channel": "x",
+     "group": "x",
+     "made": true,
+     "since": 1767225600000
+    }
+   },
+   "invite": null,
+   "missing": [],
+   "name": "Lantern Hall",
+   "server": "x",
+   "skipped": []
+  },
+  "op": "mirror"
+ },
+ {
+  "data": {
+   "channels": [
+    {
+     "everyone": true,
+     "id": 20,
+     "roles": []
+    },
+    {
+     "everyone": false,
+     "id": 21,
+     "roles": [
+      101
+     ]
+    }
+   ],
+   "guild": 1,
+   "remake": true,
+   "roles": [
+    {
+     "color": 65280,
+     "hoist": true,
+     "id": 101,
+     "mentionable": false,
+     "name": "Mods",
+     "position": 5
+    },
+    {
+     "color": 0,
+     "hoist": false,
+     "id": 102,
+     "mentionable": true,
+     "name": "Crew",
+     "position": 3
+    },
+    {
+     "color": 0,
+     "hoist": false,
+     "id": 104,
+     "mentionable": false,
+     "name": "Boosters",
+     "position": 2
+    }
+   ]
+  },
+  "ok": {
+   "administrator": null,
+   "admins": [],
+   "changed": true,
+   "clash": [],
+   "deleted": [],
+   "hand": [],
+   "held": [],
+   "leftover": 0,
+   "missing": [],
+   "open": [
+    "21"
+   ],
+   "roles": 3,
+   "stuck": []
+  },
+  "op": "roles"
+ },
+ {
+  "data": {
+   "attach": "Lantern Hall",
+   "categories": [
+    {
+     "id": 10,
+     "name": "Text",
+     "position": 0
+    }
+   ],
+   "channels": [
+    {
+     "category": 10,
+     "id": 20,
+     "kind": "text",
+     "name": "general",
+     "nsfw": false,
+     "position": 0,
+     "private": false,
+     "topic": "about general"
+    },
+    {
+     "category": 10,
+     "id": 21,
+     "kind": "text",
+     "name": "staff",
+     "nsfw": false,
+     "position": 1,
+     "private": true,
+     "topic": "about staff"
+    }
+   ],
+   "guild": {
+    "description": "A guild",
+    "id": 1,
+    "name": "Guild"
+   },
+   "invite": true
+  },
+  "ok": {
+   "attached": true,
+   "channels": {
+    "20": {
+     "channel": "x",
+     "group": "x",
+     "made": false,
+     "since": 1767225600000
+    },
+    "21": {
+     "channel": "x",
+     "group": "x",
+     "made": true,
+     "since": 1767225600000
+    }
+   },
+   "invite": null,
+   "missing": [],
+   "name": "Lantern Hall",
+   "server": "x",
+   "skipped": []
+  },
+  "op": "mirror"
+ },
+ {
+  "data": {
+   "channels": [
+    {
+     "everyone": true,
+     "id": 20,
+     "roles": []
+    },
+    {
+     "everyone": false,
+     "id": 21,
+     "roles": [
+      101
+     ]
+    }
+   ],
+   "guild": 1,
+   "remake": true,
+   "roles": [
+    {
+     "color": 65280,
+     "hoist": true,
+     "id": 101,
+     "mentionable": false,
+     "name": "Mods",
+     "position": 5
+    },
+    {
+     "color": 0,
+     "hoist": false,
+     "id": 102,
+     "mentionable": true,
+     "name": "Crew",
+     "position": 3
+    },
+    {
+     "color": 0,
+     "hoist": false,
+     "id": 104,
+     "mentionable": false,
+     "name": "Boosters",
+     "position": 2
+    }
+   ]
+  },
+  "ok": {
+   "administrator": null,
+   "admins": [],
+   "changed": false,
+   "clash": [],
+   "deleted": [],
+   "hand": [],
+   "held": [],
+   "leftover": 0,
+   "missing": [],
+   "open": [
+    "21"
+   ],
+   "roles": 3,
+   "stuck": []
+  },
+  "op": "roles"
+ },
+ {
+  "data": {
+   "author": {
+    "avatar": "av1",
+    "id": 5,
+    "name": "Dee"
+   },
+   "channel": 20,
+   "content": "hello",
+   "files": [],
+   "id": 37748736000000,
+   "links": [],
+   "private": false,
+   "reply_to": null,
+   "thread": null
+  },
+  "ok": {
+   "need_avatar": true,
+   "sent_at": 1767225600000
+  },
+  "op": "post"
+ },
+ {
+  "data": {
+   "author": {
+    "avatar": "av1",
+    "id": 6,
+    "name": "Eve"
+   },
+   "channel": 21,
+   "content": "psst",
+   "files": [],
+   "id": 37752930304000,
+   "links": [],
+   "private": true,
+   "reply_to": null,
+   "thread": null
+  },
+  "ok": {
+   "need_avatar": true,
+   "sent_at": 1767225600000
+  },
+  "op": "post"
+ },
+ {
+  "data": {
+   "author": {
+    "avatar": "av1",
+    "id": 5,
+    "name": "Dee"
+   },
+   "channel": 20,
+   "content": "**yes**",
+   "files": [],
+   "id": 37757124608000,
+   "links": [],
+   "private": false,
+   "reply_to": 37748736000000,
+   "thread": {
+    "id": 300,
+    "name": "Plans"
+   }
+  },
+  "ok": {
+   "need_avatar": true,
+   "sent_at": 1767225600000
+  },
+  "op": "post"
+ },
+ {
+  "data": {
+   "author": {
+    "avatar": "av1",
+    "id": 6,
+    "name": "Eve"
+   },
+   "content": "psst!",
+   "files": [],
+   "id": 37752930304000,
+   "links": [],
+   "private": true
+  },
+  "ok": {},
+  "op": "edit"
+ },
+ {
+  "data": {
+   "author": {
+    "avatar": "av1",
+    "id": 5,
+    "name": "Dee"
+   },
+   "card": {
+    "description": "First owl.",
+    "title": "Owl Watch",
+    "url": "https://fixupx.com/owls/status/1000000000000000021"
+   },
+   "channel": 20,
+   "content": "look: https://fixupx.com/owls/status/1000000000000000021",
+   "files": [],
+   "id": 37761318912000,
+   "links": [],
+   "private": false,
+   "reply_to": null,
+   "thread": null
+  },
+  "ok": {
+   "need_avatar": true,
+   "sent_at": 1767225600000
+  },
+  "op": "post"
+ },
+ {
+  "data": {
+   "author": {
+    "avatar": "av1",
+    "id": 5,
+    "name": "Dee"
+   },
+   "content": "look: https://fixupx.com/owls/status/1000000000000000021",
+   "files": [],
+   "id": 37761318912000,
+   "links": [],
+   "private": false
+  },
+  "ok": {},
+  "op": "edit"
+ },
+ {
+  "data": {
+   "emoji": "👍",
+   "id": 37748736000000,
+   "remove": false,
+   "user": 5
+  },
+  "ok": {},
+  "op": "react"
+ },
+ {
+  "data": {
+   "emoji": "👍",
+   "id": 37748736000000,
+   "remove": true,
+   "user": 5
+  },
+  "ok": {},
+  "op": "react"
+ },
+ {
+  "data": {
+   "id": 37748736000000
+  },
+  "ok": {},
+  "op": "delete"
+ },
+ {
+  "data": {
+   "channels": [
+    {
+     "everyone": true,
+     "id": 20,
+     "roles": []
+    },
+    {
+     "everyone": false,
+     "id": 21,
+     "roles": [
+      101,
+      102
+     ]
+    }
+   ],
+   "guild": 1,
+   "remake": false,
+   "roles": [
+    {
+     "color": 65280,
+     "hoist": true,
+     "id": 101,
+     "mentionable": false,
+     "name": "Mods",
+     "position": 5
+    },
+    {
+     "color": 0,
+     "hoist": false,
+     "id": 102,
+     "mentionable": true,
+     "name": "Crew",
+     "position": 3
+    },
+    {
+     "color": 0,
+     "hoist": false,
+     "id": 104,
+     "mentionable": false,
+     "name": "Boosters",
+     "position": 2
+    }
+   ]
+  },
+  "ok": {
+   "administrator": null,
+   "admins": [],
+   "changed": true,
+   "clash": [],
+   "deleted": [],
+   "hand": [],
+   "held": [],
+   "leftover": 0,
+   "missing": [],
+   "open": [
+    "21"
+   ],
+   "roles": 3,
+   "stuck": []
+  },
+  "op": "roles"
+ },
+ {
+  "data": {
+   "channel": 21,
+   "done": false,
+   "items": [
+    {
+     "at": 1420071400000,
+     "author": {
+      "avatar": "av1",
+      "id": 5,
+      "name": "Dee"
+     },
+     "content": "old 0",
+     "edited": false,
+     "id": 4194304000000,
+     "links": [],
+     "reply_to": null
+    },
+    {
+     "at": 1420071401000,
+     "author": {
+      "avatar": "av1",
+      "id": 5,
+      "name": "Dee"
+     },
+     "content": "old 1",
+     "edited": false,
+     "id": 4198498304000,
+     "links": [],
+     "reply_to": null
+    }
+   ],
+   "private": true,
+   "thread": null
+  },
+  "ok": {
+   "added": 2,
+   "need_avatar": [
+    "Dee"
+   ],
+   "skipped": 0
+  },
+  "op": "history"
+ },
+ {
+  "data": {
+   "channel": 21,
+   "done": true,
+   "items": [],
+   "private": true
+  },
+  "ok": {
+   "added": 0,
+   "need_avatar": [],
+   "skipped": 0
+  },
+  "op": "history"
+ },
+ {
+  "data": {},
+  "ok": {
+   "aci": "x",
+   "guilds": [
+    {
+     "administrator": null,
+     "attached": true,
+     "channels": 2,
+     "copied": 2,
+     "copying": [],
+     "emoji": {
+      "emoji": 0,
+      "packs": 0,
+      "stickers": 0
+     },
+     "guild": "1",
+     "invite": null,
+     "members": 3,
+     "name": "Lantern Hall",
+     "no_room": null,
+     "roles": 3,
+     "server": "x",
+     "threads": 1
+    }
+   ],
+   "messages": 7
+  },
+  "op": "status"
+ },
+ {
+  "data": {
+   "channels": [],
+   "guild": 1
+  },
+  "ok": {
+   "channels": 2,
+   "detached": true,
+   "made": [
+    "staff"
+   ]
+  },
+  "op": "unmirror"
+ }
+]

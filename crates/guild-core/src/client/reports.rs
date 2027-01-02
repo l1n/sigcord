@@ -76,18 +76,24 @@ impl Client {
         let me = self.me();
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !report::is_moderator(&m, &me) {
-            return Err(ClientError::Invalid("only moderators deal with reports".into()));
+            return Err(ClientError::Invalid(word!("only moderators deal with reports").into()));
         }
-        let entry = self.with_reports(|i| i.get(server, id).cloned()).ok_or_else(|| ClientError::Invalid("no such report".into()))?;
+        let entry = self.with_reports(|i| i.get(server, id).cloned()).ok_or_else(|| ClientError::Invalid(word!("no such report").into()))?;
         if let Some(r) = &entry.resolved {
             let by = self.display_name(&r.by);
-            return Err(ClientError::Invalid(format!("{} already: {} by {by}", if r.action == Action::Dismissed { "dismissed" } else { "dealt with" }, r.action.done())));
+            return Err(ClientError::said(|| {
+                let already = match r.action {
+                    Action::Dismissed => crate::tr!("dismissed already", in "a report another moderator was faster with; who it was follows"),
+                    _ => crate::tr!("dealt with already", in "a report another moderator was faster with; who it was follows"),
+                };
+                crate::lang::because(already, &r.action.done_by(&by))
+            }));
         }
         let member = entry.report.member.clone();
         match action {
             Action::Dismissed => {}
             Action::Deleted => {
-                let msg = entry.report.message.as_ref().ok_or_else(|| ClientError::Invalid("this report isn't about a message".into()))?;
+                let msg = entry.report.message.as_ref().ok_or_else(|| ClientError::Invalid(word!("this report isn't about a message").into()))?;
                 self.delete_for_everyone(&MessageRef { group: msg.group, author: member.clone(), sent_at: msg.sent_at }).await?;
             }
             Action::TimedOut => {
@@ -144,14 +150,15 @@ impl Client {
 
     fn about_message(&self, target: &MessageRef) -> CResult<About> {
         let e = self.inner.engine.lock().unwrap();
-        let (s, ch) = e.locate(&target.group).ok_or_else(|| ClientError::Invalid("only messages in a server's channels go to its moderators".into()))?;
+        let (s, ch) = e.locate(&target.group).ok_or_else(|| ClientError::Invalid(word!("only messages in a server's channels go to its moderators").into()))?;
+        // Not translated: a caller's mistake.
         let ch = ch.ok_or_else(|| ClientError::Invalid("not a channel".into()))?;
         if target.author == *e.me() {
-            return Err(ClientError::Invalid("that's your own message".into()));
+            return Err(ClientError::Invalid(word!("that's your own message", in "why a message can't be reported").into()));
         }
-        let msg = e.lookup(target).filter(|m| !m.deleted).ok_or_else(|| ClientError::Invalid("that message isn't here any more".into()))?;
-        let quote = if msg.view_once { String::new() } else { report::cut(&msg.body, report::MAX_QUOTE) };
-        let files = (msg.attachments.len() + usize::from(msg.view_once) + usize::from(msg.sticker.is_some())) as u32;
+        let msg = e.lookup(target).filter(|m| !m.deleted).ok_or_else(|| ClientError::Invalid(word!("that message isn't here any more").into()))?;
+        let quote = if msg.view_once { String::new() } else { report::cut(&e.passed(&target.group, &msg).0, report::MAX_QUOTE) };
+        let files = (msg.attachments.len() + usize::from(msg.view_once) + usize::from(msg.sticker.is_some()) + usize::from(e.goes_with(target).is_some())) as u32;
         Ok(About {
             manifest: s.manifest.clone(),
             member: target.author.clone(),
@@ -162,10 +169,10 @@ impl Client {
     fn about_member(&self, server: &ServerId, who: &Aci) -> CResult<About> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if who == &self.me() {
-            return Err(ClientError::Invalid("you can't report yourself".into()));
+            return Err(ClientError::Invalid(word!("you can't report yourself").into()));
         }
         if !m.members.contains_key(who) {
-            return Err(ClientError::Invalid("not a member of this server".into()));
+            return Err(ClientError::Invalid(word!("not a member of this server").into()));
         }
         Ok(About { manifest: m, member: who.clone(), message: None })
     }
@@ -182,8 +189,8 @@ impl Client {
             moderators: names,
             official_only: official,
             reasons: report::reasons(),
-            minor_safety: report::MINOR_SAFETY.into(),
-            self_harm: report::SELF_HARM.into(),
+            minor_safety: report::MINOR_SAFETY.text().into(),
+            self_harm: report::SELF_HARM.text().into(),
             member_name: e.display_name(&a.member, Some(m)),
             quote: a.message.as_ref().map(|x| x.quote.clone()).unwrap_or_default(),
             title: crate::report_words::title(a.message.is_some(), &e.display_name(&a.member, Some(m))),
@@ -194,16 +201,16 @@ impl Client {
         let me = self.me();
         let m = &a.manifest;
         if !m.is_member(&me) {
-            return Err(ClientError::Invalid("you're not in this server".into()));
+            return Err(ClientError::Invalid(word!("you're not in this server").into()));
         }
         let channel = a.message.as_ref().and_then(|x| m.channel(&x.channel));
         let (to, _) = report::moderators(m, channel, &me, &a.member);
         if to.is_empty() {
-            return Err(ClientError::Invalid(report::audience_text(&[], &m.name, 0, a.message.is_some())));
+            return Err(ClientError::said(|| report::audience_text(&[], &m.name, 0, a.message.is_some())));
         }
         let now = now_ms();
         if !self.with_reports(|i| i.may_send(now)) {
-            return Err(ClientError::Invalid(format!("That's {} reports in a minute: wait a moment.", report::MAX_PER_MINUTE)));
+            return Err(ClientError::said(|| crate::tr_n!(n = report::MAX_PER_MINUTE, "That's {n} reports in a minute: wait a moment.")));
         }
         let r = Report {
             id: report::new_id(),
@@ -228,7 +235,7 @@ impl Client {
             }
         }
         if reached == 0 {
-            return Err(last_err.map(ClientError::from).unwrap_or_else(|| ClientError::Invalid("no moderator reached".into())));
+            return Err(last_err.map(ClientError::from).unwrap_or_else(|| ClientError::Invalid(word!("no moderator reached", in "why a report wasn't sent: none of the server's moderators got it").into())));
         }
         self.with_reports(|i| i.sent.push(now));
         let server = &m.name;
@@ -267,8 +274,8 @@ impl Client {
             actions.push(Action::Dismissed);
         }
         let help = match r.reason {
-            Reason::MinorSafety => report::MINOR_SAFETY,
-            Reason::SelfHarm => report::SELF_HARM,
+            Reason::MinorSafety => report::MINOR_SAFETY.text(),
+            Reason::SelfHarm => report::SELF_HARM.text(),
             _ => "",
         };
         ReportView {
@@ -288,7 +295,7 @@ impl Client {
             files: r.message.as_ref().map(|x| x.files).unwrap_or(0),
             message_here,
             at: en.received_at,
-            status: en.resolved.as_ref().map(|x| format!("{} by {}", x.action.done(), name(&x.by))),
+            status: en.resolved.as_ref().map(|x| x.action.done_by(&name(&x.by))),
             actions: actions.into_iter().map(|a| report_action(a, &name(&r.member), m, r.message.as_ref().and_then(|x| m.channel(&x.channel)))).collect(),
             help: help.into(),
         }
@@ -323,16 +330,19 @@ fn report_action(a: Action, name: &str, m: &Manifest, channel: Option<&Channel>)
     let confirm = match a {
         Action::Dismissed => None,
         Action::Deleted => Some(Confirm {
-            title: "Delete this message?".into(),
-            body: format!("{name}'s message is deleted for everyone in {}.", channel.map_or("the channel".to_string(), |c| format!("#{}", c.name))),
-            action: "Delete".into(),
+            title: crate::tr!("Delete this message?").into(),
+            body: match channel {
+                Some(c) => crate::tr!("{name}'s message is deleted for everyone in #{channel}.", channel = c.name),
+                None => crate::tr!("{name}'s message is deleted for everyone in the channel."),
+            },
+            action: crate::asks::DELETE.text().into(),
             danger: true,
             reason: None,
         }),
         Action::TimedOut => Some(Confirm {
-            title: format!("Time out {name} for 1 hour?"),
-            body: "They can still read, but our apps won't let them post or react until it ends.".into(),
-            action: "Time Out".into(),
+            title: crate::tr!("Time out {name} for 1 hour?"),
+            body: crate::tr!("They can still read, but our apps won't let them post or react until it ends.").into(),
+            action: crate::tr!("Time Out", in "a button under a question: a member can't write for a while").into(),
             danger: false,
             reason: Some(crate::mod_reason::field()),
         }),
@@ -340,6 +350,6 @@ fn report_action(a: Action, name: &str, m: &Manifest, channel: Option<&Channel>)
         Action::Banned => Some(ban_confirm(name, &m.name)),
     };
     // act_on_report's time out is an hour unless asked otherwise.
-    let label = if a == Action::TimedOut { "Time out 1 hour" } else { a.verb() };
-    report::ReportAction { id: a.id().into(), label: label.into(), confirm }
+    let label = if a == Action::TimedOut { crate::tr!("Time out 1 hour", in "a button in a report: they can't write for an hour") } else { a.verb() };
+    report::ReportAction { id: a.id().into(), label: label.into(), spoken: a.spoken(name), confirm }
 }

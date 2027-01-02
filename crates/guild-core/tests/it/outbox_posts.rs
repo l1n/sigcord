@@ -12,7 +12,7 @@ use guild_core::engine::Change;
 use guild_core::ids::*;
 use guild_core::manifest::{OverrideTarget, Permissions};
 use guild_core::mock::{MockBackend, MockNetwork};
-use guild_core::outbox::{SendStage, NO_THREAD};
+use guild_core::outbox::{no_thread, SendStage};
 use guild_core::png::{draw_emoji, Face};
 use guild_core::views::ThreadView;
 use std::path::{Path, PathBuf};
@@ -349,13 +349,13 @@ async fn a_post_whose_thread_cant_be_made_stays_to_make_it_again() {
     assert!(s.posted, "{s:?}");
     assert_eq!(s.label(), "Couldn't make the thread");
     let why = s.error.clone().unwrap();
-    assert!(why.starts_with(&format!("{NO_THREAD}: ")) && why.contains("send_messages"), "{why}");
+    assert!(why.starts_with(&no_thread("")) && why.contains("the Send Messages permission"), "{why}");
     assert!(!w.ada.manifest(&w.sid).unwrap().threads.contains_key(&id));
     // The message itself went: the owner has it, and Ada's open post is it.
     until("the owner has the message", || w.owner.messages(&g, 50, None).iter().any(|m| m.sent_at == at && m.body.contains("please?"))).await;
     assert!(w.ada.thread_messages(&w.sid, &id)[0].sending.as_ref().is_some_and(|s| s.posted));
     let e = w.ada.send_outcome(&g, at).await.unwrap_err();
-    assert!(e.to_string().contains(NO_THREAD), "{e}");
+    assert!(e.to_string().contains(&no_thread("")), "{e}");
 
     w.restart_ada(&ada_dir.0).await;
     let s = post(&w.ada, &g, &id).expect("kept across the restart").sending.unwrap();

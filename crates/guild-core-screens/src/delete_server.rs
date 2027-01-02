@@ -10,6 +10,7 @@
 use crate::backend::{GroupChange, GroupInfo};
 use crate::ids::*;
 use crate::manifest::Manifest;
+use crate::{tr, tr_n};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
@@ -96,51 +97,65 @@ pub fn plan(groups: &[GroupId], info: &HashMap<GroupId, GroupInfo>, me: &Aci) ->
 /// the deletion couldn't finish.
 pub fn pni_refusal(m: &Manifest, info: &HashMap<GroupId, GroupInfo>, me: &Aci, pni: &Aci) -> Option<String> {
     let name = &m.name;
-    let s = |n: usize| if n == 1 { "" } else { "s" };
     if &m.owner != pni || pni == me {
-        return Some(format!("{name} wasn't made under our PNI."));
+        return Some(tr!("{name} wasn't made under our PNI."));
     }
     let n = m.members.keys().filter(|a| *a != pni).count();
     if n > 0 {
-        return Some(format!("{name} has {n} other member{}: nobody could be told it's deleted.", s(n)));
+        return Some(tr_n!(n, "{name} has 1 other member: nobody could be told it's deleted.", "{name} has {n} other members: nobody could be told it's deleted."));
     }
-    let groups = std::iter::once(("its control group".to_string(), m.control_group.id)).chain(m.channels.iter().map(|c| (format!("#{}", c.name), c.group.id)));
-    for (what, g) in groups {
+    let groups = std::iter::once((None, m.control_group.id)).chain(m.channels.iter().map(|c| (Some(c.name.as_str()), c.group.id)));
+    for (channel, g) in groups {
         let Some(i) = info.get(&g).filter(|i| i.members.contains(me)) else {
-            return Some(format!("{name}: we aren't in the Signal group of {what}, so can't see who is."));
+            return Some(match channel {
+                None => tr!("{name}: we aren't in the Signal group of its control group, so can't see who is."),
+                Some(channel) => tr!("{name}: we aren't in the Signal group of #{channel}, so can't see who is."),
+            });
         };
         let n = i.members.iter().chain(&i.pending).chain(&i.requesting).filter(|a| *a != me).collect::<BTreeSet<_>>().len();
         if n > 0 {
-            return Some(format!("{name}: the Signal group of {what} has {n} other{} in it (members, invited or asking to join).", s(n)));
+            return Some(match channel {
+                None => tr_n!(
+                    n,
+                    "{name}: the Signal group of its control group has 1 other in it (members, invited or asking to join).",
+                    "{name}: the Signal group of its control group has {n} others in it (members, invited or asking to join)."
+                ),
+                Some(channel) => tr_n!(
+                    n,
+                    "{name}: the Signal group of #{channel} has 1 other in it (members, invited or asking to join).",
+                    "{name}: the Signal group of #{channel} has {n} others in it (members, invited or asking to join)."
+                ),
+            });
         }
     }
     None
 }
 
 /// The notice when a server we're in is deleted: `by` is its owner's name
-/// ("You" on the owner's other devices).
-pub fn notice(by: &str, server: &str) -> String {
-    let server = match server.trim() {
-        "" => "a server",
-        s => s,
-    };
-    format!("{by} deleted {server}.")
+/// (none on the owner's other devices: it was you).
+pub fn notice(by: Option<&str>, server: &str) -> String {
+    match (by, server.trim()) {
+        (None, "") => tr!("You deleted a server.").into(),
+        (None, server) => tr!("You deleted {server}.", in "a server"),
+        (Some(name), "") => tr!("{name} deleted a server."),
+        (Some(name), server) => tr!("{name} deleted {server}.", in "a server"),
+    }
 }
 
 /// The notice on the owner's device when deleting couldn't finish yet:
 /// it carries on by itself.
 pub fn unfinished_notice(server: &str) -> String {
-    format!("{server} is deleted, but some of its Signal groups couldn't be emptied yet. sigcord will keep trying.")
+    tr!("{server} is deleted, but some of its Signal groups couldn't be emptied yet. sigcord will keep trying.")
 }
 
-/// What failed, for `group_change_words` ("Couldn't {doing}: why."):
-/// taking people out of the groups, or leaving them.
-pub fn emptying(server: &str) -> String {
-    format!("take everyone out of the Signal groups of {server}")
+/// What failed, for `group_change_words`: taking people out of the groups,
+/// or leaving them.
+pub fn couldnt_empty(server: &str) -> String {
+    tr!("Couldn't take everyone out of the Signal groups of {server}")
 }
 
-pub fn leaving(server: &str) -> String {
-    format!("leave the Signal groups of {server}")
+pub fn couldnt_leave(server: &str) -> String {
+    tr!("Couldn't leave the Signal groups of {server}")
 }
 
 #[cfg(test)]
@@ -246,9 +261,9 @@ mod tests {
 
     #[test]
     fn words() {
-        assert_eq!(notice("Ada", "Night Owls"), "Ada deleted Night Owls.");
-        assert_eq!(notice("You", " "), "You deleted a server.");
+        assert_eq!(notice(Some("Ada"), "Night Owls"), "Ada deleted Night Owls.");
+        assert_eq!(notice(None, " "), "You deleted a server.");
         assert!(unfinished_notice("Night Owls").starts_with("Night Owls is deleted"));
-        assert_eq!(emptying("Night Owls"), "take everyone out of the Signal groups of Night Owls");
+        assert_eq!(couldnt_empty("Night Owls"), "Couldn't take everyone out of the Signal groups of Night Owls");
     }
 }

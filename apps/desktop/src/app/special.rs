@@ -11,6 +11,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
 use guild_core::special::{ContactView, SpecialView};
 use std::cell::RefCell;
+use guild_core::chat_pages::message::WORDS as W;
 
 thread_local! {
     /// The number just copied, and when: its button says "Copied" a moment.
@@ -120,10 +121,10 @@ impl GuildApp {
                         .gap_2()
                         .pt_1()
                         .when_some(peer, |d, aci| {
-                            d.child(Button::new(("contact-message", id)).small().primary().label("Message").on_click(cx.listener(move |this, _, _, cx| this.open_dm_with(Aci(aci.clone()), cx))))
+                            d.child(Button::new(("contact-message", id)).small().primary().label(W.message_them.text()).on_click(cx.listener(move |this, _, _, cx| this.open_dm_with(Aci(aci.clone()), cx))))
                         })
                         .when_some(first_number, |d, number| {
-                            d.child(Button::new(("contact-copy", id)).small().label(if copied { "Copied" } else { "Copy number" }).on_click(cx.listener(move |_, _, _, cx| {
+                            d.child(Button::new(("contact-copy", id)).small().label(if copied { W.copied } else { W.copy_number }.text()).on_click(cx.listener(move |_, _, _, cx| {
                                 crate::copied::copy(number.clone(), crate::copied::What::Text, cx);
                                 COPIED.with(|c| *c.borrow_mut() = Some((number.clone(), Instant::now())));
                                 cx.notify();
@@ -206,8 +207,8 @@ pub(super) fn contact_preview(c: &ContactView, face: Option<Div>) -> AnyElement 
                     .flex()
                     .gap_2()
                     .pt_1()
-                    .when(c.aci.is_some(), |d| d.child(Button::new("preview-message").small().primary().label("Message").disabled(true)))
-                    .when(!c.numbers.is_empty(), |d| d.child(Button::new("preview-copy").small().label("Copy number").disabled(true))),
+                    .when(c.aci.is_some(), |d| d.child(Button::new("preview-message").small().primary().label(W.message_them.text()).disabled(true)))
+                    .when(!c.numbers.is_empty(), |d| d.child(Button::new("preview-copy").small().label(W.copy_number.text()).disabled(true))),
             )
         })
         .into_any_element()

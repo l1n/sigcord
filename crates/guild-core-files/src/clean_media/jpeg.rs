@@ -8,6 +8,8 @@
 //! Read as decoders read it, so a damaged one is followed as far as they
 //! would: what isn't a marker is skipped, and one cut short in its picture
 //! shows what there is of it. One cut short before that is damaged.
+//!
+//! Not translated: what files have in them.
 
 use super::{exif, icc, Plan, Res, Src, Trouble};
 use std::collections::BTreeMap;

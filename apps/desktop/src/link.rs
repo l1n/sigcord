@@ -110,7 +110,7 @@ impl LinkView {
         self.restore = None;
         self.facts.history = history;
         self.at = At::Hello;
-        self.busy = Some(SETTING_UP);
+        self.busy = Some(SETTING_UP.text());
         cx.notify();
     }
 
@@ -157,13 +157,13 @@ impl LinkView {
 
     /// The demo was chosen instead.
     pub fn opening_demo(&mut self, cx: &mut Context<Self>) {
-        self.busy = Some("Opening the demo…");
+        self.busy = Some(guild_core::start_words::STARTING_DEMO.text());
         cx.notify();
     }
 
     /// It didn't start, and linking stopped for it.
     pub fn no_demo(&mut self, cx: &mut Context<Self>) {
-        self.busy = Some("The demo didn’t start. Quit sigcord and open it again.");
+        self.busy = Some(guild_core::tr!("The demo didn’t start. Quit sigcord and open it again."));
         cx.notify();
     }
 
@@ -186,7 +186,7 @@ impl LinkView {
             Go::TryNow => ask(self),
             Go::Reopen => {
                 self.at = At::Hello;
-                self.busy = Some(SETTING_UP);
+                self.busy = Some(SETTING_UP.text());
                 ask(self);
             }
             Go::Demo => {
@@ -245,7 +245,7 @@ impl LinkView {
         let moving = s.moving.map(|m| self.picture(m, 330., look, cx));
         let mut says = s.says.iter();
         // Until there's a code, what it waits for.
-        let under = if self.code.is_some() { s.small.clone() } else { Some(ASKING.into()) };
+        let under = if self.code.is_some() { s.small.clone() } else { Some(ASKING.text().into()) };
         let left = div()
             .flex_1()
             .min_w_0()
@@ -285,7 +285,7 @@ impl LinkView {
     /// in, or just made small (docs/design/zoom.md).
     fn narrow_window(&mut self, s: &Screen, look: Look, cx: &mut Context<Self>) -> AnyElement {
         let mut says = s.says.iter();
-        let under = if self.code.is_some() { s.small.clone() } else { Some(ASKING.into()) };
+        let under = if self.code.is_some() { s.small.clone() } else { Some(ASKING.text().into()) };
         div()
             .px(px(30.))
             .py(px(22.))
@@ -322,7 +322,7 @@ impl LinkView {
                 .text_color(look.head())
                 .hover(|d| d.bg(look.card()))
                 .child(Icon::new(IconName::ArrowLeft).size(px(18.)))
-                .says_tip("Back")
+                .says_tip(guild_core::button_words::BACK.text())
                 .on_click(cx.listener(move |v, _, _, cx| v.go(Go::To { at }, cx)))
         });
         let choices = s.choices.iter().enumerate().map(|(i, c)| choice(i, c, look, cx)).collect::<Vec<_>>();
@@ -377,7 +377,7 @@ fn choice(i: usize, c: &Choice, look: Look, cx: &mut Context<LinkView>) -> impl 
                 .child(div().text_size(px(15.5)).line_height(px(20.)).font_weight(FontWeight::BOLD).text_color(look.head()).child(c.title.clone()))
                 .child(div().text_size(px(13.5)).line_height(px(18.)).text_color(look.text()).child(c.line.clone())),
         )
-        .says(format!("{}: {}", c.title, c.line))
+        .says(guild_core::spoken::line([c.title.to_string(), c.line.to_string()]))
         .on_click(cx.listener(move |v, _, _, cx| v.go(go.clone(), cx)))
 }
 
