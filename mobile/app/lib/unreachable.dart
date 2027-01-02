@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'store.dart';
 import 'theme.dart';
+import 'pure.dart';
 
 class CantLoadHere extends StatelessWidget {
   const CantLoadHere({super.key, required this.store, this.width = 220, this.height = 160});
@@ -20,7 +21,7 @@ class CantLoadHere extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Can’t load this picture on this network. Tap to retry',
+      label: Pure.chat('media', 'unreachable_said'),
       excludeSemantics: true,
       onTap: store.retryFiles,
       child: Material(
@@ -37,9 +38,9 @@ class CantLoadHere extends StatelessWidget {
               child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(Icons.cloud_off_rounded, size: 26, color: Palette.muted),
                 const SizedBox(height: 6),
-                Text('Can’t load on this network',
+                Text(Pure.chat('media', 'unreachable'),
                     textAlign: TextAlign.center, maxLines: 2, style: TextStyle(fontSize: 13, color: Palette.muted)),
-                Text('Tap to retry', style: TextStyle(fontSize: 12, color: Palette.link)),
+                Text(Pure.chat('media', 'tap_to_retry'), style: TextStyle(fontSize: 12, color: Palette.link)),
               ]),
             ),
           ),

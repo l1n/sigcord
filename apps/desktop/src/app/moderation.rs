@@ -32,7 +32,9 @@ pub(super) fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>
     div()
         .id(id)
         .debug_selector(move || format!("menu-item-{name}"))
-        .h(px(32.))
+        // Two lines where another language's words are longer.
+        .min_h(px(32.))
+        .py_1()
         .px_2()
         .flex()
         .items_center()
@@ -40,7 +42,7 @@ pub(super) fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>
         .text_color(if danger { t::danger() } else { t::text() })
         .cursor_pointer()
         .hover(move |s| if danger { s.bg(t::danger()).text_color(t::on_fill()) } else { s.bg(t::accent()).text_color(t::on_accent()) })
-        .child(label.clone())
+        .child(div().min_w_0().child(label.clone()))
         .says(label)
 }
 
@@ -99,7 +101,7 @@ impl GuildApp {
             let _ = this.update(cx, |a, cx| match res {
                 Ok(Ok(said)) => a.notify_done(said, cx),
                 Ok(Err(e)) => a.notify_error(error_text(&e), cx),
-                Err(e) => a.notify_error(e.to_string(), cx),
+                Err(_) => a.notify_error(guild_core::client_error::BROKE_OFF.text(), cx),
             });
         })
         .detach();
@@ -193,6 +195,7 @@ impl GuildApp {
     pub(super) fn timeout_gate_el(&self, until: u64) -> AnyElement {
         let now = crate::local_time::now_ms();
         let gate = guild_core::composer_note::timeout_gate(crate::local_time::local(until), crate::local_time::local(now), crate::local_time::clock24(), &self.server_name());
+        // Not translated: a name for the tests.
         let selector = format!("timeout-gate: {}", gate.body);
         div()
             .debug_selector(move || selector.clone())
@@ -232,7 +235,7 @@ impl GuildApp {
         let can = self.client.member_actions(&ServerId(self.selected_server.clone()), &who);
         let mut items: Vec<AnyElement> = vec![];
         // Wider with Time Out's Reason box, so core's placeholder shows whole.
-        let mut wide = false;
+        let mut wide = 220.;
         let page = menu.inviting && !can.invite_to.is_empty();
         if page {
             items = self.invite_page(&who, &can.invite_to, cx);
@@ -325,12 +328,14 @@ impl GuildApp {
                 "untimeout" => items.push(item("mm-untimeout").on_click(cx.listener(move |this, _, _, cx| this.timeout(w2.clone(), None, cx))).into_any_element()),
                 "timeout" => {
                     // Core's: "Time Out Ada", or "Change Timeout" while they are.
-                    let head = row.label.to_uppercase();
+                    let head = guild_core::lang::capitals(&row.label).into_owned();
                     items.push(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).child(SharedString::from(head)).into_any_element());
                     // Core's optional reason, where the length is picked: it
                     // goes with whichever length is clicked.
                     if let Some(field) = can.timeout_reason.clone() {
-                        wide = true;
+                        // An empty box's words are on one line: wider where
+                        // another language's are longer than English's 32.
+                        wide = 280. + 7.5 * field.placeholder.chars().count().saturating_sub(32).min(16) as f32;
                         let input = match menu.reason.clone() {
                             Some(i) => i,
                             None => {
@@ -419,7 +424,7 @@ impl GuildApp {
         let panel = div()
             .id("member-menu")
             .occlude()
-            .w(px(if wide { 280. } else { 220. }))
+            .w(px(wide))
             .p_1p5()
             .rounded(px(6.))
             .bg(t::menu())
@@ -448,7 +453,7 @@ impl GuildApp {
         if apps.is_empty() {
             return;
         }
-        items.push(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).child(guild_core::menu_words::APPS.to_uppercase()).into_any_element());
+        items.push(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).words(guild_core::lang::capitals(guild_core::menu_words::APPS.text())).into_any_element());
         for (i, c) in apps.into_iter().enumerate() {
             let (w2, name) = (who.clone(), c.name.clone());
             let label = if c.description.is_empty() { format!("/{}", c.name) } else { c.description.clone() };
@@ -480,8 +485,8 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(tw::icon("chevron-left", px(16.)).text_color(t::muted()))
-            .child(guild_core::person_menu::INVITE_TO_SERVER)
-            .says(guild_core::person_menu::INVITE_TO_SERVER)
+            .child(guild_core::person_menu::INVITE_TO_SERVER.text())
+            .says(guild_core::person_menu::INVITE_TO_SERVER.text())
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(m) = this.member_menu.as_mut() {
                     m.inviting = false;

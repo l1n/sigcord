@@ -1068,3 +1068,45 @@ path = 'scripts/listing/town.py'
 kind = "place"
 values = ['37.80195, -122.4477']
 why = "the middle of the town drawn for the store pictures (demo/garden.rs)"
+
+[[text]]
+path = 'assets/icons/discord.svg'
+kind = "place"
+values = [
+  '1.2952, 1.226',
+  '1.3628, 1.225',
+  '1.5076, 4.0413',
+  '1.5219, 6.0023',
+  '1.7933, 12.0614',
+  '12.2986, 12.2986',
+  '19.7363, 19.7363',
+  '2.1568, 2.4189',
+  '2.1568, 2.419',
+  '2.1757, 1.0952',
+  '2.4189, 1.2108',
+  '2.4189, 2.1569',
+  '2.4189, 2.157',
+  '2.4228, 5.9929',
+]
+why = "the curves of Discord's logo, from Simple Icons (CC0): the same as its discord.svg, compared"
+
+[[text]]
+path = 'mobile/app/lib/name_tag.dart'
+kind = "place"
+values = [
+  '1.2952, 1.226',
+  '1.3628, 1.225',
+  '1.5076, 4.0413',
+  '1.5219, 6.0023',
+  '1.7933, 12.0614',
+  '12.2986, 12.2986',
+  '19.7363, 19.7363',
+  '2.1568, 2.4189',
+  '2.1568, 2.419',
+  '2.1757, 1.0952',
+  '2.4189, 1.2108',
+  '2.4189, 2.1569',
+  '2.4189, 2.157',
+  '2.4228, 5.9929',
+]
+why = "the curves of Discord's logo, from Simple Icons (CC0): the same as its discord.svg, compared"

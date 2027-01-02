@@ -40,6 +40,7 @@ pub fn new_code() -> String {
 
 /// What our app says to a code's maker, in a 1:1 message, after asking to
 /// join through a link carrying it. Readable as it is in Signal's apps.
+// Not translated: [`claimed_code`] reads it back, on its maker's side.
 pub fn claim_text(code: &str) -> String {
     format!("🎟️ Asking to join with your invite {code}")
 }

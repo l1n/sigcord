@@ -17,6 +17,7 @@ pub fn app_answer_text(app: &str, used: &str, answer: &str) -> String {
 }
 
 /// What asks an app's account to join: "🤖 Add to Server: link".
+// Not translated: [`parse_app_invite`] reads it back, on the app's side.
 pub fn app_invite_text(server_name: &str, url: &str) -> String {
     format!("🤖 Add to {server_name}: {url}")
 }

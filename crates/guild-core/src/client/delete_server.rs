@@ -36,13 +36,14 @@ impl Client {
     /// Asked again for a server we deleted here and haven't finished,
     /// it tries the rest again now.
     pub async fn delete_server(&self, server: &ServerId) -> CResult<bool> {
+        // Not translated: only bots have another.
         self.require_admin_backend("deleting a server")?;
         if self.deleted_server(server).is_some_and(|d| d.finishing.is_some()) {
             return self.finish_deleting(server, true).await;
         }
         let owner = self.inner.engine.lock().unwrap().manifest(server).map(|m| m.owner.clone()).ok_or(ClientError::NoServer)?;
         if owner != self.me() {
-            return Err(ClientError::Invalid("only the owner can delete the server".into()));
+            return Err(Rejection::OwnerOnly.into());
         }
         let ch = self.inner.engine.lock().unwrap().begin_deleting(server)?;
         self.emit(ch);
@@ -79,6 +80,7 @@ impl Client {
     /// left, carrying on by itself if that can't finish yet), except
     /// that no deletion is sent.
     pub async fn delete_pni_server(&self, server: &ServerId) -> CResult<bool> {
+        // Not translated: only bots have another.
         self.require_admin_backend("deleting a server")?;
         if self.deleted_server(server).is_some_and(|d| d.finishing.is_some()) {
             return self.finish_deleting(server, true).await;
@@ -88,7 +90,7 @@ impl Client {
             let m = e.manifest(server).ok_or(ClientError::NoServer)?;
             std::iter::once(m.control_group.id).chain(m.channels.iter().map(|c| c.group.id)).collect()
         };
-        let pni = self.own_pni().await.ok_or_else(|| ClientError::Invalid("Signal doesn't say what our PNI is.".into()))?;
+        let pni = self.own_pni().await.ok_or_else(|| ClientError::Invalid(word!("Signal doesn't say what our PNI is.", in "a PNI is the second id an account has on Signal; why an old server can't be deleted").into()))?;
         let all = self.inner.backend.groups().await?;
         let mut ch = vec![];
         let dropped = {
@@ -99,7 +101,7 @@ impl Client {
             e.begin_dropping_pni_server(server, &pni)
         };
         self.emit(ch);
-        self.emit(dropped.map_err(ClientError::Invalid)?);
+        self.emit(dropped.map_err(|e| ClientError::Invalid(e.into()))?);
         // On disk before anything goes out: from here, a restart carries on.
         self.save_now();
         self.finish_deleting(server, true).await
@@ -174,7 +176,7 @@ impl Client {
         }
         if !plan.settled() {
             say(match failed {
-                Some(e) => super::group_failed::group_change_words(&delete_server::emptying(&d.name), &e, true),
+                Some(e) => super::group_failed::group_change_words(&delete_server::couldnt_empty(&d.name), &e, true),
                 None => delete_server::unfinished_notice(&d.name),
             });
             return Ok(false);
@@ -182,7 +184,7 @@ impl Client {
         // Channels first, the control group last.
         for g in plan.leave.iter().chain(&plan.stuck).rev() {
             if let Err(e) = self.inner.backend.leave_group(g).await {
-                say(super::group_failed::group_change_words(&delete_server::leaving(&d.name), &e, true));
+                say(super::group_failed::group_change_words(&delete_server::couldnt_leave(&d.name), &e, true));
                 return Ok(false);
             }
         }

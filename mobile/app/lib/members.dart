@@ -31,11 +31,11 @@ class MemberPanel extends StatelessWidget {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Palette.on(context).rail))),
             child: Row(children: [
               Expanded(
-                child: Text('Members', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Palette.header)),
+                child: Text(Pure.serverWords('people')['members'] as String, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Palette.header)),
               ),
               if (canInvite)
                 IconButton(
-                  tooltip: 'Invite',
+                  tooltip: Pure.serverWords('people')['invite'] as String,
                   icon: Icon(Icons.person_add_alt_1_rounded, color: Palette.muted),
                   onPressed: () => showInvite(context, store),
                 ),
@@ -47,7 +47,7 @@ class MemberPanel extends StatelessWidget {
               for (final s in sections) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-                  child: Semantics(header: true, child: EmojiText('${(s['title'] as String).toUpperCase()} — ${(s['members'] as List).length}',
+                  child: Semantics(header: true, child: EmojiText(Pure.headed((s['title'] as String).toUpperCase(), (s['members'] as List).length),
                       store: store, ours: true,
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: Palette.muted))),
                 ),

@@ -429,7 +429,7 @@ class _StorageFilesScreenState extends State<StorageFilesScreen> {
               Text(_under(r), style: TextStyle(fontSize: 12, color: Palette.muted)),
             ]),
           ),
-          row(ctx, 'open', Icons.open_in_full_rounded, 'Open', () => viewable(a) ? viewAttachment(context, widget.store, a, msg: _message(r)) : widget.store.openAttachment(a)),
+          row(ctx, 'open', Icons.open_in_full_rounded, _words['open'] as String, () => viewable(a) ? viewAttachment(context, widget.store, a, msg: _message(r)) : widget.store.openAttachment(a)),
           row(ctx, 'goto', Icons.chat_bubble_outline_rounded, Pure.chatMediaWords['go_to'] as String, () => _goTo(r)),
           row(ctx, 'delete', Icons.delete_outline_rounded, _words['delete'] as String, () => _delete({'ids': [a['id']]}), color: Palette.danger),
         ]));

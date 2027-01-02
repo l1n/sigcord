@@ -1250,6 +1250,10 @@ impl WindowsPlatformInner {
             }
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
+            // sigcord: this window lives as long as the app. Closed from
+            // outside (`taskkill` asks every window), it was destroyed, and
+            // the main thread, which is woken through it, never ran again.
+            WM_CLOSE => Some(0),
             WM_QUERYENDSESSION => Some(1),
             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
             _ => None,

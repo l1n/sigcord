@@ -5,7 +5,7 @@
 //! the apps draw this.
 
 use crate::new_message::NewMessagePerson;
-use crate::plain_group::names_line;
+use crate::{lang, tr};
 use serde::{Deserialize, Serialize};
 
 /// Both dialogs' own words, on both apps.
@@ -38,22 +38,22 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        new_group: "New Group",
-        intro: "An ordinary Signal group. It shows up under Signal, and in everyone's Signal app.",
-        search: "Search people",
-        empty: "No one by that name in your Signal contacts.",
-        name: "Group name (required)",
-        photo: "Add photo",
-        change_photo: "Change photo",
-        remove_photo: "Remove photo",
-        create: "Create Group",
-        creating: "Creating…",
-        open_existing: "Open",
-        introduce_to: "Introduce to…",
-        message: "Message to both",
-        introduce: "Introduce",
-        introducing: "Introducing…",
-        back: "Back",
+        new_group: tr!("New Group", in "a button, and the title of what it opens: makes an ordinary Signal group"),
+        intro: tr!("An ordinary Signal group. It shows up under Signal, and in everyone's Signal app."),
+        search: tr!("Search people", in "an empty box to search in"),
+        empty: tr!("No one by that name in your Signal contacts."),
+        name: tr!("Group name (required)", in "an empty box to write in"),
+        photo: tr!("Add photo", in "a button: for a new group"),
+        change_photo: tr!("Change photo", in "a button: a new group's"),
+        remove_photo: tr!("Remove photo", in "a button: a new group's"),
+        create: tr!("Create Group", in "a button"),
+        creating: tr!("Creating…", in "on a button, while the group is being made"),
+        open_existing: tr!("Open", in "a button: opens a group you already have"),
+        introduce_to: tr!("Introduce to…", in "somebody's menu: to somebody else you know"),
+        message: tr!("Message to both", in "over a box: what two people you introduce to each other will read"),
+        introduce: tr!("Introduce", in "a button: introduces two people to each other"),
+        introducing: tr!("Introducing…", in "on a button, while two people are being introduced"),
+        back: tr!("Back", in "a button: to pick another person"),
     }
 }
 
@@ -145,6 +145,7 @@ fn first(name: &str) -> &str {
 
 /// The group's name and the message to start from, for two people by the
 /// names others may see: by first name, unless they share it.
+// Not translated: both are for two other people, whatever they read.
 pub fn introduction(a: Option<&str>, b: Option<&str>) -> (String, String) {
     let (Some(a), Some(b)) = (a, b) else {
         return ("Introduction".into(), "You two should meet!".into());
@@ -158,13 +159,13 @@ pub fn introduction(a: Option<&str>, b: Option<&str>) -> (String, String) {
 /// What Introduce says before it's confirmed. The profiles: a Signal
 /// group's members hold each other's profile keys.
 pub fn introduce_note() -> &'static str {
-    "This makes a Signal group with the three of you and posts your message there. They'll see each other's Signal name and photo, and can message each other from there."
+    tr!("This makes a Signal group with the three of you and posts your message there. They'll see each other's Signal name and photo, and can message each other from there.")
 }
 
 pub fn introduce_title(a: &str, b: Option<&str>) -> String {
     match b {
-        Some(b) => format!("Introduce {a} to {b}"),
-        None => format!("Introduce {a} to…"),
+        Some(b) => tr!("Introduce {name} to {other}", in "a title: two people, to each other", name = a, other = b),
+        None => tr!("Introduce {name} to…", in "a title, while the other person is being picked", name = a),
     }
 }
 
@@ -174,15 +175,15 @@ pub fn introduce_title(a: &str, b: Option<&str>) -> String {
 pub fn made_notice(invited: &[String], left_out: &[String], posted: bool) -> Option<String> {
     let mut out = vec![];
     if !invited.is_empty() {
-        out.push(format!("{} couldn't be added directly, so Signal invited them instead. They won't see any messages until they accept.", names_line(invited)));
+        out.push(tr!("{names} couldn't be added directly, so Signal invited them instead. They won't see any messages until they accept.", names = lang::list(invited)));
         if posted {
-            out.push("Your message won't be there when they do, so say hello again then.".into());
+            out.push(tr!("Your message won't be there when they do, so say hello again then.").into());
         }
     }
     if !left_out.is_empty() {
-        out.push(format!("{} couldn't be added. Try again from the group's {}.", names_line(left_out), crate::plain_group::INVITE_PEOPLE));
+        out.push(tr!("{names} couldn't be added. Try again from the group's {button}.", names = lang::list(left_out), button = crate::plain_group::INVITE_PEOPLE));
     }
-    (!out.is_empty()).then(|| out.join(" "))
+    (!out.is_empty()).then(|| lang::sentences(out))
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::WindowExt as _;
 use guild_core::ChannelId;
+use guild_core::server_words::follows as words;
 
 /// Where a follow can go: server, channel, "Server #channel".
 type Target = (ServerId, ChannelId, String);
@@ -38,8 +39,8 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|st| st.bg(t::hover_strong()).text_color(t::text_strong()))
                 .child(tw::icon("rss", px(14.)).text_color(t::muted()))
-                .child("Follow")
-                .says_tip("Pass this channel's posts on to a channel in another server")
+                .child(words::WORDS.follow.text())
+                .says_tip(words::WORDS.follow_tip.text())
                 .on_click(cx.listener(move |this, _, w, cx| this.open_follow(g, name.clone(), targets.clone(), w, cx)))
                 .into_any_element(),
         )
@@ -51,13 +52,13 @@ impl GuildApp {
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (p2, app2) = (picker.clone(), app.clone());
-            let ok = Button::new("follow-ok").primary().label("Follow").on_click(move |_, w, cx| {
+            let ok = Button::new("follow-ok").primary().label(words::WORDS.follow.text()).on_click(move |_, w, cx| {
                 let Some((sid, cid, _)) = p2.read(cx).targets.get(p2.read(cx).picked).cloned() else { return };
                 app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.follow_into(&source, &sid, &cid).await.map(|_| ()) }));
                 w.close_dialog(cx);
             });
-            d.title(SharedString::from(format!("Follow #{name}"))).w(px(460.)).child(picker.clone()).footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("follow-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
+            d.title(SharedString::from(words::title(&name))).w(px(460.)).child(picker.clone()).footer(
+                div().flex().justify_end().gap_2().pt_3().child(Button::new("follow-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
     }
@@ -117,11 +118,8 @@ impl Render for FollowPicker {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).words(format!(
-                "New posts in #{} show up in the channel you pick, headed by where they're from. Your app passes them on, so it does that while it's running. Only posts from now on.",
-                self.name
-            )))
-            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("POST TO"))
+            .child(div().text_sm().text_color(t::muted()).words(words::about(&self.name)))
+            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(words::WORDS.post_to.text()))
             .child(list)
     }
 }

@@ -196,7 +196,7 @@ impl GuildApp {
             div()
                 .debug_selector(|| "to-channels".into())
                 .flex_none()
-                .child(Self::icon_btn("to-channels", "arrow-left", guild_core::app_words::TO_CHANNELS, false).on_click(cx.listener(|this, _, _, cx| this.show_channels(true, cx))))
+                .child(Self::icon_btn("to-channels", "arrow-left", guild_core::app_words::TO_CHANNELS.text(), false).on_click(cx.listener(|this, _, _, cx| this.show_channels(true, cx))))
                 .into_any_element()
         })
     }

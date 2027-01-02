@@ -64,6 +64,7 @@ impl FriendMap {
     /// A location that Signal kept for this device for a day (`sent`: since
     /// when) isn't shown. All it says is that whatever they'd sent us before
     /// it is over. None: it's not one of those.
+    // Not translated: for the log.
     pub(super) fn day_late(&mut self, from: &Aci, payload: &Payload, sent: u64, now: u64) -> Option<Result<Vec<Out>, &'static str>> {
         if !matches!(payload, Payload::Loc(l) if l.m != WireMode::Frozen) || now.saturating_sub(sent) < self.timings.forget_ms {
             return None;

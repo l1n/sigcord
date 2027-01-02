@@ -9,21 +9,22 @@ use crate::auto_download::Kind as Media;
 use crate::backend::Attachment;
 use crate::ids::MessageRef;
 use crate::fmt::size_text;
-use crate::lang::Word;
-use crate::word;
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub const TITLE: Word = word!("Manage storage");
-pub const KINDS: &str = "Storage usage";
-pub const CHATS: &str = "Chats";
-pub const NOTHING: &str = "Nothing here takes any space yet";
-pub const NO_FILES: &str = "No files here";
-pub const LOADING: &str = "Calculating…";
-pub const DELETE: &str = "Delete";
-pub const DELETE_ALL: &str = "Delete All Files";
+pub const KINDS: Word = word!("Storage usage", in "a heading: what takes room on this device");
+pub const CHATS: Word = word!("Chats", in "a heading: the chats whose files take the most room");
+pub const NOTHING: Word = word!("Nothing here takes any space yet");
+pub const NO_FILES: Word = word!("No files here");
+pub const LOADING: Word = word!("Calculating…", in "while it's found out how much room everything takes");
+pub const DELETE: Word = word!("Delete", in "a button: deletes a file from this device");
+pub const OPEN: Word = word!("Open", in "a button: shows a file that's on this device");
+pub const DELETE_ALL: Word = word!("Delete All Files", in "a button: deletes the files of a list from this device");
 /// Under the list of files.
-pub const NOTE: &str = "Deleting a file removes it from this device. Its message stays.";
+pub const NOTE: Word = word!("Deleting a file removes it from this device. Its message stays.");
 
 /// How long Signal's servers keep a file: past it, one deleted here can't
 /// be downloaded again.
@@ -51,14 +52,14 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Photos => "Photos",
-            Kind::Videos => "Videos",
-            Kind::Audio => "Voice messages and audio",
-            Kind::Files => "Files",
-            Kind::Stickers => "Stickers, emoji and saved GIFs",
-            Kind::Maps => "Maps",
-            Kind::Messages => "Messages",
-            Kind::Other => "Other",
+            Kind::Photos => tr!("Photos", in "a kind of file"),
+            Kind::Videos => tr!("Videos", in "a kind of file"),
+            Kind::Audio => tr!("Voice messages and audio"),
+            Kind::Files => tr!("Files", in "a kind of file"),
+            Kind::Stickers => tr!("Stickers, emoji and saved GIFs"),
+            Kind::Maps => tr!("Maps", in "what takes room on this device"),
+            Kind::Messages => tr!("Messages", in "what takes room on this device"),
+            Kind::Other => tr!("Other", in "what takes room on this device"),
         }
     }
 
@@ -210,12 +211,12 @@ pub fn tally(found: &Found, beside: &Beside, title: impl Fn(&crate::ids::GroupId
         total: size_text(bytes),
         kinds,
         chats,
-        free: (free >= FREE_LINE).then(|| format!("{} more is free inside sigcord's own files, and goes back to this device the next time sigcord starts.", size_text(free))),
+        free: (free >= FREE_LINE).then(|| tr!("{size} more is free inside sigcord's own files, and goes back to this device the next time sigcord starts.", size = size_text(free))),
     }
 }
 
 fn files(n: usize) -> String {
-    if n == 1 { "1 file".into() } else { format!("{n} files") }
+    tr_n!(n, "1 file", "{n} files")
 }
 
 /// Which files a list has.
@@ -272,14 +273,14 @@ pub struct FileRow {
 pub fn file_name(f: &Attachment) -> String {
     match f.file_name.as_deref().filter(|n| !n.trim().is_empty()) {
         Some(n) => n.into(),
-        None if f.gif => "GIF".into(),
+        None if f.gif => tr!("GIF", in "what a file without a name is called").into(),
         None => crate::file_types::plain_name(&f.content_type),
     }
 }
 
 /// "34 files · 1.2 GB".
 pub fn files_line(n: usize, bytes: u64) -> String {
-    format!("{} · {}", files(n), size_text(bytes))
+    lang::facts([files(n), size_text(bytes)])
 }
 
 /// The question before `gone` leave this device: whether each can be had
@@ -291,46 +292,39 @@ pub fn delete_confirm(gone: &[&StoredFile], now: u64) -> Confirm {
     let limit = SERVER_DAYS * 86_400_000;
     let old = gone.iter().filter(|f| !f.kept && now.saturating_sub(f.of.sent_at) > limit).count();
     let mut body = vec![if one {
-        "It goes from this device only: its message stays, and everyone else keeps theirs.".to_string()
+        tr!("It goes from this device only: its message stays, and everyone else keeps theirs.").to_string()
     } else {
-        "They go from this device only: their messages stay, and everyone else keeps theirs.".to_string()
+        tr!("They go from this device only: their messages stay, and everyone else keeps theirs.").to_string()
     }];
-    let some = |k: usize, one_: &str, all: String, part: String| match () {
-        _ if one => one_.to_string(),
-        _ if k == n => all,
-        _ => part,
-    };
     if kept > 0 {
-        body.push(some(
-            kept,
-            "It came with a Signal backup, so it can't be downloaded again.",
-            "They came with a Signal backup, so they can't be downloaded again.".into(),
-            format!("{kept} of them came with a Signal backup, and can't be downloaded again."),
-        ));
+        body.push(match () {
+            _ if one => tr!("It came with a Signal backup, so it can't be downloaded again.").into(),
+            _ if kept == n => tr!("They came with a Signal backup, so they can't be downloaded again.").into(),
+            _ => tr_n!(kept, "1 of them came with a Signal backup, and can't be downloaded again.", "{kept} of them came with a Signal backup, and can't be downloaded again."),
+        });
     }
     if old > 0 {
-        body.push(some(
-            old,
-            &format!("Signal's servers keep a file for about {SERVER_DAYS} days, and it's older than that, so it can't be downloaded again."),
-            format!("Signal's servers keep a file for about {SERVER_DAYS} days, and they're older than that, so they can't be downloaded again."),
-            format!("Signal's servers keep a file for about {SERVER_DAYS} days: {old} of them {} older than that, and can't be downloaded again.", if old == 1 { "is" } else { "are" }),
-        ));
+        body.push(match () {
+            _ if one => tr_n!(days = SERVER_DAYS, "Signal's servers keep a file for about {days} days, and it's older than that, so it can't be downloaded again."),
+            _ if old == n => tr_n!(days = SERVER_DAYS, "Signal's servers keep a file for about {days} days, and they're older than that, so they can't be downloaded again."),
+            _ => tr_n!(
+                old,
+                "Signal's servers keep a file for about {days} days: 1 of them is older than that, and can't be downloaded again.",
+                "Signal's servers keep a file for about {days} days: {old} of them are older than that, and can't be downloaded again.",
+                days = SERVER_DAYS
+            ),
+        });
     } else if kept < n {
-        body.push(format!(
-            "You can download {} again until {} about {SERVER_DAYS} days old, when Signal's servers delete {}.",
-            match () {
-                _ if one => "it",
-                _ if kept > 0 => "the others",
-                _ => "them",
-            },
-            if one { "it's" } else { "they're" },
-            if one { "it" } else { "them" }
-        ));
+        body.push(match () {
+            _ if one => tr_n!(days = SERVER_DAYS, "You can download it again until it's about {days} days old, when Signal's servers delete it."),
+            _ if kept > 0 => tr_n!(days = SERVER_DAYS, "You can download the others again until they're about {days} days old, when Signal's servers delete them."),
+            _ => tr_n!(days = SERVER_DAYS, "You can download them again until they're about {days} days old, when Signal's servers delete them."),
+        });
     }
     Confirm {
-        title: if one { "Delete this file?".into() } else { format!("Delete {n} files?") },
-        body: body.join(" "),
-        action: DELETE.into(),
+        title: tr_n!(n, "Delete this file?", "Delete {n} files?"),
+        body: lang::sentences(body),
+        action: DELETE.text().into(),
         danger: true,
         reason: None,
     }
@@ -345,13 +339,14 @@ pub struct Words {
     pub nothing: &'static str,
     pub no_files: &'static str,
     pub loading: &'static str,
+    pub open: &'static str,
     pub delete: &'static str,
     pub delete_all: &'static str,
     pub note: &'static str,
 }
 
 pub fn words() -> Words {
-    Words { title: TITLE, kinds: KINDS, chats: CHATS, nothing: NOTHING, no_files: NO_FILES, loading: LOADING, delete: DELETE, delete_all: DELETE_ALL, note: NOTE }
+    Words { title: TITLE, kinds: KINDS.text(), chats: CHATS.text(), nothing: NOTHING.text(), no_files: NO_FILES.text(), loading: LOADING.text(), open: OPEN.text(), delete: DELETE.text(), delete_all: DELETE_ALL.text(), note: NOTE.text() }
 }
 
 #[cfg(test)]

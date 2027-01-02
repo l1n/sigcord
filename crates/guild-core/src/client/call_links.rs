@@ -87,7 +87,7 @@ pub struct InfoIn {
 
 impl InfoIn {
     fn info(self) -> Result<CallLinkInfo, String> {
-        let key = LinkKey::parse(&self.link).ok_or(NOT_A_LINK)?;
+        let key = LinkKey::parse(&self.link).ok_or(NOT_A_LINK.text())?;
         Ok(CallLinkInfo { room: key.room(), link: key.link(), name: self.name, approval: self.approval, revoked: self.revoked, expires_at: self.expires_at })
     }
 }
@@ -105,6 +105,11 @@ impl LinkAnswer {
     fn read(self) -> Result<CallLinkInfo, LinkFail> {
         self.change()?.ok_or(LinkFail::Status(404))
     }
+}
+
+/// What a link's window says when something here failed.
+fn words(e: ClientError) -> String {
+    e.user_text(now_ms())
 }
 
 impl Client {
@@ -142,7 +147,7 @@ impl Client {
     /// build that kept no list) joins the list.
     pub fn link_read(&self, link: &str, answer: Result<CallLinkInfo, LinkFail>) -> Result<LinkView, String> {
         let now = now_ms();
-        let room = LinkKey::parse(link).ok_or(NOT_A_LINK)?.room();
+        let room = LinkKey::parse(link).ok_or(NOT_A_LINK.text())?.room();
         let view = self
             .change_kept(&room, |l, key| {
                 match &answer {
@@ -173,7 +178,7 @@ impl Client {
                 }
                 l.as_ref().filter(|l| l.deleted_at.is_none()).map(|l| LinkView::ours(room, l, key.is_some(), now))
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(words)?;
         if view.is_some() {
             self.emit(vec![Change::CallLinks]);
         }
@@ -212,9 +217,9 @@ impl Client {
     /// Whether `change` may be made to the link whose room this is, and
     /// what to ask the call server (none: it's that way already).
     pub fn link_start(&self, room: &GroupId, change: &LinkChange) -> Result<Option<LinkJob>, String> {
-        let kept = self.kept_links().map_err(|e| e.to_string())?.into_iter().find(|(r, l)| r == room && l.deleted_at.is_none());
-        let passkey = self.link_passkey(room).map_err(|e| e.to_string())?;
-        let (Some((_, l)), Some(passkey)) = (kept, passkey) else { return Err(NOT_NOW.into()) };
+        let kept = self.kept_links().map_err(words)?.into_iter().find(|(r, l)| r == room && l.deleted_at.is_none());
+        let passkey = self.link_passkey(room).map_err(words)?;
+        let (Some((_, l)), Some(passkey)) = (kept, passkey) else { return Err(NOT_NOW.text().into()) };
         let v = LinkView::ours(*room, &l, true, now_ms());
         let (may, change) = match change {
             LinkChange::Rename { name } => (v.can_change, LinkChange::Rename { name: clean_name(name) }),
@@ -222,7 +227,7 @@ impl Client {
             LinkChange::Delete => (v.can_delete, LinkChange::Delete),
         };
         if !may {
-            return Err(NOT_NOW.into());
+            return Err(NOT_NOW.text().into());
         }
         let same = match &change {
             LinkChange::Rename { name } => *name == l.name,
@@ -254,14 +259,14 @@ impl Client {
                         k.untold = true;
                         Ok(true)
                     }
-                    (Ok(None), _) => Err(LinkFail::Other(NOT_NOW.into()).change_words(change)),
+                    (Ok(None), _) => Err(LinkFail::Other(NOT_NOW.text().into()).change_words(change)),
                     (Err(f), _) => {
                         k.gone |= *f == LinkFail::Status(404);
                         Err(f.change_words(change))
                     }
                 }
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(words)?;
         self.emit(vec![Change::CallLinks]);
         if out? {
             self.tell_links();
@@ -286,7 +291,7 @@ impl Client {
             }
             Ok(())
         })
-        .map_err(|e| e.to_string())??;
+        .map_err(words)??;
         self.emit(vec![Change::CallLinks]);
         Ok(())
     }
@@ -385,7 +390,6 @@ impl Client {
 
     /// Answer a phone's ask.
     pub fn link_ask(&self, ask: LinkAsk) -> Result<Value, String> {
-        let words = |e: ClientError| e.to_string();
         Ok(match ask {
             LinkAsk::List => json!(self.call_links().map_err(words)?),
             LinkAsk::ToRead => json!(self.links_to_read().map_err(words)?),
@@ -424,7 +428,7 @@ impl Client {
             return s.change_call_link(room, f).map_err(|e| ClientError::Io(e.to_string()));
         }
         if self.inner.opts.data_dir.is_some() {
-            return Err(ClientError::Io("the message store isn't open".into()));
+            return Err(ClientError::Io(tr!("the message store isn't open", in "the file messages are kept in on this device").into()));
         }
         let (mut links, mut keys) = (self.inner.call_links.lock().unwrap(), self.inner.link_passkeys.lock().unwrap());
         let (mut link, mut key) = (links.remove(room), keys.remove(room));

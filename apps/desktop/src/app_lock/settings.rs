@@ -71,7 +71,7 @@ fn when(rows: LockRows) -> Div {
         .child(div().text_color(t::text_strong()).words(rows.after_title))
         .child(div().text_sm().text_color(t::muted()).words(rows.after_note))
         .child(picks)
-        .child(div().pt_3().flex().debug_selector(|| "app-lock-now".into()).child(Button::new("app-lock-now").small().label(LOCK_NOW).on_click(|_, _, cx| lock_now(cx))))
+        .child(div().pt_3().flex().debug_selector(|| "app-lock-now".into()).child(Button::new("app-lock-now").small().label(LOCK_NOW.text()).on_click(|_, _, cx| lock_now(cx))))
 }
 
 /// The section; nothing in the tests that have no lock.

@@ -28,7 +28,7 @@ Color get linkColor => Palette.link;
 Future<void> openLink(GuildStore store, String url) async {
   // A Signal call link: join it here.
   if (Pure.parseCallLink(url) != null) return store.offerCallLink(url);
-  if (!await NativeFiles.openUrl(url)) store.showNotice('Couldn’t open $url');
+  if (!await NativeFiles.openUrl(url)) store.showNotice(Pure.chatLine('not_opened', {'link': url}));
 }
 
 /// A message's spans (or, for old messages, its plain segments).
@@ -187,7 +187,7 @@ class _MessageTextState extends State<MessageText> {
           final alone = mention != null || link != null || group != null || st['monospace'] == true;
           String said(String part) => alone ? apart(part) : part;
           if (hidden) {
-            add(text, (t) => TextSpan(text: said(t), style: style, recognizer: _tap(reveal), semanticsLabel: 'Spoiler, tap to reveal'));
+            add(text, (t) => TextSpan(text: said(t), style: style, recognizer: _tap(reveal), semanticsLabel: Pure.chat('message', 'spoiler')));
           } else if (mention != null) {
             final on = widget.onMention;
             add(text, (t) => TextSpan(text: said(t), style: style, recognizer: on == null ? null : _tap(() => on(mention))));
@@ -210,7 +210,7 @@ class _MessageTextState extends State<MessageText> {
           }
       }
     }
-    if (widget.edited) lines.last.add(TextSpan(text: ' ${apart('(edited)')}', style: TextStyle(fontSize: 11, color: Palette.muted)));
+    if (widget.edited) lines.last.add(TextSpan(text: ' ${apart(Pure.chat('message', 'edited'))}', style: TextStyle(fontSize: 11, color: Palette.muted)));
     Widget text(List<InlineSpan> spans, TextDirection? direction) => Text.rich(
           TextSpan(children: spans),
           textDirection: direction,

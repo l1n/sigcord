@@ -72,8 +72,11 @@ fn is_tests(path: &str) -> bool {
         || name == "fake.rs"
 }
 
+/// The checkout it runs in. Not the one it was built in (`env!`): a worktree's
+/// clone of it was built in main, and would count main's files and write
+/// main's list.
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the checkout")
+    Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("./dev words, or cargo")).join("../..").canonicalize().expect("the checkout")
 }
 
 /// Every source file with words, by its path from the root.

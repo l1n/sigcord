@@ -1,5 +1,5 @@
 {
- "about": "Names for what shows only a picture (a rail icon, the shut tray, the voice message button), and what a screen reader offers where others swipe, hold or tap twice. {} is where an app puts a name.",
+ "about": "Names for what shows only a picture (a rail icon, the shut tray, the voice message button), and what a screen reader offers where others swipe, hold or tap twice.",
  "core": "guild_core::spoken::words",
  "pure": "spoken_words",
  "dart": null,
@@ -18,13 +18,8 @@
     "move_up": "Move Up",
     "move_down": "Move Down",
     "cancel_reply": "Cancel the reply",
-    "react_with": "React with {}",
-    "take_back": "Take back {}",
     "go_to_quoted": "Go to the message replied to",
     "show_spoilers": "Show spoilers",
-    "open_link": "Open the link to {}",
-    "profile_of": "Profile of {}",
-    "about_emoji": "About the {}",
     "show_picture": "Show the picture",
     "record": "Record a voice message",
     "record_hint": "start recording",
@@ -33,8 +28,6 @@
     "recording": "Recording a voice message",
     "set_status_emoji": "Status emoji",
     "follow": "Follow",
-    "remove": "Remove {}",
-    "background": "Background {}",
     "picture": "Picture"
    }
   }

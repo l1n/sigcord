@@ -55,7 +55,7 @@ impl Client {
     /// (chat_style/photo.rs), for a screen of so many pixels.
     pub async fn set_wallpaper_photo(&self, place: &Place, bytes: Vec<u8>, screen: (u32, u32)) -> CResult<()> {
         let made = tokio::task::spawn_blocking(move || photo::make(&bytes, screen)).await;
-        let (copies, about) = made.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| ClientError::Invalid(e.to_string()))?;
+        let (copies, about) = made.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| ClientError::said(|| e.to_string()))?;
         let changes = self.inner.engine.lock().unwrap().set_wallpaper_photo(place, copies, about, false);
         self.emit(changes);
         Ok(())
@@ -70,7 +70,7 @@ impl Client {
             _ => std::fs::read(&path).map(Some),
         });
         let bytes = read.await.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| ClientError::Io(e.to_string()))?;
-        let bytes = bytes.ok_or_else(|| ClientError::Invalid(crate::my_profile::ProfileError::PhotoTooBig.to_string()))?;
+        let bytes = bytes.ok_or_else(|| ClientError::said(|| crate::my_profile::ProfileError::PhotoTooBig.to_string()))?;
         self.set_wallpaper_photo(place, bytes, screen).await
     }
 

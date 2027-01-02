@@ -86,6 +86,11 @@ thread_local! {
     static FAIL: Cell<bool> = const { Cell::new(false) };
     /// As on Android, whose apps may not give a file a second name.
     static NO_LINKS: Cell<bool> = const { Cell::new(false) };
+    /// Not a byte left.
+    static NO_ROOM: Cell<bool> = const { Cell::new(false) };
+}
+pub(super) fn room_left() -> io::Result<()> {
+    if NO_ROOM.get() { Err(io::ErrorKind::StorageFull.into()) } else { Ok(()) }
 }
 pub(super) fn no_links() -> bool {
     NO_LINKS.get()
@@ -428,6 +433,48 @@ fn a_full_disk_changes_nothing() {
     assert!(matches!(o.state, State::Failed(_)) && !o.vault.encrypts());
     assert_eq!(holds(&p, &o.vault), was);
     assert!(!t.0.join("store.db.sigcord-sealing").exists());
+}
+
+/// With nothing left at all SQLite can't open what's there, and says only
+/// "disk I/O error": said here instead, and open again once there's room.
+#[test]
+fn no_room_at_all_is_said_before_a_database_fails() {
+    for plain in [true, false] {
+        let t = Tmp::new();
+        let p = account(&t.0, true);
+        let keys = Keys::default();
+        after_with(true, Ran::Minute, &p, &keys, "1");
+        if !plain {
+            open_as(true, &start(&p, &keys), "b", &|_, _| {}).unwrap();
+        }
+        let was = all_files(&t.0);
+        NO_ROOM.set(true);
+        let e = open_as(true, &start(&p, &keys), "c", &|_, _| {}).unwrap_err();
+        assert_eq!(e, Stopped::new(Trouble::Full));
+        assert_eq!(all_files(&t.0), was);
+        assert!(is_full("error returned from database: (code: 4618) disk I/O error", Some(&t.0)));
+        NO_ROOM.set(false);
+        assert!(open_as(true, &start(&p, &keys), "c", &|_, _| {}).unwrap().vault.encrypts());
+        assert!(!is_full("error returned from database: (code: 4618) disk I/O error", Some(&t.0)), "something else, then");
+        assert_eq!(all_files(&t.0).iter().filter(|f| f.ends_with(".sigcord-room")).count(), 0);
+    }
+    let t = Tmp::new();
+    NO_ROOM.set(true);
+    let p = Place { db: t.0.join("signal/presage.db"), data: t.0.join("signal/guild") };
+    assert_eq!(open_as(true, &start(&p, &Keys::default()), "a", &|_, _| {}).unwrap_err(), Stopped { fresh: true, ..Stopped::new(Trouble::Full) });
+    NO_ROOM.set(false);
+}
+
+/// By its own words alone.
+#[test]
+fn what_says_the_storage_is_full() {
+    let os = io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 });
+    assert_eq!(os.kind(), io::ErrorKind::StorageFull);
+    assert!(is_full(&os.to_string(), None));
+    assert!(is_full("error returned from database: (code: 13) database or disk is full", None));
+    for other in ["error returned from database: (code: 4618) disk I/O error", "(code: 14) unable to open database file", "No such file or directory (os error 2)", "(os error 280)"] {
+        assert!(!is_full(other, None), "{other}");
+    }
 }
 
 #[test]

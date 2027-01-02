@@ -12,7 +12,10 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::admin_view::InviteCandidate;
 use guild_core::backend::WhoMay;
 use guild_core::plain_group::{self as plain, GroupMemberView, Permission, PlainGroupView};
+use guild_core::spoken::{does, Does};
 use std::rc::Rc;
+use crate::outcome;
+use guild_core::chat_pages::group::{self, WORDS as W};
 
 /// A row of the chat's right-click menu.
 fn menu_item(id: &'static str, label: &'static str) -> Stateful<Div> {
@@ -61,7 +64,7 @@ impl GuildApp {
         if v.powers.add {
             let g = group.to_string();
             out.push(
-                menu_item("chan-menu-group-invite", plain::INVITE_PEOPLE)
+                menu_item("chan-menu-group-invite", plain::INVITE_PEOPLE.text())
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.chan_menu = None;
                         this.open_add_people(g.clone(), w, cx);
@@ -72,7 +75,7 @@ impl GuildApp {
         if v.link.on && !v.link.url.is_empty() {
             let g = group.to_string();
             out.push(
-                menu_item("chan-menu-group-link", plain::COPY_GROUP_LINK)
+                menu_item("chan-menu-group-link", plain::COPY_GROUP_LINK.text())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.chan_menu = None;
                         this.copy_group_link(&g, cx);
@@ -82,7 +85,7 @@ impl GuildApp {
         }
         let g = group.to_string();
         out.push(
-            menu_item("chan-menu-group-settings", plain::GROUP_SETTINGS)
+            menu_item("chan-menu-group-settings", plain::GROUP_SETTINGS.text())
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.chan_menu = None;
                     this.open_group_settings(g.clone(), w, cx);
@@ -99,13 +102,13 @@ impl GuildApp {
         let mut out = vec![];
         if v.powers.add {
             let g = ch.group.clone();
-            out.push(header_button("group-invite-btn", "user-plus", plain::INVITE_PEOPLE).on_click(cx.listener(move |this, _, w, cx| {
+            out.push(header_button("group-invite-btn", "user-plus", plain::INVITE_PEOPLE.text()).on_click(cx.listener(move |this, _, w, cx| {
                 this.open_add_people(g.clone(), w, cx);
             }))
             .into_any_element());
         }
         let g = ch.group.clone();
-        out.push(header_button("group-settings-btn", "settings", plain::GROUP_SETTINGS).on_click(cx.listener(move |this, _, w, cx| {
+        out.push(header_button("group-settings-btn", "settings", plain::GROUP_SETTINGS.text()).on_click(cx.listener(move |this, _, w, cx| {
             this.open_group_settings(g.clone(), w, cx);
         }))
         .into_any_element());
@@ -116,7 +119,7 @@ impl GuildApp {
         match group_id(group).map_err(|e| e.to_string()).and_then(|g| self.client.group_link(&g).map_err(|e| moderation::error_text(&e))) {
             Ok(url) => {
                 crate::copied::copy(url, crate::copied::What::Link, cx);
-                self.notify_error("Group link copied.", cx);
+                self.notify_error(W.link_copied.text(), cx);
             }
             Err(e) => self.notify_error(e, cx),
         }
@@ -125,16 +128,16 @@ impl GuildApp {
     pub(super) fn open_group_settings(&mut self, group: String, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<GroupSettings>> {
         let v = self.plain_view(&group)?;
         let (app, client, rt) = (cx.entity(), self.client.clone(), self.rt.clone());
-        let name = forms::input(window, cx, "Group name (required)", &v.title);
-        let about = forms::lines(window, cx, "Description", &v.description, (2, 5));
+        let name = forms::input(window, cx, W.name.text(), &v.title);
+        let about = forms::lines(window, cx, W.description.text(), &v.description, (2, 5));
         let settings = cx.new(|cx| {
             let sub = cx.observe(&app, |_, _, cx| cx.notify());
             GroupSettings { app: app.clone(), client: client.clone(), rt: rt.clone(), group: group.clone(), name, about, photo: None, photo_key: None, said: None, busy: 0, _sub: sub }
         });
         let s2 = settings.clone();
         window.open_dialog(cx, move |d, _, _| {
-            d.title(plain::GROUP_SETTINGS).w(px(520.)).child(s2.clone()).footer(
-                div().flex().justify_end().pt_3().child(Button::new("group-settings-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+            d.title(plain::GROUP_SETTINGS.text()).w(px(520.)).child(s2.clone()).footer(
+                div().flex().justify_end().pt_3().child(Button::new("group-settings-done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
         Some(settings)
@@ -143,7 +146,7 @@ impl GuildApp {
     pub(super) fn open_add_people(&mut self, group: String, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<AddPeople>> {
         let v = self.plain_view(&group)?;
         let (client, rt) = (self.client.clone(), self.rt.clone());
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search contacts"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(W.search.text()));
         let form = cx.new(|cx| {
             let sub = cx.subscribe(&search, |f: &mut AddPeople, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -155,10 +158,10 @@ impl GuildApp {
             f
         });
         let f2 = form.clone();
-        let title = format!("Add people to {}", if v.title.is_empty() { "the group" } else { &v.title });
+        let title = group::add_title(&v.title);
         window.open_dialog(cx, move |d, _, _| {
             d.title(SharedString::from(title.clone())).w(px(460.)).child(f2.clone()).footer(
-                div().flex().justify_end().pt_3().child(Button::new("add-people-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+                div().flex().justify_end().pt_3().child(Button::new("add-people-done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
         Some(form)
@@ -223,10 +226,9 @@ impl GroupSettings {
             let res = h.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy -= 1;
-                s.said = match res {
-                    Ok(Ok(notice)) => notice.map(|n| (n, false)),
-                    Ok(Err(e)) => Some((moderation::error_text(&e), true)),
-                    Err(e) => Some((e.to_string(), true)),
+                s.said = match outcome::of(res) {
+                    Ok(notice) => notice.map(|n| (n, false)),
+                    Err(why) => Some((why, true)),
                 };
                 cx.notify();
             });
@@ -274,7 +276,7 @@ impl GroupSettings {
     }
 
     fn pick_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose a group photo".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(W.choose_photo.text().into()) }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -325,7 +327,7 @@ impl GroupSettings {
 impl Render for GroupSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(v) = self.gid().and_then(|g| self.client.plain_group(&g).ok()) else {
-            return div().text_color(t::muted()).words("You're no longer in this group.").into_any_element();
+            return div().text_color(t::muted()).words(W.gone.text()).into_any_element();
         };
         self.load_photo(&v.photo, cx);
         let me = cx.entity();
@@ -343,15 +345,15 @@ impl Render for GroupSettings {
                     div()
                         .flex()
                         .gap_2()
-                        .child(Button::new("group-save-details").small().primary().label("Save").on_click(move |_, _, cx| {
+                        .child(Button::new("group-save-details").small().primary().label(guild_core::button_words::SAVE.text()).on_click(move |_, _, cx| {
                             m1.update(cx, |s, cx| {
                                 let (name, about) = (forms::value(&s.name, cx), s.about.read(cx).value().trim().to_string());
                                 s.act(cx, move |c, g| async move { c.edit_group_details(&g, Some(&name), Some(&about)).await.map(|_| None) });
                             })
                         }))
-                        .child(Button::new("group-photo").small().ghost().label("Change photo").on_click(move |_, w, cx| m2.update(cx, |s, cx| s.pick_photo(w, cx))))
+                        .child(Button::new("group-photo").small().ghost().label(W.change_photo.text()).on_click(move |_, w, cx| m2.update(cx, |s, cx| s.pick_photo(w, cx))))
                         .when(!v.photo.is_empty(), |d| {
-                            d.child(Button::new("group-photo-remove").small().ghost().label("Remove photo").on_click(move |_, _, cx| {
+                            d.child(Button::new("group-photo-remove").small().ghost().label(W.remove_photo.text()).on_click(move |_, _, cx| {
                                 m3.update(cx, |s, cx| s.act(cx, |c, g| async move { c.set_group_photo(&g, None).await.map(|_| None) }))
                             }))
                         }),
@@ -360,7 +362,7 @@ impl Render for GroupSettings {
             fields = fields
                 .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&v.title, px(20.)))
                 .when(!v.description.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).words(v.description.clone())))
-                .child(div().text_xs().text_color(t::faint()).words("Only admins can change this group's name, description or photo."));
+                .child(div().text_xs().text_color(t::faint()).words(plain::DETAILS_BY_ADMINS.text()));
         }
         details = details.child(fields);
 
@@ -369,10 +371,10 @@ impl Render for GroupSettings {
         for (i, m) in v.members.iter().enumerate() {
             let mut chips = vec![];
             if m.me {
-                chips.push("You");
+                chips.push(W.you.text());
             }
             if m.admin {
-                chips.push("Admin");
+                chips.push(W.admin.text());
             }
             let mut buttons = vec![];
             if m.can_make_admin {
@@ -381,7 +383,7 @@ impl Render for GroupSettings {
                     Button::new(("group-make-admin", i))
                         .small()
                         .ghost()
-                        .label("Make admin")
+                        .label(W.make_admin.text())
                         .on_click(move |_, _, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.act(cx, move |c, g| async move { c.set_group_admin(&g, &who, true).await.map(|_| None) }))
@@ -395,8 +397,8 @@ impl Render for GroupSettings {
                     Button::new(("group-remove-admin", i))
                         .small()
                         .ghost()
-                        .label("Remove as admin")
-                        .accessibility_label(says::of("Remove as admin", &m.name))
+                        .label(W.remove_admin.text())
+                        .accessibility_label(does(Does::RemoveAdmin, &m.name))
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -413,8 +415,8 @@ impl Render for GroupSettings {
                     Button::new(("group-remove", i))
                         .small()
                         .danger()
-                        .label("Remove")
-                        .accessibility_label(says::of("Remove", &m.name))
+                        .label(W.remove.text())
+                        .accessibility_label(does(Does::RemoveMember, &m.name))
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -436,7 +438,7 @@ impl Render for GroupSettings {
                     Button::new(("group-uninvite", i))
                         .small()
                         .ghost()
-                        .label("Cancel invite")
+                        .label(W.cancel_invite.text())
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -447,7 +449,7 @@ impl Render for GroupSettings {
                         .into_any_element(),
                 );
             }
-            people = people.child(self.person_row(base + i, m, vec!["Invited"], buttons, cx));
+            people = people.child(self.person_row(base + i, m, vec![W.invited.text()], buttons, cx));
         }
         let mut requests = div().flex().flex_col();
         for (i, m) in v.requesting.iter().enumerate() {
@@ -461,7 +463,7 @@ impl Render for GroupSettings {
                 })
                 .into_any_element()
             };
-            let buttons = vec![answer(true, ("group-approve", i), "Approve"), answer(false, ("group-deny", i), "Deny")];
+            let buttons = vec![answer(true, ("group-approve", i), W.approve.text()), answer(false, ("group-deny", i), W.deny.text())];
             requests = requests.child(self.person_row(base + v.invited.len() + i, m, vec![], buttons, cx));
         }
 
@@ -471,15 +473,16 @@ impl Render for GroupSettings {
         if l.can_change {
             let (m1, m2) = (me.clone(), me.clone());
             let on = l.on;
-            link = link.child(Checkbox::new("group-link-on").label("Share a link that adds people to this group").checked(on).on_click(move |v, _, cx| {
+            link = link.child(Checkbox::new("group-link-on").label(W.share_link.text()).checked(on).on_click(move |v, _, cx| {
                 let v = *v;
                 m1.update(cx, |s, cx| s.act(cx, move |c, g| async move { c.set_group_link(&g, v).await.map(|_| None) }))
             }));
             if on {
-                link = link.child(Checkbox::new("group-link-approval").label("Approve new members (an admin lets them in)").checked(l.approval).on_click(move |v, _, cx| {
+                link = link.child(Checkbox::new("group-link-approval").label(W.approve_new.text()).checked(l.approval).on_click(move |v, _, cx| {
                     let v = *v;
                     m2.update(cx, |s, cx| s.act(cx, move |c, g| async move { c.set_group_link_approval(&g, v).await.map(|_| None) }))
-                }));
+                }))
+                .child(div().pl_6().text_xs().text_color(t::faint()).words(W.approve_new_note.text()));
             }
         }
         if l.on && !l.url.is_empty() {
@@ -490,11 +493,11 @@ impl Render for GroupSettings {
                     .items_center()
                     .gap_2()
                     .child(div().id("group-link-url").flex_1().min_w(px(0.)).px_2().py_1().rounded(px(4.)).bg(t::chat()).text_xs().text_color(t::text()).truncate().words(url.clone()))
-                    .child(Button::new("group-link-copy").small().ghost().label("Copy").on_click(move |_, _, cx| {
+                    .child(Button::new("group-link-copy").small().ghost().label(W.copy.text()).on_click(move |_, _, cx| {
                         crate::copied::copy(url.clone(), crate::copied::What::Link, cx);
                     }))
                     .when(l.can_change, |d| {
-                        d.child(Button::new("group-link-reset").small().ghost().label("Reset link").on_click(move |_, w, cx| {
+                        d.child(Button::new("group-link-reset").small().ghost().label(W.reset_link.text()).on_click(move |_, w, cx| {
                             m3.update(cx, |s, cx| s.ask_then(reset.clone(), w, cx, |c, g| async move { c.reset_group_link(&g).await.map(|_| None) }))
                         }))
                     }),
@@ -536,13 +539,13 @@ impl Render for GroupSettings {
             .flex()
             .flex_col()
             .gap_1()
-            .child(Button::new("group-leave").small().danger().label("Leave group").disabled(blocked).on_click(move |_, w, cx| {
+            .child(Button::new("group-leave").small().danger().label(W.leave.text()).disabled(blocked).on_click(move |_, w, cx| {
                 let app = me.read(cx).app.clone();
                 let g = me.read(cx).group.clone();
                 forms::confirm_asked(w, cx, leave_q.clone(), None, move |w, cx| {
                     let g = g.clone();
                     w.close_all_dialogs(cx);
-                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.leave_plain_group(&group_id(&g).map_err(|e| guild_core::ClientError::Invalid(e.to_string()))?).await }));
+                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.leave_plain_group(&group_id(&g).map_err(|e| guild_core::ClientError::Invalid(e.to_string().into()))?).await }));
                 })
             }))
             .when(blocked, |d| d.child(div().text_xs().text_color(t::faint()).words(v.leave_first.clone())));
@@ -558,19 +561,19 @@ impl Render for GroupSettings {
             .when_some(self.said.clone(), |d, (text, bad)| {
                 d.child(div().px_3().py_2().rounded(px(6.)).bg(if bad { t::danger_tint() } else { t::chip_me() }).text_xs().text_color(t::text_strong()).words(text))
             })
-            .when(self.busy > 0, |d| d.child(div().text_xs().text_color(t::faint()).words("Saving…")))
+            .when(self.busy > 0, |d| d.child(div().text_xs().text_color(t::faint()).words(W.saving.text())))
             .child(details)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(forms::label("MEMBERS"))
+                    .child(forms::label(W.members.text()))
                     .child(div().pl_2().pt_1().text_xs().text_color(t::faint()).words(v.member_line.clone()))
                     .child(div().flex_1())
                     .when(p.add, |d| {
                         let app = self.app.clone();
                         let g = self.group.clone();
-                        d.child(Button::new("group-add-people").small().ghost().label("Add people").on_click(move |_, w, cx| {
+                        d.child(Button::new("group-add-people").small().ghost().label(W.add_people.text()).on_click(move |_, w, cx| {
                             let g = g.clone();
                             app.update(cx, |a, cx| {
                                 a.open_add_people(g, w, cx);
@@ -579,10 +582,10 @@ impl Render for GroupSettings {
                     }),
             )
             .child(people)
-            .when(!v.requesting.is_empty(), |d| d.child(forms::label("REQUESTS TO JOIN")).child(requests))
-            .child(forms::label("GROUP LINK"))
+            .when(!v.requesting.is_empty(), |d| d.child(forms::label(W.requests.text())).child(requests))
+            .child(forms::label(W.link.text()))
             .child(link)
-            .child(forms::label("PERMISSIONS"))
+            .child(forms::label(W.permissions.text()))
             .child(perms)
             .child(div().h(px(1.)).my_2().bg(t::hover_strong()))
             .child(leave)
@@ -615,10 +618,9 @@ impl AddPeople {
             let res = h.await;
             let _ = this.update(cx, |f, cx| {
                 f.loaded = true;
-                match res {
-                    Ok(Ok(list)) => f.found = list,
-                    Ok(Err(e)) => f.said = Some((moderation::error_text(&e), true)),
-                    Err(e) => f.said = Some((e.to_string(), true)),
+                match outcome::of(res) {
+                    Ok(list) => f.found = list,
+                    Err(why) => f.said = Some((why, true)),
                 }
                 cx.notify();
             });
@@ -636,13 +638,12 @@ impl AddPeople {
         cx.spawn(async move |this, cx| {
             let res = h.await;
             let _ = this.update(cx, |f, cx| {
-                f.said = Some(match res {
-                    Ok(Ok(notice)) => (notice, false),
-                    Ok(Err(e)) => {
+                f.said = Some(match outcome::of(res) {
+                    Ok(notice) => (notice, false),
+                    Err(why) => {
                         f.added.retain(|a| a != &who.0);
-                        (moderation::error_text(&e), true)
+                        (why, true)
                     }
-                    Err(e) => (e.to_string(), true),
                 });
                 cx.notify();
             });
@@ -657,10 +658,10 @@ impl Render for AddPeople {
         let me = cx.entity();
         let mut list = div().flex().flex_col().gap_1();
         if !self.loaded {
-            list = list.child(div().text_color(t::muted()).words("Loading contacts…"));
+            list = list.child(div().text_color(t::muted()).words(W.loading.text()));
         } else if self.found.is_empty() {
             let typed = !self.search.read(cx).value().trim().is_empty();
-            list = list.child(div().text_color(t::muted()).child(if typed { "No one matches." } else { "Everyone you know is already here." }));
+            list = list.child(div().text_color(t::muted()).child(if typed { W.nobody } else { W.all_here }.text()));
         }
         for (i, c) in self.found.iter().enumerate() {
             let done = self.added.contains(&c.aci);
@@ -682,9 +683,9 @@ impl Render for AddPeople {
                             .when_some(c.number.clone(), |d, n| d.child(div().text_xs().text_color(t::faint()).words(n))),
                     )
                     .child(if done {
-                        div().text_xs().text_color(t::green()).words("Added").into_any_element()
+                        div().text_xs().text_color(t::green()).words(W.added.text()).into_any_element()
                     } else {
-                        Button::new(("group-add", i)).small().primary().label("Add").accessibility_label(says::of("Add", &c.label)).on_click(move |_, _, cx| me2.update(cx, |f, cx| f.add(who.clone(), cx))).into_any_element()
+                        Button::new(("group-add", i)).small().primary().label(W.add.text()).accessibility_label(does(Does::Add, &c.label)).on_click(move |_, _, cx| me2.update(cx, |f, cx| f.add(who.clone(), cx))).into_any_element()
                     }),
             );
         }
@@ -696,7 +697,7 @@ impl Render for AddPeople {
                 d.child(div().px_3().py_2().rounded(px(6.)).bg(if bad { t::danger_tint() } else { t::chip_me() }).text_xs().text_color(t::text_strong()).words(text))
             })
             .child(Input::new(&self.search))
-            .child(div().text_xs().text_color(t::faint()).words("Signal adds them at once, or invites them if it can't yet."))
+            .child(div().text_xs().text_color(t::faint()).words(W.add_note.text()))
             .child(div().id("add-people-list").max_h(px(320.)).overflow_y_scroll().child(list))
     }
 }

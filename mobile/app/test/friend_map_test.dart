@@ -181,7 +181,6 @@ Map<String, dynamic> enabledView() => {
           'distance_m': 24.0,
           'stale': false,
           'look': {
-            'doing': 'With you',
             'near': '20 m away · just now',
             'line': 'With you',
             'pin': 'With you',

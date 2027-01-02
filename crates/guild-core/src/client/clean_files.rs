@@ -28,6 +28,17 @@ pub(super) fn copies_dir(data: &std::path::Path) -> PathBuf {
     data.join("outgoing").join("outbox")
 }
 
+/// Our own control files (`history-ID.bin`, `snapshot-ID.sgz`) that were on
+/// their way when the app last died.
+pub(super) fn sweep_control_files(data: &std::path::Path) {
+    for f in std::fs::read_dir(data.join("outgoing")).into_iter().flatten().flatten() {
+        let name = f.file_name();
+        if [("history-", ".bin"), ("snapshot-", ".sgz")].iter().any(|(a, b)| name.to_string_lossy().starts_with(a) && name.to_string_lossy().ends_with(b)) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
 /// A copy of the photo at `path` as it goes at `q`, under its own name
 /// with the kind it is now; None if it goes as it is.
 fn smaller(path: &std::path::Path, q: Quality, place: &dyn Fn() -> PathBuf, vault: &Vault) -> std::io::Result<Option<PathBuf>> {

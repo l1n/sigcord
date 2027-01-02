@@ -176,7 +176,7 @@ impl ReplyTo for Client {
 pub(super) async fn send_reply(c: &impl ReplyTo, group: &str, text: &str) -> Option<Toast> {
     let g = match group_id(group) {
         Ok(g) => g,
-        Err(e) => return Some(reply_failed(group, e.to_string())),
+        Err(e) => return Some(reply_failed(group, moderation::error_text(&e))),
     };
     match c.send(g, text.to_string()).await {
         Ok(()) => {
@@ -364,7 +364,10 @@ impl GuildApp {
         let g = group.clone();
         let h = self.rt.spawn(async move { send_reply(&client, &g, &text).await });
         cx.spawn(async move |this, cx| {
-            let failed = h.await.unwrap_or_else(|e| Some(reply_failed(&group, e.to_string())));
+            let failed = h.await.unwrap_or_else(|e| {
+                tracing::error!("a reply from a notification broke off: {e}");
+                Some(reply_failed(&group, guild_core::client_error::BROKE_OFF.text().into()))
+            });
             let _ = this.update(cx, |app, cx| match failed {
                 // Read now, as on the phones: the notification can go.
                 None => {
@@ -455,7 +458,7 @@ impl GuildApp {
         // Left or deleted since: we stay where we are.
         let tree = self.client.channels(server.as_ref().map_or(HOME, |s| s.as_str()));
         if !tree.categories.iter().flat_map(|c| &c.channels).any(|c| c.group == chat) {
-            return self.notify_error(guild_core::engine::arrive::GONE, cx);
+            return self.notify_error(guild_core::engine::arrive::GONE.text(), cx);
         }
         // Open already: it may have a new line to go to.
         if self.selected_group.as_deref() == Some(chat) {
@@ -519,7 +522,7 @@ impl GuildApp {
                             .flex_none()
                             .cursor_pointer()
                             .child(tw::icon("x", px(14.)).text_color(t::faint()))
-                            .says("Dismiss")
+                            .says(guild_core::tr!("Dismiss", in "a button: takes a notice away"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if i < this.toasts.len() {

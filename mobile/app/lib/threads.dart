@@ -3,6 +3,7 @@
 // quotes); guild-core keeps them out of the channel and lists them here.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
@@ -21,6 +22,7 @@ import 'emoji.dart';
 import 'forum.dart';
 import 'jump.dart';
 import 'mention_field.dart';
+import 'name_tag.dart' show afterName;
 import 'messages.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
@@ -42,6 +44,7 @@ import 'text_spacing.dart';
 import 'theme.dart';
 import 'voice.dart' show MicButton, RecordingBar;
 import 'webhook_avatar.dart' show replyName;
+import 'bold_line.dart';
 
 /// "🧵 name · N messages" under a thread's root.
 class ThreadChip extends StatelessWidget {
@@ -107,7 +110,11 @@ Future<void> startThread(BuildContext context, GuildStore store, Json msg) async
         scrollable: true,
         title: Text(f['title'] as String),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if ((f['note'] as String).isNotEmpty) Text(f['note'] as String, style: TextStyle(color: Palette.muted)),
+          if ((f['note'] as String).isNotEmpty) ...[
+            Text(f['note'] as String, style: TextStyle(color: Palette.muted)),
+            // The name's label sits on its box's edge, over what's above it.
+            const SizedBox(height: 14),
+          ],
           TextField(
             controller: name,
             autofocus: true,
@@ -119,7 +126,7 @@ Future<void> startThread(BuildContext context, GuildStore store, Json msg) async
           ),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
           FilledButton(onPressed: Pure.threadName(name.text) == null ? null : () => Navigator.pop(ctx, true), child: Text(f['action'] as String)),
         ],
       ),
@@ -661,8 +668,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 TagPicker(store: store, all: forumTags, picked: picked, onChanged: (v) => set(() => picked = v)),
               ]),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.button('save'))),
               ],
             ),
           ),
@@ -694,7 +701,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 // As its button, which is off with no name.
                 onSubmitted: (v) => Pure.threadName(v) == null ? null : Navigator.pop(ctx, v)),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(Pure.button('cancel'))),
               FilledButton(onPressed: Pure.threadName(c.text) == null ? null : () => Navigator.pop(ctx, c.text), child: Text(f['action'] as String)),
             ],
           )),
@@ -780,7 +787,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
-              EmojiText('#${channel?['name'] ?? ''}${thread['archived'] == true ? ' · archived' : ''}',
+              EmojiText(Pure.chatLine('under_thread', {'channel': channel?['name'] ?? '', 'archived': thread['archived'] == true}),
                   store: store, ours: true, maxLines: 1, style: textAt(context, 12).copyWith(color: Palette.muted)),
             ]),
           ),
@@ -855,13 +862,19 @@ class _ThreadScreenState extends State<ThreadScreen> {
                       if (i == 0)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-                          child: Row(children: [
-                            Text(Pure.threadPanelLine(m.length - 1),
-                                key: const ValueKey('thread-count'),
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.muted)),
-                            const SizedBox(width: 8),
-                            Expanded(child: Divider(color: Palette.on(context).divider)),
-                          ]),
+                          child: LayoutBuilder(
+                            builder: (context, box) => Row(children: [
+                              // All but the line's least, so it's on two lines before it's cut.
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: math.max(0, box.maxWidth - 32)),
+                                child: Text(Pure.threadPanelLine(m.length - 1),
+                                    key: const ValueKey('thread-count'),
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.muted)),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(child: Divider(color: Palette.on(context).divider)),
+                            ]),
+                          ),
                         ),
                     ]);
                   },
@@ -902,8 +915,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
               child: Row(children: [
                 Icon(Icons.edit_rounded, size: 16, color: Palette.blurple),
                 const SizedBox(width: 8),
-                Expanded(child: Text('Editing message', style: TextStyle(color: Palette.muted))),
-                IconButton(tooltip: 'Cancel edit', icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
+                Expanded(child: Text(Pure.chat('composer', 'editing'), style: TextStyle(color: Palette.muted))),
+                IconButton(tooltip: Pure.chat('composer', 'cancel_edit'), icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
               ]),
             ),
           if (replyTo != null)
@@ -911,10 +924,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
               color: Palette.on(context).sidebar,
               padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
               child: Row(children: [
-                Text('Replying to ', style: TextStyle(color: Palette.muted)),
                 Expanded(
-                    child: EmojiText(replyName(replyTo!),
-                        store: store, style: const TextStyle(fontWeight: FontWeight.w700))),
+                    child: Row(children: [
+                  Flexible(child: BoldLine(Pure.replying(replyName(replyTo!)), store: store, style: TextStyle(color: Palette.muted))),
+                  ...afterName(replyTo!['tag'], app: false),
+                ])),
                 IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
               ]),
             ),
@@ -979,7 +993,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                               hintText: slowNote?['hint'] != null
                                   ? slowNote!['hint'] as String
                                   : staged.isNotEmpty && editing == null
-                                      ? 'Add a caption'
+                                      ? Pure.chat('composer', 'caption')
                                       : Pure.composerPlaceholder('thread', thread['name'] as String?),
                               // One line beside the buttons, however narrow the phone.
                               hintMaxLines: 1,
@@ -993,7 +1007,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 ),
                 if (editing != null)
                   IconButton(
-                    tooltip: 'Save edit',
+                    tooltip: Pure.chat('composer', 'save_edit'),
                     onPressed: canSend ? _send : null,
                     icon: canSend && mine != null
                         ? MineIcon(Icons.check_rounded, mine: mine)

@@ -5,6 +5,7 @@
 use super::palette::Ramp;
 use super::{Custom, Styles};
 use crate::confirm::Confirm;
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 /// The direction goes by this many degrees: near enough to any angle, and
@@ -167,9 +168,9 @@ fn spoken(d: &Draft) -> Spoken {
     Spoken {
         color: super::said::ramp(d.ramp()),
         // Its number too: some steps have one name.
-        hue: ends.map(|t| slide(t.hue, 359, HUE_STEP, |hue| format!("{hue}, {}", super::said::color(Tone { hue, saturation: 100 }.color())))),
+        hue: ends.map(|t| slide(t.hue, 359, HUE_STEP, |hue| lang::said([hue.to_string(), super::said::color(Tone { hue, saturation: 100 }.color())]))),
         saturation: ends.map(|t| slide(t.saturation.into(), 100, SATURATION_STEP, |s| format!("{s}%"))),
-        direction: slide(d.degrees, 360 - TURN, TURN, |n| format!("{n} degrees")),
+        direction: slide(d.degrees, 360 - TURN, TURN, |n| tr_n!(n, "1 degree", "{n} degrees")),
     }
 }
 
@@ -188,38 +189,38 @@ fn tracks(t: Tone) -> Tracks {
 
 pub fn editor(d: &Draft) -> Editor {
     Editor {
-        title: if d.id.is_some() { "Edit color" } else { "New color" },
-        kinds: ["Solid", "Gradient"],
-        ends: ["First color", "Second color"],
-        hue: "Hue",
-        saturation: "Saturation",
-        direction: "Direction",
+        title: if d.id.is_some() { tr!("Edit color", in "a heading: one of your own chat colors") } else { tr!("New color", in "a heading: one of your own chat colors") },
+        kinds: [tr!("Solid", in "a chat color of one color"), tr!("Gradient", in "a chat color that runs from one color into another")],
+        ends: [tr!("First color", in "of the two a chat color runs between"), tr!("Second color", in "of the two a chat color runs between")],
+        hue: tr!("Hue", in "a slider for a color"),
+        saturation: tr!("Saturation", in "a slider for a color"),
+        direction: tr!("Direction", in "a slider: which way a color runs into another"),
         turn: TURN,
-        save: "Save",
+        save: tr!("Save", in "a button: saves one of your own chat colors"),
         ramp: d.ramp(),
         tracks: [tracks(d.first), tracks(d.second)],
         spoken: spoken(d),
     }
 }
 
-fn chats(n: usize) -> String {
-    if n == 1 { "1 chat".into() } else { format!("{n} chats") }
-}
-
 impl Styles {
     /// Before a changed colour is saved, when more than one place has it.
     pub fn save_ask(&self, id: &str) -> Option<Confirm> {
         let n = self.used(id);
-        (n > 1).then(|| Confirm { title: "Save changes?".into(), body: format!("This color is used in {}. It changes in all of them.", chats(n)), action: "Save".into(), ..Default::default() })
+        (n > 1).then(|| Confirm { title: tr!("Save changes?").into(), body: tr_n!(n, "This color is used in 1 chat. It changes in all of them.", "This color is used in {n} chats. It changes in all of them."), action: tr!("Save", in "a button: saves one of your own chat colors").into(), ..Default::default() })
     }
 
     /// Before a colour some place has is deleted.
     pub fn delete_ask(&self, id: &str) -> Option<Confirm> {
         let n = self.used(id);
         (n > 0).then(|| Confirm {
-            title: "Delete chat color?".into(),
-            body: format!("This custom color is used in {}. Without it, {} the color that's chosen for all chats, or Auto.", chats(n), if n == 1 { "it goes back to" } else { "they go back to" }),
-            action: "Delete".into(),
+            title: tr!("Delete chat color?").into(),
+            body: tr_n!(
+                n,
+                "This custom color is used in 1 chat. Without it, it goes back to the color that's chosen for all chats, or Auto.",
+                "This custom color is used in {n} chats. Without it, they go back to the color that's chosen for all chats, or Auto."
+            ),
+            action: tr!("Delete", in "a button: deletes one of your own chat colors").into(),
             danger: true,
             ..Default::default()
         })

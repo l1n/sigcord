@@ -209,7 +209,7 @@ class _ViewOnceScreenState extends State<ViewOnceScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) => Stack(children: [
         MediaViewer(items: [
-          ViewerItem(name: 'View-once photo', load: () async => widget.bytes, mime: widget.mime),
+          ViewerItem(name: Pure.chat('media', 'once_photo'), load: () async => widget.bytes, mime: widget.mime),
         ]),
         if (_away) const Positioned.fill(child: ColoredBox(key: ValueKey('view-once-away'), color: Colors.black)),
         ValueListenableBuilder<bool>(
@@ -224,14 +224,14 @@ class _ViewOnceScreenState extends State<ViewOnceScreen> with WidgetsBindingObse
                         Center(
                           child: Padding(
                             padding: const EdgeInsets.all(32),
-                            child: Text('Hidden while your screen is being recorded or shared', textAlign: TextAlign.center, style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 16)),
+                            child: Text(Pure.chat('media', 'hidden'), textAlign: TextAlign.center, style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 16)),
                           ),
                         ),
                         Positioned(
                           top: 4,
                           right: 4,
                           child: IconButton(
-                            tooltip: 'Close',
+                            tooltip: Pure.button('close'),
                             icon: const Icon(Icons.close_rounded, color: Colors.white),
                             onPressed: () => Navigator.of(context).maybePop(),
                           ),

@@ -3,6 +3,8 @@
 //! windows count, their order and the words are decided here, so they're
 //! the same everywhere (docs/design/desktop-capture.md, Single windows).
 
+use crate::tr;
+
 /// The longest title listed: a program can give its window any.
 const TITLE_MAX: usize = 200;
 
@@ -40,7 +42,7 @@ impl ShareChoice {
     pub fn detail(&self) -> String {
         let size = format!("{} × {}", self.w, self.h);
         match &self.kind {
-            ShareKind::Window { app } if !app.is_empty() && *app != self.name => format!("{app} · {size}"),
+            ShareKind::Window { app } if !app.is_empty() && *app != self.name => crate::lang::facts([app, &size]),
             _ => size,
         }
     }
@@ -94,9 +96,9 @@ pub fn share_list<T>(screens: Vec<(T, ShareChoice)>, windows: Vec<(T, SeenWindow
 /// Over the picker's list.
 pub fn share_note(list: &[ShareChoice]) -> &'static str {
     if list.iter().any(ShareChoice::is_window) {
-        "Everyone in the call sees the screen or window you pick, until you stop sharing."
+        tr!("Everyone in the call sees the screen or window you pick, until you stop sharing.")
     } else {
-        "Everyone in the call sees the screen you pick, until you stop sharing."
+        tr!("Everyone in the call sees the screen you pick, until you stop sharing.")
     }
 }
 
@@ -105,7 +107,7 @@ pub fn share_note(list: &[ShareChoice]) -> &'static str {
 pub fn share_heading(list: &[ShareChoice], i: usize) -> Option<&'static str> {
     let window = list.get(i)?.is_window();
     let first = i == 0 || list[i - 1].is_window() != window;
-    (first && list.iter().any(ShareChoice::is_window)).then_some(if window { "Windows" } else { "Screens" })
+    (first && list.iter().any(ShareChoice::is_window)).then_some(if window { tr!("Windows", in "a heading in a list: what can be shared in a call, the apps' windows") } else { tr!("Screens", in "a heading in a list: what can be shared in a call") })
 }
 
 #[cfg(test)]

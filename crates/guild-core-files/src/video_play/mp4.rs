@@ -4,7 +4,7 @@
 //! decodes, and every count, size and offset comes from the sender, so each
 //! is checked against the file and [`super`]'s limits before it's used.
 
-use super::{Why, MOST_BYTES, MOST_MS, MOST_SIDE};
+use super::{Format, Why, MOST_BYTES, MOST_MS, MOST_SIDE};
 use crate::voice_m4a::{be32, be64, boxes, child, esds_config, path_to, sample_offsets, sample_sizes, timescale};
 use std::io::{Read, Seek, SeekFrom};
 
@@ -91,7 +91,7 @@ pub struct Movie {
     /// When the last frame ends, in microseconds.
     pub end: i64,
     /// The sound: its index, or the format we don't decode.
-    pub sound: Option<Result<Sound, String>>,
+    pub sound: Option<Result<Sound, Format>>,
 }
 
 impl Movie {
@@ -170,7 +170,7 @@ pub fn read(src: &mut dyn Bytes) -> Result<Movie, Why> {
 fn top_boxes(src: &mut dyn Bytes, len: u64) -> Result<Vec<([u8; 4], u64, u64)>, Why> {
     let head = read_at(src, 0, len.min(12) as usize).ok_or(Why::Unreadable)?;
     if head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        return Err(Why::Format("WebM".into()));
+        return Err(Why::Format(Format::Named("WebM")));
     }
     let (mut at, mut out) = (0u64, Vec::new());
     while at + 8 <= len {
@@ -258,30 +258,32 @@ fn picture_entry(stsd: &[u8]) -> Result<Movie, Why> {
 }
 
 /// What a video format is called, by its four letters.
-fn picture_name(kind: &[u8; 4]) -> String {
-    match kind {
-        b"vp08" => "VP8".into(),
-        b"vp09" => "VP9".into(),
-        b"av01" => "AV1".into(),
-        b"mp4v" => "MPEG-4 Part 2".into(),
-        b"s263" | b"h263" | b"H263" => "H.263".into(),
-        b"vvc1" | b"vvi1" => "H.266".into(),
-        b"dvh1" | b"dvhe" => "Dolby Vision".into(),
-        b"encv" => "copy-protected".into(),
-        b"jpeg" | b"mjpa" | b"mjpb" => "Motion JPEG".into(),
-        [b'a', b'p', ..] => "ProRes".into(),
-        _ => "in a format sigcord doesn't know".into(),
-    }
+// Not translated: names.
+fn picture_name(kind: &[u8; 4]) -> Format {
+    Format::Named(match kind {
+        b"vp08" => "VP8",
+        b"vp09" => "VP9",
+        b"av01" => "AV1",
+        b"mp4v" => "MPEG-4 Part 2",
+        b"s263" | b"h263" | b"H263" => "H.263",
+        b"vvc1" | b"vvi1" => "H.266",
+        b"dvh1" | b"dvhe" => "Dolby Vision",
+        b"encv" => return Format::Protected,
+        b"jpeg" | b"mjpa" | b"mjpb" => "Motion JPEG",
+        [b'a', b'p', ..] => "ProRes",
+        _ => return Format::Unknown,
+    })
 }
 
 /// The sound's config (AAC), or what its format is called.
-fn sound_entry(trak: &[u8]) -> Result<Vec<u8>, String> {
+// Not translated: names.
+fn sound_entry(trak: &[u8]) -> Result<Vec<u8>, Format> {
     let stsd = path_to(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]).unwrap_or_default();
     let kind = stsd.get(8..).and_then(|b| boxes(b).next()).map(|(k, _)| k).unwrap_or_default();
     let name = match &kind {
         b"mp4a" => match esds_config(stsd) {
             Some(asc) => return Ok(asc),
-            None => "MP3 or an old kind of AAC",
+            None => return Err(Format::Mp3OrOldAac),
         },
         b"ac-3" => "AC-3",
         b"ec-3" => "Dolby Digital Plus",
@@ -291,10 +293,10 @@ fn sound_entry(trak: &[u8]) -> Result<Vec<u8>, String> {
         b"alac" => "Apple Lossless",
         b"fLaC" => "FLAC",
         b".mp3" => "MP3",
-        b"sowt" | b"twos" | b"lpcm" | b"in24" | b"in32" | b"fl32" | b"ipcm" | b"fpcm" | b"raw " | b"NONE" => "uncompressed",
-        _ => "in a format sigcord doesn't know",
+        b"sowt" | b"twos" | b"lpcm" | b"in24" | b"in32" | b"fl32" | b"ipcm" | b"fpcm" | b"raw " | b"NONE" => return Err(Format::Uncompressed),
+        _ => return Err(Format::Unknown),
     };
-    Err(name.into())
+    Err(Format::Named(name))
 }
 
 /// One track as it's read: its samples at the media's own times, then
@@ -583,7 +585,7 @@ mod tests {
         };
         let units = with(&[&other, trak]).unwrap().unwrap().units.len();
         assert!((185..=192).contains(&units), "4 s of AAC: {units}");
-        assert_eq!(with(&[&other]).unwrap().err().as_deref(), Some("in a format sigcord doesn't know"));
+        assert_eq!(with(&[&other]).unwrap().err(), Some(Format::Unknown));
         assert!(with(&[]).is_none());
     }
 

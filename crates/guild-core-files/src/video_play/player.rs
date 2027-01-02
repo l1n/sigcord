@@ -138,7 +138,7 @@ impl State {
                 let asked = *s.asked.get_or_insert(now);
                 if now.saturating_duration_since(asked) > OUTPUT_GONE {
                     s.gone = true;
-                    self.silent = Some(super::NO_OUTPUT.into());
+                    self.silent = Some(super::NO_OUTPUT.text().into());
                     let at = self.position(now);
                     self.stand(at);
                 }
@@ -498,7 +498,7 @@ impl Reel {
                         Err(name) => silent = Some(super::no_sound(&name)),
                     }
                 }
-                None => silent = Some(super::NO_OUTPUT.into()),
+                None => silent = Some(super::NO_OUTPUT.text().into()),
             },
             (Some(Err(name)), _) if !opts.looping => silent = Some(super::no_sound(&name)),
             _ => {}

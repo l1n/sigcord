@@ -15,7 +15,10 @@
 #       Copies are APFS clones (cp -c): they take no space until a file
 #       changes. Files the worktree has just as the cache's checkout has
 #       them get that checkout's mtimes, so cargo rebuilds only what
-#       differs, not every one of our own crates. A clone keeps what it was cloned from
+#       differs, not every one of our own crates. So what's cloned has main's path in
+#       it where it was built with env!("CARGO_MANIFEST_DIR"): a test or a tool that
+#       reads other files than its crate's sources asks std::env::var for it as it
+#       runs, or it would read main's. A clone keeps what it was cloned from
 #       alive once main deletes or rewrites it, so profiles nothing has
 #       built in for days stay behind (scripts/disk.py clone), and the
 #       sweeps clear superseded copies and idle worktrees' caches

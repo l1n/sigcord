@@ -73,6 +73,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         Req::DemoStickerChat { count } => {
             let (grace, sid) = {
                 let d = s.demo.lock().unwrap();
+                // Not translated: the demo.
                 let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has bots"))?;
                 (d.bots[1].clone(), d.server.clone())
             };

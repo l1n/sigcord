@@ -19,6 +19,8 @@
 //! - `DIR/crash`, a build: a start of that build stops dead (exits, no
 //!   clean quit) once its first-minute record counts it, standing for a
 //!   build that crashes on its first start.
+//!
+//! Not translated: the demo's own group, and what's wrong with it.
 
 use super::{guard, key, Config, Installed};
 use guild_core::backend::{Backend as _, GroupChange, OutgoingMessage};

@@ -233,7 +233,7 @@ impl Client {
             .take(storage_use::PAGE)
             .map(|f| {
                 let g = &f.of.group;
-                let who = if f.of.author == *e.me() { "You".to_string() } else { e.display_name(&f.of.author, e.locate(g).map(|(s, _)| &s.manifest)) };
+                let who = if f.of.author == *e.me() { tr!("You", in "yourself, in a list of people").to_string() } else { e.display_name(&f.of.author, e.locate(g).map(|(s, _)| &s.manifest)) };
                 FileRow {
                     group: g.to_base64(),
                     author: f.of.author.0.clone(),
@@ -244,7 +244,7 @@ impl Client {
                     size: f.bytes,
                     from: match crate::ids::dm_peer(g) {
                         Some(p) if p == f.of.author => who,
-                        _ => format!("{who} in {}", e.place_title(g)),
+                        _ => tr!("{who} in {chat}", in "a file kept on this device: who sent it, and where", chat = e.place_title(g)),
                     },
                     attachment: Some(f.file.clone()),
                 }

@@ -5,7 +5,7 @@
 use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _};
-use guild_core::{lang, settings_words as words, RequestAnswer};
+use guild_core::{lang, settings_words as words, tr, RequestAnswer};
 
 impl GuildApp {
     pub(super) fn is_blocked(&self, who: &Aci) -> bool {
@@ -171,14 +171,14 @@ impl GuildApp {
     pub(super) fn render_block_button(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> Option<AnyElement> {
         let peer = dm::dm_peer(&ch.group).filter(|_| ch.has_safety_number || ch.can_block)?;
         let blocked = ch.blocked;
-        let tip = if blocked { format!("Unblock {}", ch.name) } else { format!("Block {}", ch.name) };
+        let tip = block_tip(&ch.name, blocked);
         let p2 = peer.clone();
         Some(
             div()
                 .flex()
                 .gap_2()
                 .when(ch.has_safety_number, |d| {
-                    d.child(Self::icon_btn("safety-btn", "shield-check", guild_core::dm_words::VIEW_SAFETY_NUMBER, false).on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(p2.clone(), w, cx))))
+                    d.child(Self::icon_btn("safety-btn", "shield-check", guild_core::dm_words::VIEW_SAFETY_NUMBER.text(), false).on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(p2.clone(), w, cx))))
                 })
                 .when(ch.can_block, |d| {
                     d.child(
@@ -259,7 +259,7 @@ impl GuildApp {
         }
         if ch.can_delete_chat {
             v.push(
-                item("chan-menu-delete", guild_core::dm_words::DELETE_CHAT.into(), true)
+                item("chan-menu-delete", guild_core::dm_words::DELETE_CHAT.text().into(), true)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.chan_menu = None;
                         this.confirm_delete_chat(g.clone(), n.clone(), w, cx);
@@ -311,6 +311,13 @@ pub fn open_user_settings(app: Entity<GuildApp>, window: &mut Window, cx: &mut A
     form
 }
 
+/// Which of the page's items the camera check is, GIF search and App lock,
+/// for what scrolls to them.
+pub(super) const VIDEO_CHECK: usize = 6;
+pub(super) const GIFS: usize = 7;
+#[cfg(feature = "screenshot")]
+pub(super) const APP_LOCK: usize = 14;
+
 impl UserSettings {
     /// Voice & Video: a camera check, before calling anyone. The demo's
     /// picture is made up: it never opens the camera.
@@ -337,7 +344,7 @@ impl UserSettings {
             .child(match (on, pic) {
                 (true, Some(p)) => img(p).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 (true, None) => div().text_sm().text_color(t::muted()).words(words::CAMERA_STARTING.text()).into_any_element(),
-                (false, _) if trouble.is_some() => div().debug_selector(|| "camera-trouble".into()).px_4().text_sm().text_center().text_color(t::on_fill()).children(trouble).into_any_element(),
+                (false, _) if trouble.is_some() => div().debug_selector(|| "camera-trouble".into()).w_full().px_4().text_sm().text_center().text_color(t::on_fill()).children(trouble).into_any_element(),
                 (false, _) => div().flex().flex_col().items_center().gap_2().child(tw::icon("video", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words(words::CAMERA_PREVIEW.text())).into_any_element(),
             });
         let note: SharedString = if capture == super::Capture::MadeUp {
@@ -401,7 +408,7 @@ impl Render for UserSettings {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(face)
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&name, px(16.)))
-                    .child(Button::new(("unblock", i)).small().label(guild_core::dm_words::UNBLOCK).on_click(move |_, w, cx| {
+                    .child(Button::new(("unblock", i)).small().label(guild_core::dm_words::UNBLOCK.text()).on_click(move |_, w, cx| {
                         let who = who.clone();
                         app.update(cx, |a, cx| a.set_blocked_ui(who, false, w, cx));
                     })),
@@ -505,10 +512,9 @@ impl GuildApp {
         let h = self.rt.spawn(async move { c.safety_number(&p).await });
         let v2 = view.clone();
         cx.spawn(async move |_, cx| {
-            let state = match h.await {
-                Ok(Ok(n)) => Safety::Ready(n),
-                Ok(Err(e)) => Safety::Failed(e.to_string()),
-                Err(e) => Safety::Failed(e.to_string()),
+            let state = match crate::outcome::of(h.await) {
+                Ok(n) => Safety::Ready(n),
+                Err(why) => Safety::Failed(why),
             };
             let _ = v2.update(cx, |v, cx| {
                 v.state = state;
@@ -517,8 +523,8 @@ impl GuildApp {
         })
         .detach();
         window.open_dialog(cx, move |d, _, _| {
-            d.title(guild_core::dm_words::SAFETY_NUMBER).w(px(460.)).child(view.clone()).footer(
-                div().flex().justify_end().pt_3().child(Button::new("safety-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+            d.title(guild_core::dm_words::SAFETY_NUMBER.text()).w(px(460.)).child(view.clone()).footer(
+                div().flex().justify_end().pt_3().child(Button::new("safety-done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
     }
@@ -545,8 +551,8 @@ impl GuildApp {
                 .gap_3()
                 .child(tw::icon("shield-alert", px(20.)).text_color(t::warning()))
                 .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).words(guild_core::dm_words::safety_changed(&ch.name)))
-                .child(Button::new("safety-view").small().label("View").on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(peer.clone(), w, cx))))
-                .child(Button::new("safety-dismiss").small().ghost().label("Dismiss").on_click(cx.listener(move |this, _, _, cx| {
+                .child(Button::new("safety-view").small().label(tr!("View", in "a button: somebody's safety number, which changed")).on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(peer.clone(), w, cx))))
+                .child(Button::new("safety-dismiss").small().ghost().label(tr!("Dismiss", in "a button: takes a notice away")).on_click(cx.listener(move |this, _, _, cx| {
                     this.client.ack_safety(&p2);
                     cx.notify();
                 })))
@@ -555,11 +561,20 @@ impl GuildApp {
     }
 }
 
+/// What a button that blocks `name`, or lets them in again, says.
+pub(super) fn block_tip(name: &str, blocked: bool) -> String {
+    if blocked {
+        tr!("Unblock {name}", in "a button")
+    } else {
+        tr!("Block {name}", in "a button")
+    }
+}
+
 impl Render for SafetyNumber {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mono = cx.theme().mono_font_family.clone();
         let body: AnyElement = match &self.state {
-            Safety::Loading => div().py_6().flex().justify_center().text_color(t::muted()).words("Loading…").into_any_element(),
+            Safety::Loading => div().py_6().flex().justify_center().text_color(t::muted()).words(tr!("Loading…", in "in place of a page that isn't there yet")).into_any_element(),
             Safety::Failed(e) => div()
                 .py_4()
                 .px_3()

@@ -72,7 +72,15 @@ build server's) doesn't implement; the Wine source files named are under
   and pinches, so a window now opens without it (logged once) and
   touchpads scroll by wheel messages. On Windows it starts as before.
 
-And one that isn't about Wine:
+And two that aren't about Wine:
+
+- **Asked to close from outside** (`src/platform.rs`, `handle_msg`).
+  `taskkill` without `/F`, and installers that close what's running, send
+  WM_CLOSE to each of a program's windows, GPUI's hidden one too. Windows'
+  own answer to it destroys the window, and the main thread is woken by
+  messages to that window: the app stayed, frozen. It ignores WM_CLOSE now;
+  the app's own windows close as they do by their X, and the app ends with
+  the last.
 
 - **Copied secrets** (`src/clipboard.rs`, `write_string`). The app copies
   a secret (a backup's recovery key, a webhook's address;

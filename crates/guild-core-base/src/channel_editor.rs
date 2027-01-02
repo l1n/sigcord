@@ -10,7 +10,9 @@
 //! ways; a webhook could be pointed at a forum from the phone only.
 
 use crate::event_rules::ChannelPick;
+use crate::lang::Word;
 use crate::manifest::Permissions;
+use crate::word;
 use serde::Serialize;
 
 /// One kind to pick: core's key, its name, and what it is.
@@ -23,20 +25,20 @@ pub struct KindChoice {
 
 /// Discord's channel kinds, in its Create Channel order. Forum and media
 /// are kinds of their own, as in Discord, never on top of another.
-const KINDS: [(&str, &str, &str); 6] = [
-    ("text", "Text", "Messages, pictures and files."),
-    ("voice", "Voice", "A room to talk in: join its call from the channel list, and leave whenever. It has a chat too."),
-    ("forum", "Forum", "Posts have a title and tags, and each gets its own thread. Plain messages aren't posted here."),
-    ("announcement", "Announcement", "Only admins post. Other servers can follow it."),
-    ("stage", "Stage", "For talks and events: only people on the stage speak. Everyone else listens and can raise a hand; moderators invite them up."),
-    ("media", "Media", "Each post is a picture or video with a title and tags, shown as a grid, and gets its own thread."),
+const KINDS: [(&str, Word, Word); 6] = [
+    ("text", word!("Text", in "a kind of channel"), word!("Messages, pictures and files.", in "what a text channel is for")),
+    ("voice", word!("Voice", in "a kind of channel"), word!("A room to talk in: join its call from the channel list, and leave whenever. It has a chat too.", in "what a voice channel is for")),
+    ("forum", word!("Forum", in "a kind of channel"), word!("Posts have a title and tags, and each gets its own thread. Plain messages aren't posted here.", in "what a forum channel is for")),
+    ("announcement", word!("Announcement", in "a kind of channel"), word!("Only admins post. Other servers can follow it.", in "what a announcement channel is for")),
+    ("stage", word!("Stage", in "a kind of channel"), word!("For talks and events: only people on the stage speak. Everyone else listens and can raise a hand; moderators invite them up.", in "what a stage channel is for")),
+    ("media", word!("Media", in "a kind of channel"), word!("Each post is a picture or video with a title and tags, shown as a grid, and gets its own thread.", in "what a media channel is for")),
 ];
 
 /// The kinds to offer. A channel of a kind this app doesn't know (from a
 /// newer one) keeps it as a choice, named by its key, so saving another
 /// change leaves it as it is.
 pub fn kind_choices(current: &str) -> Vec<KindChoice> {
-    let mut out: Vec<KindChoice> = KINDS.iter().map(|(k, l, h)| KindChoice { key: (*k).into(), label: (*l).into(), help: (*h).into() }).collect();
+    let mut out: Vec<KindChoice> = KINDS.iter().map(|(k, l, h)| KindChoice { key: (*k).into(), label: l.text().into(), help: h.text().into() }).collect();
     if !current.is_empty() && !out.iter().any(|c| c.key == current) {
         out.push(KindChoice { key: current.into(), label: current.into(), help: String::new() });
     }
@@ -105,14 +107,14 @@ pub struct OverrideChoice {
 /// named as the role editor names them (`Permissions::LABELS`, Discord's
 /// casing), with what each means in a channel.
 pub fn override_choices() -> Vec<OverrideChoice> {
-    const HELP: [(Permissions, &str); 2] = [
-        (Permissions::SEND_MESSAGES, "Post in the channel (and reply in its threads)."),
-        (Permissions::ADD_REACTIONS, "Add new reactions. Anyone can still take theirs back."),
+    const HELP: [(Permissions, Word); 2] = [
+        (Permissions::SEND_MESSAGES, word!("Post in the channel (and reply in its threads).", in "what it is to be allowed: Send Messages")),
+        (Permissions::ADD_REACTIONS, word!("Add new reactions. Anyone can still take theirs back.", in "what it is to be allowed: Add Reactions")),
     ];
     Permissions::LABELS
         .iter()
         .filter(|(p, _, _)| Permissions::CHANNEL_SCOPED.contains(*p))
-        .filter_map(|(p, key, label)| HELP.iter().find(|(w, _)| w == p).map(|(_, h)| OverrideChoice { key: (*key).into(), label: (*label).into(), help: (*h).into() }))
+        .filter_map(|(p, key, label)| HELP.iter().find(|(w, _)| w == p).map(|(_, h)| OverrideChoice { key: (*key).into(), label: label.text().into(), help: h.text().into() }))
         .collect()
 }
 

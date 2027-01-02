@@ -92,7 +92,7 @@ class UpdateOffer {
 /// Ad Hoc build, which knows its number and opens install pages.
 class UpdateNative {
   static const ch = MethodChannel('signal_guilds/update');
-  static const _none = 'This device can’t install updates.';
+  static String get _none => Pure.updateFailed('none');
 
   /// What [check] says of the new app, com.noblejury.sigcord signed with sigcord's
   /// release key, offered to the old package: not an update but the move
@@ -597,7 +597,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       if (await native.open(link)) {
         _set('idle');
       } else {
-        _fail('Couldn’t open $link');
+        _fail(Pure.updateFailed('open', name: link));
       }
       return;
     }
@@ -607,7 +607,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
     try {
       path = await _fetch(o);
     } catch (e) {
-      return _fail('Couldn’t download ${o.name}: $e');
+      return _fail(Pure.updateFailed('download', name: o.name, why: '$e'));
     }
     await _hand(path, o);
   }
@@ -651,7 +651,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       path = await _fetch(o);
     } catch (e) {
       _downloadFailed = true;
-      return _fail('Couldn’t download ${o.name}: $e');
+      return _fail(Pure.updateFailed('download', name: o.name, why: '$e'));
     }
     try {
       _set('checking');
@@ -659,6 +659,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       if (why == UpdateNative.move) return _move(path);
       if (why.isNotEmpty) return _refuse(o, why);
       // "Install unknown apps" first needs the person: as before, then.
+      // Not translated: for the log.
       if (!await native.canInstall()) return _needsYou(o, '“Install unknown apps” is off');
       _ready = (path, o);
       _readyAt ??= DateTime.now();
@@ -677,6 +678,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
   /// at again when the app leaves the screen, a call changes, an upload
   /// may have ended, and every [lookAgain]. Held back too long, the person
   /// hears of it ([_hold]).
+  // Not translated: why it waits is for the log.
   Future<void> _whenSafe() async {
     final r = _ready;
     if (r == null || phase != 'ready' || _trying || _disposed) return;
@@ -808,13 +810,13 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
     native.resumed();
     if (phase == 'move' && newApp == 'permission') {
       native.canInstall().then((ok) =>
-          ok ? installNewApp() : _newAppFailed('Allow “Install unknown apps” for sigcord in Android’s settings, then try again.'));
+          ok ? installNewApp() : _newAppFailed(Pure.updateFailed('allow')));
     }
     final p = _pending;
     if (phase == 'permission' && p != null) {
       _pending = null;
       native.canInstall().then((ok) =>
-          ok ? _hand(p.$1, p.$2) : _fail('Allow “Install unknown apps” for sigcord in Android’s settings, then try again.'));
+          ok ? _hand(p.$1, p.$2) : _fail(Pure.updateFailed('allow')));
     }
     _launched();
   }
@@ -830,8 +832,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
           newApp = null;
           _changed();
         default:
-          final m = r['message'] as String?;
-          _newAppFailed('Android didn’t install it${m == null || m.isEmpty ? '' : ': $m'}.');
+          _newAppFailed(Pure.updateFailed('install', why: r['message'] as String?));
       }
       return;
     }
@@ -839,6 +840,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
     // session's dropped: Updater.kt), or gave up.
     final o = offer;
     if (o != null && (r['status'] == UpdateNative.ask || (r['status'] == 'aborted' && phase == 'installing'))) {
+      // Not translated: for the log.
       return _needsYou(o, 'Android asks before installing it');
     }
     switch (r['status']) {
@@ -848,7 +850,7 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       default:
         final m = r['message'] as String?;
         log('${o?.name} (${o?.code}): Android didn’t install it: ${m ?? ''}');
-        _fail('Android didn’t install it${m == null || m.isEmpty ? '' : ': $m'}.');
+        _fail(Pure.updateFailed('install', why: m));
     }
   }
 
@@ -968,47 +970,47 @@ class UpdateBanner extends StatelessWidget {
           void showMove() => openMove(context, u, out);
           if (u.beside.banner) return MoveBanner(offer: u.beside, onShow: showMove);
           if (o == null || u.dismissed || (u.phase == 'move' && u.beside.here)) return const SizedBox.shrink();
-          final (String line, String? action) = switch (u.phase) {
-            'downloading' => ('Downloading ${o.name}…', null),
-            'checking' => ('Checking ${o.name}…', null),
-            'permission' => ('Allow “Install unknown apps” for sigcord, then come back here.', 'Install'),
-            'confirming' => ('Confirm on Android’s screen to update to ${o.name}.', 'Install'),
-            'ready' => ('sigcord ${o.name} installs by itself when you’re not using the app.', 'Install now'),
-            'installing' => ('Installing ${o.name}…', null),
-            'move' => ('sigcord ${o.name} is a new app. Move to it, with your servers and history.', 'Show me'),
-            'failed' => (u.error ?? 'The update didn’t install.', 'Try again'),
-            _ when o.link != null => ('sigcord ${o.name} is available: install it from ${Uri.parse(o.link!).host}', 'Install'),
-            _ => ('Update available: ${o.name}', 'Install'),
-          };
+          // Core's words for how far it is.
+          final bar = Pure.updateBar(u.phase, o.name, site: o.link == null ? null : Uri.parse(o.link!).host, why: u.error);
+          final line = bar['line'] as String, action = bar['action'] as String?;
           final failed = u.phase == 'failed';
           // On the accent: its own text colour; on a failed grey: the text's.
           final fg = failed ? Palette.header : Palette.onAccent;
           final white = TextStyle(color: fg);
+          final button = action == null
+              ? null
+              : TextButton(
+                  onPressed: u.phase == 'move' ? showMove : u.install,
+                  child: Text(action, style: white.copyWith(fontWeight: FontWeight.w700)),
+                );
+          // Large text needs the whole width: the button goes under it.
+          final under = MediaQuery.textScalerOf(context).scale(10) >= 15;
           return Material(
             color: failed ? Palette.on(context).input : Palette.blurple,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 2, 2, 2),
-              child: Row(children: [
-                Icon(Icons.system_update_rounded, size: 20, color: fg),
-                const SizedBox(width: 10),
-                Expanded(child: Text(line, maxLines: 3, overflow: TextOverflow.ellipsis, style: white)),
-                if (action == null)
-                  Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: fg)),
-                  )
-                else ...[
-                  TextButton(
-                    onPressed: u.phase == 'move' ? showMove : u.install,
-                    child: Text(action, style: white.copyWith(fontWeight: FontWeight.w700)),
-                  ),
-                  IconButton(
-                    tooltip: 'Not now',
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(Icons.close_rounded, size: 18, color: fg),
-                    onPressed: u.dismiss,
-                  ),
-                ],
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Row(children: [
+                  Icon(Icons.system_update_rounded, size: 20, color: fg),
+                  const SizedBox(width: 10),
+                  // Room for a longer language, beside a longer button.
+                  Expanded(child: Text(line, maxLines: 6, overflow: TextOverflow.ellipsis, style: white)),
+                  if (button == null)
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: fg)),
+                    )
+                  else ...[
+                    if (!under) button,
+                    IconButton(
+                      tooltip: Pure.updateLater,
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.close_rounded, size: 18, color: fg),
+                      onPressed: u.dismiss,
+                    ),
+                  ],
+                ]),
+                if (under && button != null) button,
               ]),
             ),
           );

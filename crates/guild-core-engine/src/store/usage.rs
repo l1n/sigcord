@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) const LET_GO: TableDefinition<&str, ()> = TableDefinition::new("let_go");
 
 /// In [`DONE`]: the file is made as small as it can be at the next open.
+// Not translated: a key.
 const TIDY: &str = "tidy at next open";
 /// Freeing less than this isn't worth the wait.
 const TIDY_FROM: u64 = 8 << 20;

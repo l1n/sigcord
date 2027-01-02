@@ -1,5 +1,7 @@
 //! Windows: DPAPI wraps the key for this person on this computer, and the
 //! wrapped key is a file. What Signal Desktop's safeStorage does there.
+//!
+//! Not translated: for the log: people get guild-core-files' at_rest/words.rs.
 
 use crate::{failed, Files};
 use guild_core::at_rest::{KeyStore, Trouble};

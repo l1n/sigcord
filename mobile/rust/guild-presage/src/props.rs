@@ -10,6 +10,8 @@
 //!   through `decrypt_group`. Verified offline only, against a locally
 //!   generated zkgroup server (fewer cases: the zero-knowledge crypto is slow
 //!   in debug builds).
+//!
+//! Not translated: a test.
 
 use crate::admin::{build_actions, build_label_action, build_new_group, guild_access_control};
 use crate::mapping::{self, aci_of, attachment_id, group_id_of, map_content, pointer_from_id};

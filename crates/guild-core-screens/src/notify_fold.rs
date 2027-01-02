@@ -473,7 +473,7 @@ fn read(state: &mut FoldState, n: Notification, left: u32, gone: &mut Vec<String
 fn chat_shown(group: &str, c: &Chat, locked: bool) -> Shown {
     let mut messages = c.recent.clone();
     if locked {
-        messages.iter_mut().for_each(|m| m.text = locked::LOCKED_MESSAGE.into());
+        messages.iter_mut().for_each(|m| m.text = locked::LOCKED_MESSAGE.text().into());
     }
     let newest = messages.last().expect("a held chat has a message");
     // A 1:1 chat is already titled with the sender's name.

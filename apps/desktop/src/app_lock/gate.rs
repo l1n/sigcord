@@ -154,7 +154,7 @@ impl RootPlugin for Gate {
                     .gap_3()
                     .child(tw::icon("lock", px(40.)).text_color(t::faint()))
                     .child(said("app-lock-title", screen.title).text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(screen.title))
-                    .child(said("app-lock-line", screen.line).max_w(px(420.)).text_center().text_color(t::muted()).debug_selector(|| "app-lock-line".into()).child(screen.line))
+                    .child(said("app-lock-line", screen.line.clone()).max_w(px(420.)).text_center().text_color(t::muted()).debug_selector(|| "app-lock-line".into()).child(screen.line))
                     .child(div().pt_2().debug_selector(|| "app-unlock".into()).child(Button::new("app-unlock").primary().label(screen.button).on_click(|_, _, cx| unlock(cx)))),
             )
             .into_any_element()

@@ -35,12 +35,13 @@ impl Client {
     /// author's 1:1 chat. Refused unless the viewer offers replying.
     fn story_reply_chat(&self, r: &StoryRef) -> CResult<GroupId> {
         let e = self.inner.engine.lock().unwrap();
-        let s = e.find_story(r).ok_or_else(|| ClientError::Invalid("that story is gone".into()))?;
+        let s = e.find_story(r).ok_or_else(|| ClientError::Invalid(word!("that story is gone").into()))?;
         let v = e.stories_view(now_ms());
         let can = v.rows.iter().chain(v.hidden.iter()).flat_map(|row| row.stories.iter()).any(|x| x.author == r.author && x.sent_at == r.sent_at && x.can_reply);
         if !can {
-            return Err(ClientError::Invalid("this story takes no replies".into()));
+            return Err(ClientError::Invalid(word!("this story takes no replies").into()));
         }
+        // Not translated: a caller's mistake.
         s.group.or_else(|| dm_group(&s.author)).ok_or_else(|| ClientError::Invalid("no chat for that story".into()))
     }
 
@@ -56,7 +57,7 @@ impl Client {
     /// React to someone's story with an emoji, where a reply would go.
     pub async fn react_to_story(&self, r: &StoryRef, emoji: &str) -> CResult<u64> {
         if !crate::emoji::is_signal_reaction_emoji(emoji) {
-            return Err(ClientError::Invalid(format!("{emoji} is not an emoji")));
+            return Err(ClientError::said(|| tr!("{emoji} is not an emoji")));
         }
         let chat = self.story_reply_chat(r)?;
         self.may_post(&chat)?;
@@ -81,25 +82,25 @@ impl Client {
     /// Story, or a group). Each goes as its own story. Returns their times.
     pub async fn post_story(&self, draft: Draft, to: &[String]) -> CResult<Vec<u64>> {
         if !self.inner.engine.lock().unwrap().stories_on() {
-            return Err(ClientError::Invalid("stories are turned off".into()));
+            return Err(ClientError::Invalid(word!("stories are turned off").into()));
         }
         if to.is_empty() {
-            return Err(ClientError::Invalid("choose who sees it".into()));
+            return Err(ClientError::Invalid(word!("choose who sees it").into()));
         }
         let body = match &draft {
             Draft::Text(t) => {
                 if t.text.trim().is_empty() && t.preview.is_none() {
-                    return Err(ClientError::Invalid("add text or a link".into()));
+                    return Err(ClientError::Invalid(word!("add text or a link").into()));
                 }
                 OutgoingBody::Text(TextStory { text: t.text.trim_end().to_string(), ..t.clone() })
             }
             Draft::File { path, caption } => {
                 let content_type = crate::outbox::content_type_of(path).to_string();
                 if !content_type.starts_with("image/") && !content_type.starts_with("video/") {
-                    return Err(ClientError::Invalid("a story is a photo, a video or text".into()));
+                    return Err(ClientError::Invalid(word!("a story is a photo, a video or text").into()));
                 }
                 if !crate::files::is_file(path) {
-                    return Err(ClientError::Invalid("that file isn't there".into()));
+                    return Err(ClientError::Invalid(word!("that file isn't there").into()));
                 }
                 // Signal Desktop sends videos without a caption.
                 let caption = if content_type.starts_with("video/") { String::new() } else { caption.trim().to_string() };
@@ -127,7 +128,7 @@ impl Client {
                 match GroupId::from_base64(id) {
                     Ok(g) if id.len() > 36 => {
                         if !e.group(&g).is_some_and(|i| i.members.contains(&e.me().clone())) {
-                            return Err(ClientError::Invalid("you're not in that group".into()));
+                            return Err(ClientError::Invalid(word!("you're not in that group").into()));
                         }
                         // Group stories always take replies.
                         (Audience::Group { group: g }, true, vec![])
@@ -174,7 +175,7 @@ impl Client {
     /// Delete one of ours for everyone who has it (Signal's "Delete for
     /// everyone" on a story). It goes from here at once.
     pub async fn delete_story(&self, sent_at: u64) -> CResult<()> {
-        let s = self.inner.engine.lock().unwrap().take_own_story(sent_at).ok_or_else(|| ClientError::Invalid("no such story of yours".into()))?;
+        let s = self.inner.engine.lock().unwrap().take_own_story(sent_at).ok_or_else(|| ClientError::Invalid(word!("no such story of yours").into()))?;
         self.emit(vec![Change::Stories]);
         self.tell_story_deleted(&s).await
     }

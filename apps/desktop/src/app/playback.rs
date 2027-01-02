@@ -23,6 +23,7 @@ use guild_core::desktop_os::DesktopOs;
 use guild_core::media::{play_kind, Play};
 use std::cell::RefCell;
 use std::rc::Rc;
+use guild_core::chat_pages::media::{self as pages, WORDS as W};
 
 /// Inline GIFs playing at once, at most; others show their first frame.
 pub(super) const MAX_GIFS: usize = 4;
@@ -171,9 +172,9 @@ pub(super) fn time_line(position: f64, duration: Option<f64>) -> String {
 /// Windows). AVFoundation's reasons aren't for people.
 fn cant_play(why: Option<&str>, elsewhere: bool) -> String {
     match why.filter(|_| !cfg!(target_os = "macos")) {
-        Some(why) if elsewhere => format!("{why} {}", guild_core::video_play::elsewhere(DesktopOs::current())),
+        Some(why) if elsewhere => guild_core::lang::sentences([why, guild_core::video_play::elsewhere(DesktopOs::current())]),
         Some(why) => why.into(),
-        None => "Couldn't play this video".into(),
+        None => W.not_played.to_string(),
     }
 }
 
@@ -484,7 +485,7 @@ impl GuildApp {
             .when(still, |d| {
                 d.child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(play_circle(44.)))
             })
-            .says_tip("Play GIF (Reduce Motion is on)")
+            .says_tip(W.gif_still.text())
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.still(cx) && this.playback.started.insert(a.id.clone()) {
                     this.ensure_ticker(cx);
@@ -523,7 +524,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("download", px(18.)).text_color(t::text()))
-            .says_tip(format!("Save {}", src.name()))
+            .says_tip(pages::save(&src.name()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.save_attachment(save_src.clone(), cx)
@@ -716,7 +717,7 @@ impl GuildApp {
             _ => return None,
         };
         let (Some(path), Some(info)) = (path, info) else {
-            return Some((centred_note("Loading…", "loader", area), None));
+            return Some((centred_note(W.loading.text(), "loader", area), None));
         };
         let (bw, bh) = media::fit(info.dims, (aw, ah - if once || gif { 0. } else { 56. }));
         let size = player::decode_size((bw, bh), window.scale_factor(), Some(info.dims));
@@ -726,7 +727,7 @@ impl GuildApp {
             // Trimmed from the core's budget since: fetched again.
             if !once && !guild_core::files::is_file(&path) {
                 self.playback.files.remove(&key);
-                return Some((centred_note("Loading…", "loader", area), None));
+                return Some((centred_note(W.loading.text(), "loader", area), None));
             }
             // Opened again: it goes on from where it is, as it is.
             let before = self.playback.showing.take().filter(|_| again).map(|mut s| (s.player.status(), s.frame(), s.bar, s.scrubbing));
@@ -835,9 +836,9 @@ impl GuildApp {
                 .says_tip(tip)
                 .child(tw::icon(icon, px(20.)).text_color(rgb(0xffffff)))
         };
-        let (icon, tip) = if st.playing { ("pause", "Pause (Space)".into()) } else { ("play", "Play (Space)".into()) };
+        let (icon, tip) = if st.playing { ("pause", pages::play_tip(true).into()) } else { ("play", pages::play_tip(false).into()) };
         let silent: Option<SharedString> = s.player.silent().map(Into::into);
-        let (mute_icon, mute_tip) = if st.muted { ("volume-x", "Unmute (M)".into()) } else { ("volume-2", "Mute (M)".into()) };
+        let (mute_icon, mute_tip) = if st.muted { ("volume-x", pages::mute_tip(true).into()) } else { ("volume-2", pages::mute_tip(false).into()) };
         let watcher = {
             let bar = bar.clone();
             canvas(move |bounds, _, _| *bar.borrow_mut() = Some(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
@@ -1007,12 +1008,12 @@ impl GuildApp {
         }
         let c = self.client.clone();
         let h = self.rt.spawn(async move { c.play_file(&a).await });
-        cx.spawn(async move |this, cx| match h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())) {
+        cx.spawn(async move |this, cx| match crate::outcome::after(W.video_not_opened.text(), h.await) {
             Ok(path) => {
                 let _ = cx.update(|cx| crate::dialogs::open(&path, cx));
             }
-            Err(e) => {
-                let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't open the video: {e}"), cx));
+            Err(why) => {
+                let _ = this.update(cx, |app, cx| app.notify_error(why, cx));
             }
         })
         .detach();

@@ -97,7 +97,7 @@ impl GuildApp {
             div().id(id).size(px(48.)).flex_none().rounded_full().bg(bg).flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(hover)).child(tw::icon(icon, px(22.)).text_color(fg))
         };
         let hand = (!speaking).then(|| {
-            round("stage-hand", "hand", up, false).says_tip(if up { sw::LOWER_HAND } else { sw::RAISE_HAND }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
+            round("stage-hand", "hand", up, false).says_tip(if up { sw::LOWER_HAND.text() } else { sw::RAISE_HAND.text() }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
         });
         let mute = if speaking {
             round("call-mic", if muted { "mic-off" } else { "mic" }, false, muted).says_tip(if muted { "Unmute" } else { "Mute" }).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))).into_any_element()
@@ -112,7 +112,7 @@ impl GuildApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip_text(sw::AUDIENCE_NOTE)
+                .tooltip_text(sw::AUDIENCE_NOTE.text())
                 .child(tw::icon("mic-off", px(22.)).text_color(rgb(0xf2f3f5)))
                 .into_any_element()
         };
@@ -128,7 +128,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xa12828)))
             .child(tw::icon("phone-off", px(22.)).text_color(rgb(0xffffff)))
-            .says_tip(sw::LEAVE)
+            .says_tip(sw::LEAVE.text())
             .on_click(cx.listener(|this, _, _, cx| this.leave_group_call(cx)))
             .into_any_element();
         Some(StageButtons { hand, mute, leave })
@@ -161,8 +161,8 @@ impl GuildApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .when(speaking, |d| d.child(pill("stage-step-down", sw::MOVE_TO_AUDIENCE, false).on_click(cx.listener(move |this, _, _, cx| this.set_speaker(me.clone(), false, cx)))))
-                .when(info.moderator, |d| d.child(pill("stage-end", sw::END_STAGE, true).on_click(cx.listener(|this, _, w, cx| this.end_stage(w, cx)))))
+                .when(speaking, |d| d.child(pill("stage-step-down", sw::MOVE_TO_AUDIENCE.text(), false).on_click(cx.listener(move |this, _, _, cx| this.set_speaker(me.clone(), false, cx)))))
+                .when(info.moderator, |d| d.child(pill("stage-end", sw::END_STAGE.text(), true).on_click(cx.listener(|this, _, w, cx| this.end_stage(w, cx)))))
                 .into_any_element(),
         )
     }
@@ -238,7 +238,9 @@ impl GuildApp {
             });
             crowd = crowd.child(
                 div()
-                    .w(px(112.))
+                    // Wider where its button's words are.
+                    .min_w(px(112.))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -289,8 +291,8 @@ impl GuildApp {
                 .text_color(rgb(0xffffff))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgba(0x000000e0)))
-                .child(sw::MOVE_TO_AUDIENCE)
-                .says(sw::MOVE_TO_AUDIENCE)
+                .child(sw::MOVE_TO_AUDIENCE.text())
+                .says(sw::MOVE_TO_AUDIENCE.text())
                 .on_click(cx.listener(move |this, _, _, cx| this.set_speaker(who.clone(), false, cx)))
         });
         let label = div()

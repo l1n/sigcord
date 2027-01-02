@@ -5,6 +5,8 @@
 //!
 //! No objc2-vision crate is in our lockfile, so Vision is called through
 //! objc2's `msg_send!` on classes looked up by name.
+//!
+//! Not translated: only a test of ours runs it.
 
 use guild_core::sticker_maker::Mask;
 

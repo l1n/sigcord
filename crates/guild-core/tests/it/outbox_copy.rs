@@ -192,7 +192,7 @@ async fn the_app_closes_mid_copy_and_the_file_is_still_there() {
     let m = row(&you, &g, at).expect("kept");
     let s = m.sending.unwrap();
     assert!(s.failed() && !s.file_gone, "{s:?}");
-    assert_eq!(s.error.as_deref(), Some(INTERRUPTED));
+    assert_eq!(s.error.as_deref(), Some(INTERRUPTED.text()));
     assert_eq!(m.body, "the clip");
     assert_eq!(kept(&dir.0), (vec![], vec![]), "the half-made copy went");
 
@@ -229,9 +229,9 @@ async fn the_app_closes_mid_copy_and_the_file_is_gone() {
 
     let s = row(&you, &g, at).and_then(|m| m.sending).expect("kept");
     assert!(s.failed() && s.file_gone, "{s:?}");
-    assert_eq!(s.error.as_deref(), Some(FILE_GONE));
+    assert_eq!(s.error.as_deref(), Some(FILE_GONE.text()));
     let e = you.retry_send(&g, at).unwrap_err();
-    assert!(e.to_string().contains(FILE_GONE), "{e}");
+    assert!(e.to_string().contains(FILE_GONE.text()), "{e}");
     assert!(row(&you, &g, at).and_then(|m| m.sending).is_some_and(|s| s.failed()), "still there, to delete");
 
     you.discard_send(&g, at).unwrap();
@@ -255,7 +255,7 @@ async fn a_file_gone_before_its_copy_fails_to_delete() {
     until("it fails", || row(&you, &g, at).and_then(|m| m.sending).is_some_and(|s| s.failed())).await;
     let s = row(&you, &g, at).and_then(|m| m.sending).unwrap();
     assert!(s.file_gone);
-    assert_eq!(s.error.as_deref(), Some(FILE_GONE));
+    assert_eq!(s.error.as_deref(), Some(FILE_GONE.text()));
     assert!(you.retry_send(&g, at).is_err());
     you.discard_send(&g, at).unwrap();
     assert!(you.sending(&g).is_empty());

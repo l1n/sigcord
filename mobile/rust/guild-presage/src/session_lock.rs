@@ -82,6 +82,7 @@ pub(crate) const SEND_LIMIT: std::time::Duration = std::time::Duration::from_sec
 /// The same for a send to a whole group (presage posts once per member).
 const GROUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
+// Not translated: group_send.rs says it to people.
 fn too_long() -> presage::Error<<SqliteStore as Store>::Error> {
     presage::Error::IoError(std::io::Error::new(std::io::ErrorKind::TimedOut, "the send took too long"))
 }

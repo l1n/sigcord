@@ -12,6 +12,7 @@
 //! list and the viewer's lines here ([`StoriesView`]), so the desktop and
 //! the phones show the same.
 
+use crate::tr;
 use crate::backend::{Attachment, LinkPreview};
 use crate::ids::{Aci, GroupId};
 use serde::{Deserialize, Serialize};
@@ -223,9 +224,9 @@ impl TextBg {
 
     pub fn label(self) -> &'static str {
         match self {
-            TextBg::None => "None",
-            TextBg::Background => "Background",
-            TextBg::Inverse => "Inverse",
+            TextBg::None => tr!("None", in "what's behind a text story's words: no highlight"),
+            TextBg::Background => tr!("Background", in "what's behind a text story's words: a white box, and the words in their color"),
+            TextBg::Inverse => tr!("Inverse", in "what's behind a text story's words: a box in their color, and white words"),
         }
     }
 }
@@ -320,9 +321,9 @@ pub fn is_video(a: &Attachment) -> bool {
 pub fn age_label(sent_at: u64, now: u64) -> String {
     let mins = now.saturating_sub(sent_at) / 60_000;
     match mins {
-        0 => "Now".into(),
-        1..=59 => format!("{mins}m"),
-        _ => format!("{}h", mins / 60),
+        0 => tr!("Now", in "how old a story is: seconds").into(),
+        1..=59 => tr!("{n}m", in "minutes, short: 5m", n = mins),
+        _ => tr!("{n}h", in "hours, short: 8h", n = mins / 60),
     }
 }
 
@@ -331,11 +332,11 @@ pub fn age_label(sent_at: u64, now: u64) -> String {
 pub fn what(body: &StoryBody) -> String {
     match body {
         StoryBody::Text(t) if !t.text.trim().is_empty() => t.text.trim().to_string(),
-        StoryBody::Text(t) => t.preview.as_ref().map(|p| p.url.clone()).unwrap_or_else(|| "Text".into()),
-        StoryBody::File { attachment, .. } if attachment.gif => "GIF".into(),
-        StoryBody::File { attachment, .. } if is_video(attachment) => "Video".into(),
-        StoryBody::File { attachment, .. } if attachment.content_type.starts_with("image/") => "Photo".into(),
-        StoryBody::File { .. } => "File".into(),
+        StoryBody::Text(t) => t.preview.as_ref().map(|p| p.url.clone()).unwrap_or_else(|| tr!("Text", in "what a story is, in a word").into()),
+        StoryBody::File { attachment, .. } if attachment.gif => tr!("GIF", in "what a story is, in a word").into(),
+        StoryBody::File { attachment, .. } if is_video(attachment) => tr!("Video", in "what a story is, in a word").into(),
+        StoryBody::File { attachment, .. } if attachment.content_type.starts_with("image/") => tr!("Photo", in "what a story is, in a word").into(),
+        StoryBody::File { .. } => tr!("File", in "what a story is, in a word").into(),
     }
 }
 

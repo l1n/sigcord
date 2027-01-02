@@ -19,6 +19,7 @@ impl Misses {
     /// The answer to give at once, if this was asked recently and wasn't there.
     pub(crate) fn recent<T>(&self, who: &Aci) -> Option<BResult<T>> {
         let at = *self.0.borrow().get(who)?;
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         (at.elapsed() < KEEP).then(|| Err(BackendError::NotFound("their profile (asked recently)".into())))
     }
 

@@ -12,6 +12,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'theme.dart';
+import 'pure.dart';
 
 /// What a composer has to say just now; it goes after [lasts], or ✕.
 class ComposerNotice extends ChangeNotifier {
@@ -67,7 +68,7 @@ class ComposerNoticeLine extends StatelessWidget {
                 Icon(Icons.info_outline_rounded, size: 16, color: Palette.blurple),
                 const SizedBox(width: 8),
                 Expanded(child: Text(t, style: TextStyle(color: Palette.text))),
-                IconButton(tooltip: 'Dismiss', icon: const Icon(Icons.close, size: 18), onPressed: notice.clear),
+                IconButton(tooltip: Pure.chat('composer', 'dismiss'), icon: const Icon(Icons.close, size: 18), onPressed: notice.clear),
               ]),
             ),
           );

@@ -8,6 +8,7 @@
 
 use crate::draw::DrawList;
 use crate::labels::Name;
+use guild_core_base::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,7 @@ pub const MAX_ZOOM: u8 = 14;
 /// Shown on the map, each part a link: OpenMapTiles' and OpenStreetMap's
 /// licences ask for theirs (OpenStreetMap's to the page saying the data is
 /// under the ODbL), and OpenFreeMap likes to be named.
+/// Not translated: names, as their licences have them.
 pub const CREDITS: [(&str, &str); 3] =
     [("OpenFreeMap", "https://openfreemap.org"), ("© OpenMapTiles", "https://www.openmaptiles.org/"), ("© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright")];
 /// The template is looked up again after this long (OpenFreeMap moves to a
@@ -65,8 +67,8 @@ impl Trouble {
     /// Said on the map. What's cached still shows, and it's asked again.
     pub fn words(self) -> &'static str {
         match self {
-            Trouble::Unreachable => "Can't reach the map service. Parts of the map may be missing until you're back online.",
-            Trouble::Refused => "The map service isn't sending maps right now. Parts of the map may be missing; trying again soon.",
+            Trouble::Unreachable => tr!("Can't reach the map service. Parts of the map may be missing until you're back online."),
+            Trouble::Refused => tr!("The map service isn't sending maps right now. Parts of the map may be missing; trying again soon."),
         }
     }
 }
@@ -79,6 +81,7 @@ pub type Fetch<'a> = &'a (dyn Fn(&str, usize) -> Result<Vec<u8>, String> + Sync)
 /// The tile URL template from OpenFreeMap's style (and the TileJSON it
 /// points to). Only templates on tiles.openfreemap.org are taken, so a
 /// changed style can't send our requests elsewhere.
+// Not translated: for the log.
 pub fn discover(fetch: Fetch) -> Result<String, String> {
     let style: serde_json::Value = serde_json::from_slice(&fetch(STYLE_URL, MAX_JSON)?).map_err(|e| format!("style: {e}"))?;
     let sources = style.get("sources").and_then(|s| s.as_object()).ok_or("style has no sources")?;
@@ -201,6 +204,7 @@ impl Tiles {
     }
 
     /// A tile's raw bytes (MVT, maybe gzipped).
+    // Not translated: for the log; people read `trouble`'s words.
     pub fn raw(&self, z: u8, x: u32, y: u32, fetch: Fetch) -> Result<Vec<u8>, String> {
         if z > MAX_ZOOM || x >= 1 << z || y >= 1 << z {
             return Err("no such tile".into());

@@ -15,14 +15,13 @@ import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// Core's status for a link or an invite (InviteStatus: "3 of 10 uses ·
-/// Expires", "Used up"), with its time as when_label says it.
-String inviteStatusLine(Json? status) {
-  if (status == null) return '';
-  final line = status['line'] as String? ?? '';
-  final at = status['expires_at'] as int?;
-  return at == null ? line : '$line ${Pure.whenLabel(at)}';
-}
+/// A word of these screens, asked of core (guild_core::server_words::invites).
+String _w(String key) => Pure.serverWords('invites')[key] as String;
+
+/// Core's status for a link or an invite (InviteStatus: "3 of 10 uses",
+/// "Used up"), with when it ends.
+String inviteStatusLine(Json? status) =>
+    status == null ? '' : Pure.inviteLine(status['line'] as String? ?? '', status['expires_at'] as int?);
 
 /// The settings' Invite link row: core's name for the link's mode, and
 /// why it's stopped if it has.
@@ -31,7 +30,7 @@ String inviteModeLine(Json? tree) {
   final modes = (Pure.inviteChoices()['modes'] as List).cast<Map>();
   final label = (modes.where((m) => m['mode'] == mode).firstOrNull ?? modes.first)['label'] as String;
   final status = tree?['invite_status'] as Json?;
-  return [label, if (status?['spent'] == true) inviteStatusLine(status)].join(' · ');
+  return Pure.facts([label, if (status?['spent'] == true) inviteStatusLine(status)]);
 }
 
 /// The invite link section of the "Invite people" sheet.
@@ -101,37 +100,36 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
     // pick (-1) until another is made.
     final expValue = exp == null ? 0 : -1;
     final expired = exp != null && DateTime.now().millisecondsSinceEpoch >= exp;
+    final expiry = DropdownButtonFormField<int>(
+      initialValue: expValue,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: _w('expire_after')),
+      items: [
+        if (exp != null)
+          DropdownMenuItem(value: -1, child: Text(expired ? _w('expired') : Pure.whenLabel(exp), overflow: TextOverflow.ellipsis)),
+        for (final e in (choices['expiries'] as List).cast<Map>())
+          DropdownMenuItem(value: (e['secs'] as int?) ?? 0, child: Text(e['label'] as String)),
+      ],
+      onChanged: busy ? null : (v) => v == null || v == -1 ? null : _limits(secs: v),
+    );
+    final uses = DropdownButtonFormField<int>(
+      initialValue: max,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: _w('max_uses')),
+      items: [
+        for (final u in (choices['max_uses'] as List).cast<Map>())
+          DropdownMenuItem(value: (u['max'] as int?) ?? 0, child: Text(u['label'] as String)),
+      ],
+      onChanged: busy ? null : (v) => v == null ? null : _limits(uses: v),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Row(children: [
-        Expanded(
-          child: DropdownButtonFormField<int>(
-            initialValue: expValue,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Expire after'),
-            items: [
-              if (exp != null)
-                DropdownMenuItem(value: -1, child: Text(expired ? 'Expired' : Pure.whenLabel(exp), overflow: TextOverflow.ellipsis)),
-              for (final e in (choices['expiries'] as List).cast<Map>())
-                DropdownMenuItem(value: (e['secs'] as int?) ?? 0, child: Text(e['label'] as String)),
-            ],
-            onChanged: busy ? null : (v) => v == null || v == -1 ? null : _limits(secs: v),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: DropdownButtonFormField<int>(
-            initialValue: max,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Max uses'),
-            items: [
-              for (final u in (choices['max_uses'] as List).cast<Map>())
-                DropdownMenuItem(value: (u['max'] as int?) ?? 0, child: Text(u['label'] as String)),
-            ],
-            onChanged: busy ? null : (v) => v == null ? null : _limits(uses: v),
-          ),
-        ),
-      ]),
+      // Beside each other where "No limit" fits in half the width.
+      child: LayoutBuilder(
+        builder: (context, box) => (box.maxWidth - 12) / 2 >= 56 + MediaQuery.textScalerOf(context).scale(80)
+            ? Row(children: [Expanded(child: expiry), const SizedBox(width: 12), Expanded(child: uses)])
+            : Column(children: [expiry, const SizedBox(height: 12), uses]),
+      ),
     );
   }
 
@@ -148,7 +146,7 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-        child: Text('INVITE LINK', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        child: Text(_w('link_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
       ),
       if (link != null)
         Container(
@@ -160,14 +158,14 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
               child: SelectableText(link, maxLines: 1, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: Palette.text)),
             ),
             IconButton(
-              tooltip: 'Copy link',
+              tooltip: _w('copy_link'),
               icon: const Icon(Icons.copy_rounded, size: 20),
-              onPressed: () => copyText(link, 'Invite link copied.', store.showNotice, what: Copying.link),
+              onPressed: () => copyText(link, _w('link_copied'), store.showNotice, what: Copying.link),
             ),
             IconButton(
-              tooltip: 'Share link',
+              tooltip: _w('share_link'),
               icon: const Icon(Icons.share_rounded, size: 20),
-              onPressed: () => NativeFiles.shareText('Join ${store.tree?['name'] ?? 'my server'} on Signal: $link'),
+              onPressed: () => NativeFiles.shareText(Pure.serverLine('share_text', {'server': store.tree?['name'], 'link': link})),
             ),
           ]),
         )
@@ -226,7 +224,8 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
           ]),
         ),
       ],
-      Row(children: [
+      // One under the other where their words don't fit in a row.
+      OverflowBar(alignment: link == null ? MainAxisAlignment.end : MainAxisAlignment.spaceBetween, overflowAlignment: OverflowBarAlignment.start, children: [
         if (link != null)
           TextButton.icon(
             onPressed: busy
@@ -238,16 +237,14 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
                     }
                   },
             icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Reset link'),
+            label: Text(_w('reset_link')),
           ),
-        const Spacer(),
         if (store.cap('join_requests'))
           TextButton.icon(
             onPressed: widget.onRequests ?? () => showJoinRequests(context, store),
             icon: Badge(isLabelVisible: requests > 0, label: Text('$requests'), child: const Icon(Icons.how_to_reg_rounded)),
             label: Text(Pure.page('join_requests')),
           ),
-        const SizedBox(width: 8),
       ]),
       if (store.can('invite')) InviteCodesPanel(store: store),
       VanityNamePanel(store: store),
@@ -273,11 +270,12 @@ class InviteCodesPanel extends StatelessWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           scrollable: true,
-          title: const Text('New invite'),
+          title: Text(_w('new_title')),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             DropdownButtonFormField<int>(
               initialValue: secs,
-              decoration: const InputDecoration(labelText: 'Expire after'),
+              isExpanded: true,
+              decoration: InputDecoration(labelText: _w('expire_after')),
               items: [
                 for (final e in (choices['expiries'] as List).cast<Map>())
                   DropdownMenuItem(value: (e['secs'] as int?) ?? 0, child: Text(e['label'] as String))
@@ -287,7 +285,8 @@ class InviteCodesPanel extends StatelessWidget {
             const SizedBox(height: 8),
             DropdownButtonFormField<int>(
               initialValue: uses,
-              decoration: const InputDecoration(labelText: 'Max uses'),
+              isExpanded: true,
+              decoration: InputDecoration(labelText: _w('max_uses')),
               items: [
                 for (final u in (choices['max_uses'] as List).cast<Map>())
                   DropdownMenuItem(value: (u['max'] as int?) ?? 0, child: Text(u['label'] as String))
@@ -296,8 +295,8 @@ class InviteCodesPanel extends StatelessWidget {
             ),
           ]),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create and copy')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(_w('create_and_copy'))),
           ],
         ),
       ),
@@ -313,7 +312,7 @@ class InviteCodesPanel extends StatelessWidget {
       await copyOnly(url, Copying.link);
       await store.reload();
       // Said where the system doesn't say it (copied.dart).
-      if (appConfirmsCopy()) store.showNotice('Invite link copied.');
+      if (appConfirmsCopy()) store.showNotice(_w('link_copied'));
     });
   }
 
@@ -327,14 +326,14 @@ class InviteCodesPanel extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
         child: Row(children: [
-          Expanded(child: Text('INVITES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted))),
-          TextButton.icon(onPressed: on ? () => _create(context) : null, icon: const Icon(Icons.add_link_rounded), label: const Text('New invite')),
+          Expanded(child: Text(_w('codes_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted))),
+          TextButton.icon(onPressed: on ? () => _create(context) : null, icon: const Icon(Icons.add_link_rounded), label: Text(_w('create'))),
         ]),
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
         child: Text(
-          'Each invite is the link with a code: its own expiry and uses, and who made it. People coming with one in this app are let in by its maker’s app while it’s good. Signal’s own apps see the ordinary link.',
+          _w('codes_note'),
           style: TextStyle(fontSize: 12, color: Palette.muted),
         ),
       ),
@@ -344,19 +343,20 @@ class InviteCodesPanel extends StatelessWidget {
           leading: Icon(c['live'] == true ? Icons.link_rounded : Icons.link_off_rounded, color: c['live'] == true ? Palette.muted : Palette.danger),
           title: Text.rich(TextSpan(children: [
             TextSpan(text: c['code'] as String, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
-            TextSpan(text: '  by ${c['by_name']}', style: TextStyle(color: Palette.muted, fontSize: 12)),
+            const TextSpan(text: '  '),
+            TextSpan(text: Pure.serverLine('made_by', {'name': '${c['by_name']}'}), style: TextStyle(color: Palette.muted, fontSize: 12)),
           ])),
           subtitle: Text(inviteStatusLine(c['status'] as Json?)),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             if (c['url'] is String && c['live'] == true)
               IconButton(
-                tooltip: 'Copy link',
+                tooltip: _w('copy_link'),
                 icon: const Icon(Icons.copy_rounded, size: 20),
-                onPressed: () => copyText(c['url'] as String, 'Invite link copied.', store.showNotice, what: Copying.link),
+                onPressed: () => copyText(c['url'] as String, _w('link_copied'), store.showNotice, what: Copying.link),
               ),
             if (c['mine'] == true || manage)
               IconButton(
-                tooltip: 'Delete invite',
+                tooltip: _w('delete'),
                 icon: const Icon(Icons.delete_outline_rounded, size: 20),
                 onPressed: () async {
                   if (!await confirmAsk(context, store, Pure.deleteInviteConfirm(c['code'] as String? ?? ''))) return;
@@ -431,7 +431,7 @@ class _VanityNamePanelState extends State<VanityNamePanel> {
     try {
       await store.guild.call('set_vanity', {'server': store.serverId, 'name': value});
       await _load();
-      store.showNotice(value == null ? 'The vanity name is off.' : 'People can join with ${current ?? value}.');
+      store.showNotice(value == null ? _w('vanity_turned_off') : Pure.serverLine('vanity_saved', {'name': current ?? value}));
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
@@ -448,20 +448,20 @@ class _VanityNamePanelState extends State<VanityNamePanel> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Text('VANITY NAME', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        Text(_w('vanity_heading'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         const SizedBox(height: 6),
         if (!can) ...[
           Row(children: [
             Expanded(child: SelectableText(v!, style: TextStyle(fontFamily: 'monospace', fontSize: 14, color: Palette.text))),
             IconButton(
-              tooltip: 'Copy name',
+              tooltip: _w('copy_name'),
               icon: const Icon(Icons.copy_rounded, size: 20),
-              onPressed: () => copyText(v, 'Name copied.', store.showNotice, what: Copying.text),
+              onPressed: () => copyText(v, _w('name_copied'), store.showNotice, what: Copying.text),
             ),
           ]),
           // What it's for, here rather than in the copy's notice, which
           // Android 13 and later leaves to its own (copied.dart).
-          Text('People join with it under Join a server.', style: TextStyle(fontSize: 12, color: Palette.muted)),
+          Text(_w('vanity_use'), style: TextStyle(fontSize: 12, color: Palette.muted)),
         ] else ...[
           TextField(
             controller: name,
@@ -473,20 +473,17 @@ class _VanityNamePanelState extends State<VanityNamePanel> {
               prefixText: '@',
               errorText: error,
               errorMaxLines: 3,
-              helperText: v != null && host != null
-                  ? 'Answered by $host’s account. People join with it under Join a server.'
-                  : 'The Signal username of an account in this server that answers “join” with the invite link.',
-              helperMaxLines: 3,
+              helperText: v != null && host != null ? Pure.serverLine('vanity_on', {'name': v, 'host': host}) : _w('vanity_note'),
+              helperMaxLines: 12,
             ),
             onSubmitted: (t) => _save(t.trim().isEmpty ? null : t.trim()),
           ),
           const SizedBox(height: 6),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            if (v != null) TextButton(onPressed: busy ? null : () => _save(null), child: const Text('Remove')),
-            const SizedBox(width: 8),
+          OverflowBar(alignment: MainAxisAlignment.end, overflowAlignment: OverflowBarAlignment.end, spacing: 8, overflowSpacing: 4, children: [
+            if (v != null) TextButton(onPressed: busy ? null : () => _save(null), child: Text(_w('remove_vanity'))),
             FilledButton(
               onPressed: busy ? null : () => _save(name.text.trim().isEmpty ? null : name.text.trim()),
-              child: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save'),
+              child: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : Text(Pure.button('save')),
             ),
           ]),
         ],
@@ -558,7 +555,7 @@ class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
     setState(() => busy.add(r['aci'] as String));
     await store.run(() async {
       await store.guild.call(method, {'server': server, 'member': r['aci'], if (method == 'approve_join') 'sync': sync});
-      store.showNotice(method == 'deny_join' ? 'Turned down ${r['name']}.' : 'Let ${r['name']} in.');
+      store.showNotice(Pure.serverLine(method == 'deny_join' ? 'was_turned_down' : 'was_let_in', {'name': '${r['name']}'}));
       await store.reload();
     });
     // Signal's group change takes a moment to clear the request.
@@ -583,15 +580,14 @@ class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: Text(
-                    'People who asked to join with the invite link. Let in (Signal app only) is for someone on the official '
-                    'Signal app: they get the channels, but not the settings sync group.',
+                    Pure.serverLine('requests_note'),
                     style: TextStyle(color: Palette.muted),
                   ),
                 ),
                 if (list.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(32),
-                    child: Text('No one is waiting.', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                    child: Text(Pure.serverLine('no_requests', {'mode': store.tree?['invites'] as String? ?? 'off'}), textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                   ),
                 for (final r in list)
                   Padding(
@@ -613,16 +609,16 @@ class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
                       Wrap(spacing: 8, runSpacing: 6, children: [
                         FilledButton(
                           onPressed: busy.contains(r['aci']) ? null : () => _answer(r, 'approve_join'),
-                          child: const Text('Let in'),
+                          child: Text(_w('let_in')),
                         ),
                         OutlinedButton(
                           onPressed: busy.contains(r['aci']) ? null : () => _answer(r, 'approve_join', sync: false),
-                          child: const Text('Let in (Signal app only)'),
+                          child: Text(_w('let_in_signal')),
                         ),
                         TextButton(
                           style: TextButton.styleFrom(foregroundColor: Palette.danger),
                           onPressed: busy.contains(r['aci']) ? null : () => _answer(r, 'deny_join'),
-                          child: const Text('Turn down'),
+                          child: Text(_w('turn_down')),
                         ),
                       ]),
                       const Divider(height: 20),
@@ -688,7 +684,7 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
       if (!mounted) return;
       setState(() => preview = p);
       if (method == 'join_by_link' && p['joined'] == true) {
-        store.showNotice('Joined ${p['title']}. Its channels show up as Signal adds you to them.');
+        store.showNotice(Pure.serverLine('joined_notice', {'server': '${p['title']}'}));
         await store.reload();
       }
     } catch (e) {
@@ -709,21 +705,21 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
   Widget build(BuildContext context) {
     final p = preview;
     return Scaffold(
-      appBar: AppBar(title: const Text('Join a server')),
+      appBar: AppBar(title: Text(_w('join_title'))),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text('Paste an invite link someone sent you, or type a server’s name.', style: TextStyle(color: Palette.muted)),
+        Text(_w('join_intro'), style: TextStyle(color: Palette.muted)),
         const SizedBox(height: 12),
         TextField(
           controller: link,
           keyboardType: TextInputType.url,
           autocorrect: false,
           decoration: InputDecoration(
-            labelText: 'Invite link or server name',
-            hintText: 'https://signal.group/#… or nightowls.01',
+            labelText: _w('link_or_name'),
+            hintText: Pure.serverLine('join_hint'),
             errorText: error,
             errorMaxLines: 3,
             suffixIcon: IconButton(
-              tooltip: 'Paste',
+              tooltip: _w('paste'),
               icon: const Icon(Icons.content_paste_rounded),
               onPressed: () async {
                 final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
@@ -753,7 +749,7 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
             ]),
           ),
         if (p == null)
-          FilledButton(onPressed: busy ? null : _preview, child: const Text('Preview'))
+          FilledButton(onPressed: busy ? null : _preview, child: Text(_w('look_up')))
         else
           Card(
             color: Palette.sidebar,
@@ -798,7 +794,7 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
                   FilledButton(
                     onPressed: busy ? null : () => _call('join_by_link'),
                     // Core's word while it works, the computer's too.
-                    child: Text(busy ? Pure.inviteWords['joining'] as String : (p['approval'] == true ? 'Ask to join' : 'Join')),
+                    child: Text(busy ? Pure.inviteWords['joining'] as String : Pure.serverLine('join_button', {'server': p['server'] == true, 'approval': p['approval'] == true})),
                   ),
               ]),
             ),

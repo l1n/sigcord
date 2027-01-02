@@ -9,6 +9,8 @@
 //! positions is blanked, and so is what nothing points at, where some dash
 //! cameras put theirs. Only what follows the last box that's needed is cut
 //! off.
+//!
+//! Not translated: a picture's first bytes.
 
 use super::{be32, be64, heif, movie, Piece, Plan, Res, Src, Trouble};
 

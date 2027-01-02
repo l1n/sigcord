@@ -2,6 +2,7 @@
 //! full admin powers), presage (mobile, no group admin yet) and the in-memory
 //! mock used by tests and demo mode.
 
+use crate::{lang, tr};
 use crate::ids::*;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -561,8 +562,24 @@ pub enum RequestAnswer {
     BlockAndDelete,
 }
 
+/// How urgent a message's files are, the most first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FilesTurn {
+    /// People wait for it.
+    #[default]
+    Live,
+    /// An answer to an app that asked for history.
+    History,
+    /// Someone's picture beside their bridged posts.
+    Picture,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutgoingMessage {
+    /// Before which others its files go up, where there's room for only so
+    /// many (guild-signalcli's `uploads/room.rs`).
+    #[serde(skip)]
+    pub turn: FilesTurn,
     pub body: String,
     #[serde(default)]
     pub quote: Option<Quote>,
@@ -723,6 +740,9 @@ pub struct StickerUpload {
     pub cover: Option<u32>,
 }
 
+/// Its `Display` is the log's, in English; people get
+/// [`BackendError::user_text`].
+// Not translated: for the log.
 #[derive(Debug, thiserror::Error)]
 pub enum BackendError {
     #[error("not supported by this backend: {0}")]
@@ -749,6 +769,9 @@ pub enum BackendError {
     /// 429), for this long if it said.
     #[error("Signal is limiting how fast this device sends")]
     RateLimited { retry_after: Option<std::time::Duration> },
+    /// This device's storage is full (`at_rest::is_full`).
+    #[error("this device's storage is full")]
+    Full,
     /// A group change named a revision someone else's change took first
     /// (Signal's 409): fetch the group again and rebuild the change (see
     /// DESIGN.md, Reconciliation, and `group_retry.rs`). Backends only
@@ -757,8 +780,31 @@ pub enum BackendError {
     Conflict,
 }
 
+impl BackendError {
+    /// What it says to people. What a backend or a library adds about why
+    /// comes as it is.
+    pub fn user_text(&self) -> String {
+        match self {
+            // Signal's own backend does all we ask of one: only bots and
+            // the signal-cli one come here.
+            BackendError::Unsupported(_) => self.to_string(),
+            BackendError::Forbidden(why) => lang::because(tr!("not allowed", in "why something didn't work, and what Signal says about it follows"), why),
+            BackendError::NotFound(what) => lang::because(tr!("not found", in "why something didn't work, and what wasn't found follows"), what),
+            BackendError::Other(why) => why.clone(),
+            BackendError::Cancelled => tr!("cancelled", in "why something didn't happen").into(),
+            BackendError::Challenge(c) => c.text().into(),
+            BackendError::Unreachable => tr!("can't reach Signal's file servers on this network").into(),
+            BackendError::RateLimited { .. } => tr!("Signal is limiting how fast this device sends").into(),
+            BackendError::Full => crate::at_rest::words::full(crate::at_rest::words::Os::here()),
+            BackendError::Conflict => tr!("someone else changed the Signal group at the same moment").into(),
+        }
+    }
+}
+
 pub type BResult<T> = Result<T, BackendError>;
 
+// Not translated: what a backend can't do (`Unsupported`): only bots' can't,
+// and their log has it.
 #[async_trait]
 pub trait Backend: Send + Sync + 'static {
     fn me(&self) -> Aci;
@@ -1086,6 +1132,7 @@ pub trait Backend: Send + Sync + 'static {
     /// Get ready to link anew: unlink from Signal if it can be done now,
     /// and have the next start show a code, everything else kept.
     async fn link_again(&self) -> BResult<()> {
+        // Not translated: both apps' backend has its own; this is the others'.
         Err(BackendError::Other("this app can't link again".into()))
     }
     /// Answer a [`BackendError::Challenge`] with its token and a solved
@@ -1171,16 +1218,19 @@ impl CallInfo {
 
     /// The same beside a picture the app draws.
     pub fn words(&self, now: u64, at: u64) -> String {
-        let kind = if self.video { "video call" } else { "voice call" };
-        match self.state_at(now, at) {
-            "ringing" => format!("Incoming {kind}"),
-            "missed" if self.held => format!("Missed {kind} {}", crate::notify_profiles::WHILE_ON),
-            "missed" => format!("Missed {kind}"),
-            "answered" if self.outgoing => format!("Outgoing {kind}"),
-            "answered" => format!("Incoming {kind}"),
-            "unanswered" => format!("Outgoing {kind} · no answer"),
-            _ => "Group call".into(),
+        let outgoing = || if self.video { tr!("Outgoing video call") } else { tr!("Outgoing voice call") };
+        match (self.state_at(now, at), self.video) {
+            ("answered", _) if self.outgoing => outgoing(),
+            ("unanswered", _) => return lang::facts([outgoing(), tr!("no answer", in "a call you made, in a chat, after what kind it was")]),
+            ("ringing" | "answered", true) => tr!("Incoming video call"),
+            ("ringing" | "answered", false) => tr!("Incoming voice call"),
+            ("missed", true) if self.held => tr!("Missed video call while notification profile on"),
+            ("missed", false) if self.held => tr!("Missed voice call while notification profile on"),
+            ("missed", true) => tr!("Missed video call"),
+            ("missed", false) => tr!("Missed voice call"),
+            _ => tr!("Group call", in "a call in a group, in its chat"),
         }
+        .into()
     }
 
     /// Ringing for over a minute without word means missed; one held back
@@ -1257,6 +1307,7 @@ pub struct SyncedLink {
 /// Both keys open the link: neither is for a log.
 impl std::fmt::Debug for SyncedLink {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Not translated: for the log.
         write!(f, "SyncedLink(admin: {}, deleted: {})", !self.passkey.is_empty(), self.deleted_at != 0)
     }
 }

@@ -847,7 +847,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
           for (final r in quickReactionsOf(store).call)
-            Semantics(button: true, label: Pure.spoken('react_with', r), child: InkResponse(
+            Semantics(button: true, label: Pure.spokenDoes('react_with', r), child: InkResponse(
               radius: 24,
               onTap: () {
                 if (group) {

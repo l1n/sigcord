@@ -111,6 +111,7 @@ impl Mic for NoMic {
         (0, vn::db_of(&[]))
     }
     fn stop(&mut self) -> Result<u64, String> {
+        // Not translated: for us.
         Err("not recording".into())
     }
     fn cancel(&mut self) {}
@@ -164,6 +165,7 @@ impl Mic for MadeUp {
     fn stop(&mut self) -> Result<u64, String> {
         let ms = self.ms().min(vn::MAX_MS);
         self.started = None;
+        // Not translated: for us.
         let path = self.path.take().ok_or("not recording")?;
         let frames = (ms * vn::SAMPLE_RATE as u64 / 1000) as usize;
         let fill = |from: usize, out: &mut [f32]| {

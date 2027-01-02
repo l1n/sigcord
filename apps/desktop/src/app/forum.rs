@@ -36,7 +36,7 @@ impl GuildApp {
 
         let mut chips = div().flex().flex_wrap().items_center().gap_1();
         if !ch.tags.is_empty() {
-            chips = chips.child(chip("forum-all", "All", none_picked).on_click(cx.listener(|this, _, _, cx| {
+            chips = chips.child(chip("forum-all", guild_core::chat_pages::posts::WORDS.all.text(), none_picked).on_click(cx.listener(|this, _, _, cx| {
                 this.forum_filter.clear();
                 cx.notify();
             })));
@@ -63,7 +63,7 @@ impl GuildApp {
             .gap_3()
             .child(div().flex_1().min_w(px(0.)).child(chips))
             .when(ch.can_send || (ch.joined && self.must_agree()), |d| {
-                d.child(Button::new("new-post").primary().label(forum_words::NEW_POST).on_click(cx.listener(move |this, _, w, cx| {
+                d.child(Button::new("new-post").primary().label(forum_words::NEW_POST.text()).on_click(cx.listener(move |this, _, w, cx| {
                     // Rules first, then posting.
                     if this.must_agree() {
                         this.open_rules(w, cx)
@@ -158,7 +158,7 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w(px(0.)).text_base().font_weight(FontWeight::BOLD).text_color(title).child(tw::line(&p.name, px(18.))))
-                    .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED))),
+                    .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED.text()))),
             )
             .when(!p.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(p.tags.iter().map(|t| tag_pill(t)))))
             .when(!preview_of(p).is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).line_clamp(2).text_ellipsis().child(SharedString::from(preview_of(p)))))
@@ -233,7 +233,7 @@ impl GuildApp {
                             .text_xs()
                             .text_color(t::faint())
                             .child(tw::icon("message-square", px(12.)).text_color(t::faint()))
-                            .child(SharedString::from(format!("{replies} · {}", p.created_by_name))),
+                            .child(SharedString::from(guild_core::lang::facts([replies.as_str(), &p.created_by_name]))),
                     ),
             )
             .says(guild_core::spoken::line([p.name.clone(), forum_words::replies(p.count), p.created_by_name.clone()]))
@@ -307,7 +307,7 @@ impl GuildApp {
                         }
                     });
                     cx.spawn_in(w, async move |this, cx| {
-                        let res = h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| moderation::error_text(&e)));
+                        let res = crate::outcome::of(h.await);
                         let _ = this.update_in(cx, |a, w, cx| match res {
                             Ok(id) => a.open_thread(id, w, cx),
                             Err(e) => a.notify_error(e, cx),
@@ -317,7 +317,7 @@ impl GuildApp {
                 });
             });
             d.title(SharedString::from(words.title.clone())).w(px(520.)).child(form.clone()).footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("post-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
+                div().flex().justify_end().gap_2().pt_3().child(Button::new("post-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
         // After it opened: it remembers what had the focus before.
@@ -332,14 +332,14 @@ impl GuildApp {
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (p2, app2, sid2, id2) = (picker.clone(), app.clone(), sid.clone(), id.clone());
-            let ok = Button::new("tags-ok").primary().label("Save").on_click(move |_, w, cx| {
+            let ok = Button::new("tags-ok").primary().label(guild_core::button_words::SAVE.text()).on_click(move |_, w, cx| {
                 let tags = p2.read(cx).picked.clone();
                 let (sid, id) = (sid2.clone(), id2.clone());
                 app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.set_thread_tags(&sid, &id, &tags).await }));
                 w.close_dialog(cx);
             });
-            d.title(guild_core::thread_words::POST_TAGS).w(px(420.)).child(picker.clone()).footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("tags-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
+            d.title(guild_core::thread_words::POST_TAGS.text()).w(px(420.)).child(picker.clone()).footer(
+                div().flex().justify_end().gap_2().pt_3().child(Button::new("tags-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
     }
@@ -452,14 +452,14 @@ impl Render for PostForm {
         div()
             .flex()
             .flex_col()
-            .when(self.media, |d| d.child(label(w.file.to_uppercase())))
+            .when(self.media, |d| d.child(label(guild_core::lang::capitals(&w.file).to_string())))
             .children(file_row)
-            .child(label(w.name.to_uppercase()))
+            .child(label(guild_core::lang::capitals(&w.name).to_string()))
             .child(Input::new(&self.title).aria_label(w.name.clone()))
-            .child(label(w.body.to_uppercase()))
+            .child(label(guild_core::lang::capitals(&w.body).to_string()))
             .child(body)
             .children(lists.map(|l| div().pt_1().child(l)))
-            .when(!self.tags.is_empty(), |d| d.child(label(w.tags.to_uppercase())).child(chips))
+            .when(!self.tags.is_empty(), |d| d.child(label(guild_core::lang::capitals(&w.tags).to_string())).child(chips))
             .child(div().pt_2().text_xs().text_color(t::faint()).words(w.note.clone()))
             .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).words(e)))
     }
@@ -477,7 +477,7 @@ impl Render for TagPicker {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_sm().text_color(t::muted()).child(if self.tags.is_empty() { guild_core::thread_words::TAGS_NONE } else { guild_core::thread_words::TAGS_PICK }))
+            .child(div().text_sm().text_color(t::muted()).child(if self.tags.is_empty() { guild_core::thread_words::TAGS_NONE.text() } else { guild_core::thread_words::TAGS_PICK.text() }))
             .child(chips)
     }
 }

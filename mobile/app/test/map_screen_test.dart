@@ -26,6 +26,7 @@ import 'package:signal_guilds/pictures.dart' show Filling;
 import 'package:signal_guilds/pure.dart';
 
 import 'friend_map_test.dart' show FakeSource, sampleList, enabledView;
+import 'map_play_test.dart' show forLong;
 
 Map<String, dynamic> friend(String aci, String name, double? lat, double? lon, {Map<String, dynamic> look = const {}}) => {
       'aci': aci,
@@ -102,9 +103,9 @@ Future<void> done(WidgetTester tester) async {
 // Us at the Marina (enabledView): a friend near, one off to the east, one
 // nowhere.
 final three = [
-  friend('ada', 'Ada', 37.8040, -122.4460, look: {'doing': 'On the move', 'line': 'On the move', 'pin': 'On the move'}),
+  friend('ada', 'Ada', 37.8040, -122.4460, look: {'line': 'On the move', 'pin': 'On the move'}),
   friend('bea', 'Bea', 37.8020, -122.2000),
-  friend('cal', 'Cal', null, null, look: {'doing': 'Location hidden', 'line': 'Location hidden', 'near': ''}),
+  friend('cal', 'Cal', null, null, look: {'line': 'Location hidden', 'near': ''}),
 ];
 
 void main() {
@@ -180,10 +181,11 @@ void main() {
   testWidgets('a friend’s card says it all, however large the text', (tester) async {
     final ada = {
       ...friend('ada', 'Ada', 37.8040, -122.4460),
-      'status': {'icon': 'work', 'line': 'At your work, with you', 'short': 'At your work', 'lasting': 'for 2 h'},
+      'status': {'icon': 'work', 'line': 'At your work, with you', 'short': 'At your work', 'full': forLong('At your work, with you', ' for 2 h')},
+      'look': {'doing': forLong('At your work, with you', ' for 2 h'), 'near': '1 km away', 'line': 'At your work, with you'},
     };
-    // (At the usual size two lines are enough, but not in the tests' letters.)
-    for (final large in [1.5, 2.0, 3.1]) {
+    // (The tests' letters are wide, as a language's words can be long.)
+    for (final large in [1.0, 1.5, 2.0, 3.1]) {
       tester.view.physicalSize = const Size(1080, 2200);
       tester.view.devicePixelRatio = 2.75;
       addTearDown(tester.view.reset);
@@ -418,7 +420,7 @@ void main() {
     ]);
     expect(pin('ada'), findsNothing);
     // Each one's line is said, though there's room only for marks.
-    expect(find.bySemanticsLabel('Ada, Bea and Cal. Ada, Walking. Bea, 1 km away. Cal, 1 km away'), findsOneWidget);
+    expect(find.bySemanticsLabel('Ada, Bea and Cal. Ada, Walking. Bea, 1 km away. Cal, 1 km away.'), findsOneWidget);
     expect(find.descendant(of: find.byType(MapPins), matching: find.byType(MapDoing)), findsNWidgets(3));
     await tester.tap(find.text('Ada, Bea and Cal'));
     await tester.pumpAndSettle();

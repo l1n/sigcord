@@ -14,7 +14,8 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-
+use crate::lang::Word;
+use crate::{tr, word};
 
 /// What the file is called, which recipients get as its name.
 pub const FILE_NAME: &str = "voice-message.m4a";
@@ -35,12 +36,12 @@ pub const MIN_MS: u64 = 600;
 pub const MAX_MS: u64 = 60 * 60 * 1000;
 
 /// Said when a recording ends before [`MIN_MS`].
-pub const TOO_SHORT: &str = "That was too short to send. Record a little longer.";
+pub const TOO_SHORT: Word = word!("That was too short to send. Record a little longer.", in "a voice message");
 /// Said when a recording reaches [`MAX_MS`] and stops by itself.
-pub const AT_LIMIT: &str = "Voice messages are limited to one hour, so recording stopped. Send it or delete it.";
+pub const AT_LIMIT: Word = word!("Voice messages are limited to one hour, so recording stopped. Send it or delete it.");
 /// A voice message goes alone (Signal's apps send it so; Signal Desktop
 /// says "A voice message must have only one attachment").
-pub const ALONE: &str = "A voice message goes on its own. Send or remove the files waiting first.";
+pub const ALONE: Word = word!("A voice message goes on its own. Send or remove the files waiting first.");
 
 /// Where to turn the microphone back on, as each system puts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,15 +59,15 @@ pub enum System {
 /// Microphone access is off: what to do about it.
 pub fn mic_off(on: System) -> &'static str {
     match on {
-        System::Mac => "Microphone access is off for sigcord. Turn it on in System Settings › Privacy & Security › Microphone, then try again.",
-        System::Windows => "Microphone access is off for sigcord. In Settings › Privacy & security › Microphone, turn on Microphone access and Let desktop apps access your microphone, then try again.",
-        System::Linux => "Microphone access is off for sigcord. Turn the microphone on in your system's sound or privacy settings, then try again.",
-        System::Phone => "Microphone access is off. Turn it on in Settings to record.",
+        System::Mac => tr!("Microphone access is off for sigcord. Turn it on in System Settings › Privacy & Security › Microphone, then try again.", in "macOS: Settings' own words, as the system has them in your language"),
+        System::Windows => tr!("Microphone access is off for sigcord. In Settings › Privacy & security › Microphone, turn on Microphone access and Let desktop apps access your microphone, then try again.", in "Windows: Settings' own words, as the system has them in your language"),
+        System::Linux => tr!("Microphone access is off for sigcord. Turn the microphone on in your system's sound or privacy settings, then try again."),
+        System::Phone => tr!("Microphone access is off. Turn it on in Settings to record."),
     }
 }
 
 /// The computer has no microphone to record from.
-pub const NO_MIC: &str = "No microphone was found. Connect one, or choose one in your system's sound settings, then try again.";
+pub const NO_MIC: Word = word!("No microphone was found. Connect one, or choose one in your system's sound settings, then try again.");
 
 /// The microphone is there but busy: another app has it to itself, or on
 /// Linux the sound server (PipeWire, PulseAudio) holds it and sigcord,
@@ -74,16 +75,16 @@ pub const NO_MIC: &str = "No microphone was found. Connect one, or choose one in
 /// plugin. What to do, with what to install there.
 pub fn mic_busy(on: System) -> &'static str {
     match on {
-        System::Linux => "The microphone is busy. If your system uses PipeWire or PulseAudio, install its ALSA plugin (pipewire-alsa, or pulseaudio-alsa) so sigcord can reach it, then try again.",
-        _ => "The microphone is busy in another app. Close it there, then try again.",
+        System::Linux => tr!("The microphone is busy. If your system uses PipeWire or PulseAudio, install its ALSA plugin (pipewire-alsa, or pulseaudio-alsa) so sigcord can reach it, then try again."),
+        _ => tr!("The microphone is busy in another app. Close it there, then try again."),
     }
 }
 
 /// The recorder failed to start or to finish: `why` is the system's.
 pub fn record_failed(why: &str) -> String {
     match why.trim() {
-        "" => crate::tr!("Couldn't record a voice message.").into(),
-        why => crate::tr!("Couldn't record a voice message: {why}", why = crate::lang::ended(why)),
+        "" => tr!("Couldn't record a voice message.").into(),
+        why => tr!("Couldn't record a voice message: {why}", why = crate::lang::ended(why)),
     }
 }
 
@@ -378,12 +379,12 @@ mod tests {
         assert!(mic_off(System::Windows).contains("Let desktop apps access your microphone"));
         assert!(mic_off(System::Linux).ends_with("then try again."));
         assert!(mic_busy(System::Linux).contains("pipewire-alsa"));
-        for s in [mic_off(System::Mac), mic_off(System::Windows), mic_off(System::Linux), NO_MIC, mic_busy(System::Linux), mic_busy(System::Windows)] {
+        for s in [mic_off(System::Mac), mic_off(System::Windows), mic_off(System::Linux), NO_MIC.text(), mic_busy(System::Linux), mic_busy(System::Windows)] {
             assert!(s.ends_with("then try again."), "{s}");
         }
         assert_eq!(record_failed("The device is busy."), "Couldn't record a voice message: The device is busy.");
         assert_eq!(record_failed(" "), "Couldn't record a voice message.");
-        for s in [TOO_SHORT, AT_LIMIT, ALONE] {
+        for s in [TOO_SHORT.text(), AT_LIMIT.text(), ALONE.text()] {
             assert!(s.ends_with('.'), "{s}");
         }
     }

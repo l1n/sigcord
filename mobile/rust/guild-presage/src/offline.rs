@@ -72,5 +72,6 @@ pub(crate) async fn link(
         ephemeral_backup_key: o.key,
         read_receipts: Some(true),
     };
+    // Not translated: made up, for tests.
     Manager::finish_linking(store, SignalServers::Production, name, "made up".into(), data, on_registered).await
 }

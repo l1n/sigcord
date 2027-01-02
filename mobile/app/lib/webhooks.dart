@@ -12,6 +12,9 @@ import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
+/// A word of these screens, asked of core (guild_core::server_words::webhooks).
+String _w(String key) => Pure.serverWords('webhooks')[key] as String;
+
 Future<void> showWebhooks(BuildContext context, GuildStore store) async {
   final server = store.serverId;
   if (server == null) return;
@@ -78,28 +81,27 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: const Text('Webhook URL'),
+        title: Text(_w('ready')),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Copy it now: it’s shown only this once. Anyone with it can post in the channel.',
-              style: TextStyle(color: Palette.muted)),
+          Text(Pure.sentences([_w('ready_note'), _w('once')]), style: TextStyle(color: Palette.muted)),
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
             // Not selectable: Copy copies it as a secret (copied.dart), as
             // the computer's does; the selection menu's Copy wouldn't.
-            child: Text(url ?? 'Its host hasn’t said where it takes posts yet.',
+            child: Text(url ?? _w('no_url'),
                 style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: Palette.text)),
           ),
         ]),
         actions: [
           if (url != null)
             TextButton.icon(
-              onPressed: () => copyText(url, 'Webhook URL copied.', store.showNotice, what: Copying.webhookUrl),
+              onPressed: () => copyText(url, _w('url_copied'), store.showNotice, what: Copying.webhookUrl),
               icon: const Icon(Icons.copy_rounded),
-              label: const Text('Copy'),
+              label: Text(_w('copy')),
             ),
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(Pure.button('done'))),
         ],
       ),
     );
@@ -109,10 +111,10 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
   Widget build(BuildContext context) {
     final h = hooks;
     return Scaffold(
-      appBar: AppBar(title: const Text('Webhooks')),
+      appBar: AppBar(title: Text(Pure.page('webhooks'))),
       floatingActionButton: h == null
           ? null
-          : FloatingActionButton.extended(onPressed: _create, icon: const Icon(Icons.add_link_rounded), label: const Text('New webhook')),
+          : FloatingActionButton.extended(onPressed: _create, icon: const Icon(Icons.add_link_rounded), label: Text(_w('new'))),
       body: h == null
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -120,17 +122,13 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
               child: ListView(padding: const EdgeInsets.only(bottom: 96), children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Text(
-                    'Other services (CI, alerts, feeds) post to a webhook’s URL, and the posts show up in its channel under '
-                    'its name. A member’s guild-admind, started with --webhooks, takes the posts and sends them on.',
-                    style: TextStyle(color: Palette.muted),
-                  ),
+                  // It says so too when nobody here hosts them.
+                  child: Text(Pure.serverLine('webhooks_intro', {'hosted': hosts.isNotEmpty}), style: TextStyle(color: Palette.muted)),
                 ),
-                if (hosts.isEmpty) const _NoHosts(),
                 if (h.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(32),
-                    child: Center(child: Text('No webhooks yet.', style: TextStyle(color: Palette.muted))),
+                    child: Center(child: Text(_w('none'), style: TextStyle(color: Palette.muted))),
                   ),
                 for (final w in h)
                   ListTile(
@@ -140,7 +138,7 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
                     subtitle: EmojiText('${w['line']}\n${w['made_by']}', store: store, ours: true),
                     isThreeLine: true,
                     trailing: IconButton(
-                      tooltip: 'Delete webhook',
+                      tooltip: _w('delete'),
                       icon: Icon(Icons.delete_outline_rounded, color: Palette.danger),
                       onPressed: () => _delete(w),
                     ),
@@ -162,11 +160,7 @@ class _NoHosts extends StatelessWidget {
           Icon(Icons.dns_outlined, color: Palette.muted),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              'Nobody in this server hosts webhooks yet. A member needs to run guild-admind with --webhooks (and a public '
-              'address) for webhooks to take posts.',
-              style: TextStyle(color: Palette.text),
-            ),
+            child: Text(_w('no_hosts'), style: TextStyle(color: Palette.text)),
           ),
         ]),
       );
@@ -201,7 +195,7 @@ class _NewWebhookState extends State<_NewWebhook> {
 
   bool get _ready => name.text.trim().isNotEmpty && channel != null && host != null && !busy;
 
-  /// Create webhook, and the keyboard's Done.
+  /// Create Webhook, and the keyboard's Done.
   Future<void> _create() async {
     if (!_ready) return;
     setState(() => busy = true);
@@ -232,13 +226,13 @@ class _NewWebhookState extends State<_NewWebhook> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-            Text('New webhook', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+            Text(_w('new'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
             const SizedBox(height: 14),
             TextField(
               controller: name,
               autofocus: true,
               maxLength: Pure.limits['webhook_name'] as int,
-              decoration: const InputDecoration(labelText: 'Name', hintText: 'Builds', counterText: ''),
+              decoration: InputDecoration(labelText: _w('name'), hintText: _w('name_hint'), counterText: ''),
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => _create(),
             ),
@@ -246,7 +240,7 @@ class _NewWebhookState extends State<_NewWebhook> {
             DropdownButtonFormField<String>(
               initialValue: channel,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Channel'),
+              decoration: InputDecoration(labelText: _w('channel')),
               items: [
                 for (final c in channels)
                   DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, ours: true, maxLines: 1)),
@@ -260,12 +254,12 @@ class _NewWebhookState extends State<_NewWebhook> {
               DropdownButtonFormField<String>(
                 initialValue: host,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Hosted by', helperText: 'Whose guild-admind takes its posts'),
+                decoration: InputDecoration(labelText: _w('host'), helperText: _w('host_note'), helperMaxLines: 2),
                 items: [
                   for (final h in widget.hosts)
                     DropdownMenuItem(
                       value: h['aci'] as String,
-                      child: EmojiText('${h['name']} · ${h['base_url']}', store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      child: EmojiText(Pure.facts([h['name'] as String?, h['base_url'] as String?]), store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                 ],
                 onChanged: (v) => setState(() => host = v),
@@ -273,7 +267,7 @@ class _NewWebhookState extends State<_NewWebhook> {
             const SizedBox(height: 16),
             FilledButton(
               onPressed: ok ? _create : null,
-              child: const Text('Create webhook'),
+              child: Text(_w('create')),
             ),
           ]),
         ),

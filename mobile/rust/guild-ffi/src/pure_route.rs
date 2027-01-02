@@ -3,6 +3,7 @@
 //! area's methods stay in its own file instead of pure.rs's long enum.
 //! Each area gives its methods' names, its request enum and its answers.
 
+use crate::refusal::bad_request;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
@@ -21,7 +22,7 @@ pub(crate) fn route<R: DeserializeOwned>(request: &str, methods: &[&str], answer
     }
     let out = match serde_json::from_value::<R>(head) {
         Ok(r) => json!({"ok": answer(r)}),
-        Err(e) => json!({"err": format!("bad request: {e}")}),
+        Err(e) => json!({"err": bad_request(e).to_string()}),
     };
     Some(out.to_string())
 }

@@ -5,6 +5,8 @@
 //! would ask for the login password (tried: encryption-at-rest.md, The Mac
 //! and its signature). The Enclave wraps for any app of this user on this
 //! Mac: no question, and the wrapped key is no use on any other machine.
+//!
+//! Not translated: for the log: people get guild-core-files' at_rest/words.rs.
 
 #![allow(non_upper_case_globals)] // Security's own names, in patterns.
 

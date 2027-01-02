@@ -12,6 +12,9 @@ use crate::backend::Contact;
 use crate::ids::*;
 use crate::manifest::*;
 use crate::template::Template;
+use crate::lang::{bold, Line, Word};
+use crate::when::Local;
+use crate::{lang, tr, tr_n, word};
 pub use crate::confirm::Confirm;
 pub use crate::manifest::ROLE_COLORS;
 use serde::{Deserialize, Serialize};
@@ -267,9 +270,9 @@ pub fn member_actions(m: &Manifest, me: &Aci, who: &Aci, name: &str, now: u64) -
 /// reports inbox's.
 pub fn kick_confirm(name: &str, server: &str) -> Confirm {
     Confirm {
-        title: format!("Kick {name} from {server}?"),
-        body: "They leave every channel's Signal group. A new invite brings them back.".into(),
-        action: "Kick".into(),
+        title: tr!("Kick {name} from {server}?"),
+        body: tr!("They leave every channel's Signal group. A new invite brings them back.").into(),
+        action: tr!("Kick", in "a button: takes somebody out of a server; they can come back").into(),
         danger: true,
         reason: Some(crate::mod_reason::field()),
     }
@@ -279,9 +282,9 @@ pub fn kick_confirm(name: &str, server: &str) -> Confirm {
 /// reports inbox's.
 pub fn ban_confirm(name: &str, server: &str) -> Confirm {
     Confirm {
-        title: format!("Ban {name} from {server}?"),
-        body: "They leave every channel's Signal group, and nobody can invite them back until they're unbanned. Their messages stay.".into(),
-        action: "Ban".into(),
+        title: tr!("Ban {name} from {server}?"),
+        body: tr!("They leave every channel's Signal group, and nobody can invite them back until they're unbanned. Their messages stay.").into(),
+        action: tr!("Ban", in "a button: takes somebody out of a server; they can't come back").into(),
         danger: true,
         reason: Some(crate::mod_reason::field()),
     }
@@ -310,7 +313,7 @@ pub fn by_presence(sections: Vec<crate::views::MemberSection>) -> Vec<crate::vie
     }
     if !offline.is_empty() {
         offline.sort_by_key(|m| m.name.to_lowercase());
-        out.push(MemberSection { title: "Offline".into(), color: None, offline: true, members: offline });
+        out.push(MemberSection { title: tr!("Offline", in "a heading in the list of members: those who aren't there now").into(), color: None, offline: true, members: offline });
     }
     out
 }
@@ -410,7 +413,7 @@ pub fn role_editor(m: &Manifest, me: &Aci, role: Option<&RoleId>) -> RoleEditor 
         .iter()
         .map(|(p, key, label)| {
             let is_on = on.0 & p.0 != 0;
-            PermissionChoice { key: (*key).into(), label: (*label).into(), on: is_on, can_change: editable && (is_on || held.contains(*p)) }
+            PermissionChoice { key: (*key).into(), label: label.text().into(), on: is_on, can_change: editable && (is_on || held.contains(*p)) }
         })
         .collect();
     let delete = r.map(|r| {
@@ -443,51 +446,63 @@ pub fn role_editor(m: &Manifest, me: &Aci, role: Option<&RoleId>) -> RoleEditor 
 /// "3 of 10 uses · Expires", then the app's " Tue 14:00".
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteStatus {
-    /// "3 of 10 uses · Never expires", "Used once · Expires", or why it
-    /// stopped: "Expired", "Used up".
+    /// "3 of 10 uses · Never expires", "Used once", or why it stopped:
+    /// "Expired", "Used up".
     pub line: String,
-    /// Write this time after `line`.
+    /// When it ends: [`InviteStatus::with_time`] says so after `line`.
     #[serde(default)]
     pub expires_at: Option<u64>,
     /// It lets nobody in any more.
     pub spent: bool,
 }
 
-pub fn invite_status(l: &InviteLimits, now: u64) -> InviteStatus {
-    if l.expired(now) {
-        return InviteStatus { line: "Expired".into(), expires_at: None, spent: true };
-    }
-    if l.used_up() {
-        return InviteStatus { line: "Used up".into(), expires_at: None, spent: true };
-    }
-    let uses = match l.max_uses {
-        Some(1) => format!("{} of 1 use", l.uses),
-        Some(n) => format!("{} of {n} uses", l.uses),
-        None if l.uses == 1 => "Used once".into(),
-        None => format!("Used {} times", l.uses),
-    };
-    match l.expires_at {
-        Some(t) => InviteStatus { line: format!("{uses} · Expires"), expires_at: Some(t), spent: false },
-        None => InviteStatus { line: format!("{uses} · Never expires"), expires_at: None, spent: false },
+impl InviteStatus {
+    /// "Used once · Expires Tomorrow at 9:00 AM". `expires`: `expires_at`
+    /// with its offset.
+    pub fn with_time(&self, expires: Option<Local>, now: Local, clock24: bool) -> String {
+        invite_line(&self.line, expires, now, clock24)
     }
 }
 
+pub fn invite_line(line: &str, expires: Option<Local>, now: Local, clock24: bool) -> String {
+    let ends = expires.map(|t| tr!("Expires {when}", in "an invite link, after how often it was used", when = crate::when::when_label(t, now, clock24)));
+    lang::facts([line.to_string(), ends.unwrap_or_default()])
+}
+
+pub fn invite_status(l: &InviteLimits, now: u64) -> InviteStatus {
+    if l.expired(now) {
+        return InviteStatus { line: tr!("Expired", in "an invite link").into(), expires_at: None, spent: true };
+    }
+    if l.used_up() {
+        return InviteStatus { line: tr!("Used up", in "an invite link").into(), expires_at: None, spent: true };
+    }
+    let uses = match l.max_uses {
+        Some(n) => tr_n!(n, "{used} of 1 use", "{used} of {n} uses", in "an invite link: how often it was used, and how often it may be", used = l.uses),
+        None => tr_n!(n = l.uses, "Used once", "Used {n} times", in "an invite link"),
+    };
+    let line = match l.expires_at {
+        Some(_) => uses,
+        None => lang::facts([uses.as_str(), tr!("Never expires", in "an invite link")]),
+    };
+    InviteStatus { line, expires_at: l.expires_at, spent: false }
+}
+
 /// The invite link's modes: core's word, its name, what it does.
-pub const INVITE_MODES: [(&str, &str, &str); 3] = [
-    ("off", "Off", "No link. Only people you add can join."),
-    ("approval", "Ask to join", "Anyone with the link asks to join. Someone who may invite lets them in."),
-    ("open", "Anyone with the link", "Anyone with the link joins right away."),
+pub const INVITE_MODES: [(&str, Word, Word); 3] = [
+    ("off", word!("Off", in "who can join with a server's invite link"), word!("No link. Only people you add can join.")),
+    ("approval", word!("Ask to join", in "who can join with a server's invite link"), word!("Anyone with the link asks to join. Someone who may invite lets them in.")),
+    ("open", word!("Anyone with the link", in "who can join with a server's invite link"), word!("Anyone with the link joins right away.")),
 ];
 
 /// Discord's "Expire after" choices, in seconds (None: never).
-pub const INVITE_EXPIRIES: [(Option<u64>, &str); 7] = [
-    (Some(30 * 60), "30 minutes"),
-    (Some(3_600), "1 hour"),
-    (Some(6 * 3_600), "6 hours"),
-    (Some(12 * 3_600), "12 hours"),
-    (Some(86_400), "1 day"),
-    (Some(7 * 86_400), "7 days"),
-    (None, "Never"),
+pub const INVITE_EXPIRIES: [(Option<u64>, Word); 7] = [
+    (Some(30 * 60), word!("30 minutes", in "after how long an invite link expires")),
+    (Some(3_600), word!("1 hour", in "after how long an invite link expires")),
+    (Some(6 * 3_600), word!("6 hours", in "after how long an invite link expires")),
+    (Some(12 * 3_600), word!("12 hours", in "after how long an invite link expires")),
+    (Some(86_400), word!("1 day", in "after how long an invite link expires")),
+    (Some(7 * 86_400), word!("7 days", in "after how long an invite link expires")),
+    (None, word!("Never", in "after how long an invite link expires")),
 ];
 
 /// Discord's "Max uses" choices (None: no limit).
@@ -495,9 +510,8 @@ pub const INVITE_MAX_USES: [Option<u32>; 7] = [None, Some(1), Some(5), Some(10),
 
 pub fn max_uses_label(n: Option<u32>) -> String {
     match n {
-        None => "No limit".into(),
-        Some(1) => "1 use".into(),
-        Some(n) => format!("{n} uses"),
+        None => tr!("No limit", in "how often an invite link can be used").into(),
+        Some(n) => tr_n!(n, "1 use", "{n} uses", in "how often an invite link can be used"),
     }
 }
 
@@ -537,8 +551,8 @@ pub fn invite_choices(current: Option<u32>) -> InviteChoices {
         max.insert(at, current);
     }
     InviteChoices {
-        modes: INVITE_MODES.iter().map(|(m, l, w)| ModeChoice { mode: (*m).into(), label: (*l).into(), meaning: (*w).into() }).collect(),
-        expiries: INVITE_EXPIRIES.iter().map(|(s, l)| ExpiryChoice { secs: *s, label: (*l).into() }).collect(),
+        modes: INVITE_MODES.iter().map(|(m, l, w)| ModeChoice { mode: (*m).into(), label: l.text().into(), meaning: w.text().into() }).collect(),
+        expiries: INVITE_EXPIRIES.iter().map(|(s, l)| ExpiryChoice { secs: *s, label: l.text().into() }).collect(),
         max_uses: max.into_iter().map(|m| MaxUsesChoice { max: m, label: max_uses_label(m) }).collect(),
     }
 }
@@ -565,7 +579,7 @@ pub fn contact_label(c: &Contact) -> String {
     }
     match c.number.as_deref().map(str::trim) {
         Some(n) if !n.is_empty() => n.into(),
-        _ => "Unknown".into(),
+        _ => tr!("Unknown", in "somebody in your contacts who has neither a name nor a number").into(),
     }
 }
 
@@ -662,7 +676,7 @@ pub const EMOJI_FALLBACK: &str = "🙂";
 /// says so before the name is asked.
 pub fn animated_emoji_too_big(size: usize) -> Option<String> {
     let max = crate::sticker_maker::MAX_BYTES;
-    (size > max).then(|| format!("Animated emoji must be under {} KB (this one is {} KB).", max / 1024, size.div_ceil(1024)))
+    (size > max).then(|| tr!("Animated emoji must be under {most} KB (this one is {size} KB).", most = max / 1024, size = size.div_ceil(1024)))
 }
 
 /// Typed Discovery tags added to `tags`: split on commas and new lines,
@@ -702,11 +716,9 @@ pub fn automod_words(words: &[String], typed: &str) -> Vec<String> {
 /// A pasted server template, read before creating anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplatePreview {
+    /// "Night Owls — 6 channels · 3 roles · 2 categories · AutoMod · 4 rules".
     #[serde(default)]
-    pub name: Option<String>,
-    /// "6 channels · 3 roles · 2 categories · AutoMod · 4 rules".
-    #[serde(default)]
-    pub summary: Option<String>,
+    pub line: Option<String>,
     /// Why it can't be used.
     #[serde(default)]
     pub error: Option<String>,
@@ -714,8 +726,8 @@ pub struct TemplatePreview {
 
 pub fn template_preview(text: &str) -> TemplatePreview {
     match Template::parse(text.trim()) {
-        Ok(t) => TemplatePreview { name: Some(t.name.clone()), summary: Some(t.summary()), error: None },
-        Err(e) => TemplatePreview { name: None, summary: None, error: Some(e) },
+        Ok(t) => TemplatePreview { line: Some(t.line()), error: None },
+        Err(e) => TemplatePreview { line: None, error: Some(e) },
     }
 }
 
@@ -740,6 +752,13 @@ pub struct Shelf {
     pub kinds: Vec<String>,
 }
 
+impl Shelf {
+    /// One with a name of its own (not the channels in none).
+    pub fn of(c: &crate::views::CategoryView) -> Option<Shelf> {
+        Some(Shelf { id: c.id.clone()?, name: c.name.clone(), kinds: c.channels.iter().map(|c| c.kind.clone()).collect() })
+    }
+}
+
 /// Where a new channel goes when no category was picked. A voice or stage
 /// channel: under one its owner called "Voice" or "Voice Channels", or that
 /// holds only such channels, whatever it's called in their language. Else
@@ -755,16 +774,16 @@ pub fn default_category(categories: &[Shelf], kind: ChannelKind) -> Option<&str>
 // -------------------------------------------------------------- audit log
 
 /// The audit log's filter groups: key, label. Every kind falls in one.
-pub const AUDIT_GROUPS: [(&str, &str); 9] = [
-    ("server", "Server"),
-    ("channels", "Channels"),
-    ("roles", "Roles"),
-    ("members", "Members"),
-    ("invites", "Invites"),
-    ("emoji", "Emoji & Stickers"),
-    ("events", "Events"),
-    ("threads", "Threads"),
-    ("integrations", "Integrations"),
+pub const AUDIT_GROUPS: [(&str, Word); 9] = [
+    ("server", word!("Server", in "what the audit log can be narrowed to: changes to these")),
+    ("channels", word!("Channels", in "what the audit log can be narrowed to: changes to these")),
+    ("roles", word!("Roles", in "what the audit log can be narrowed to: changes to these")),
+    ("members", word!("Members", in "what the audit log can be narrowed to: changes to these")),
+    ("invites", word!("Invites", in "what the audit log can be narrowed to: changes to these")),
+    ("emoji", word!("Emoji & Stickers", in "what the audit log can be narrowed to: changes to these")),
+    ("events", word!("Events", in "what the audit log can be narrowed to: changes to these")),
+    ("threads", word!("Threads", in "what the audit log can be narrowed to: changes to these")),
+    ("integrations", word!("Integrations", in "what the audit log can be narrowed to: changes to these")),
 ];
 
 pub fn audit_group(kind: &str) -> &'static str {
@@ -783,115 +802,102 @@ pub fn audit_group(kind: &str) -> &'static str {
     }
 }
 
-/// An audit record in words: "Ada" + `verb` + `target`, with `detail` under
-/// it. A detail that ends in a time leaves it to the app (`detail_time`).
+mod audit_detail;
+use audit_detail::audit_detail;
+
+/// An audit record in words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditWords {
-    pub verb: String,
-    pub target: String,
+    /// "Ada banned Linus: spamming", the names bold.
+    pub line: Line,
+    /// Under it, unless it's a time: then `until` is, as [`audit_until`]
+    /// says it.
     pub detail: String,
     #[serde(default)]
-    pub detail_time: Option<u64>,
+    pub until: Option<u64>,
 }
 
-/// `channel` names a channel by id ("#builds"), for the kinds whose target
-/// is one.
-pub fn audit_words(kind: &str, target: &str, detail: &str, channel: &dyn Fn(&str) -> Option<String>) -> AuditWords {
-    let ch = |id: &str| channel(id).unwrap_or_else(|| "a deleted channel".into());
-    let w = |verb: &str, target: String, detail: String| AuditWords { verb: verb.into(), target, detail, detail_time: None };
-    let (t, d) = (target.to_string(), detail.to_string());
-    let from = |d: &str| if d.is_empty() { String::new() } else { format!("From {d}") };
-    match kind {
-        "server_update" => w("updated the server", t, d),
-        "owner_transfer" => w("transferred ownership to", t, String::new()),
-        "automod_update" => w("updated AutoMod", String::new(), d),
-        "rules_update" => w("updated the rules", String::new(), d),
-        "onboarding_update" => w("updated onboarding", String::new(), if d == "off" { "Turned off".into() } else { d }),
-        "vanity_update" if d == "off" || d.is_empty() => w("turned off the vanity name", String::new(), String::new()),
-        "vanity_update" => w("set the vanity name to", d, String::new()),
-        "listing_update" if d == "unlisted" => w("unlisted the server from Discovery", String::new(), String::new()),
-        "listing_update" => w("updated the server's Discovery listing", String::new(), String::new()),
-        "directory_create" => w("made a directory of", t, String::new()),
-        "directory_delete" => w("turned off the directory in", t, String::new()),
-        "invites_update" => {
-            let mode = INVITE_MODES.iter().find(|m| m.0 == d).map(|m| m.1.to_string()).unwrap_or(d);
-            w("set the invite link to", mode, String::new())
-        }
-        "invite_limits_update" => w("changed the invite link's limits", String::new(), d),
-        "invite_create" => w("created invite", d, String::new()),
-        "invite_delete" => w("deleted invite", d, String::new()),
-        "follow_create" => w("followed an announcement channel into", ch(target), from(detail)),
-        "follow_delete" => w("stopped following into", ch(target), from(detail)),
-        "webhook_create" => w("created webhook", d, format!("In {}", ch(target))),
-        "webhook_delete" => w("deleted webhook", d, format!("In {}", ch(target))),
-        "channel_create" => w("created channel", t, d),
-        "channel_update" => w("updated channel", t, d),
-        "channel_delete" => w("deleted channel", t, d),
-        "category_create" => w("created category", t, d),
-        "category_update" => w("renamed category", t, d),
-        "category_delete" => w("deleted category", t, d),
-        "role_create" => w("created role", t, d),
-        "role_update" => w("updated role", t, permission_words(&d)),
-        "role_delete" => w("deleted role", t, d),
-        "member_add" => w("added", t, String::new()),
-        // The target is whoever left: the one who did it.
-        "member_leave" => w("left", String::new(), String::new()),
-        "member_kick" => w("kicked", t, String::new()),
-        "member_ban" => w("banned", t, String::new()),
-        "member_unban" => w("unbanned", t, String::new()),
-        "member_role_add" => w("gave a role to", t, d),
-        "member_role_remove" => w("took a role from", t, d),
-        "member_nickname" if d == "(cleared)" => w("cleared the nickname of", t, String::new()),
-        "member_nickname" => w("changed the nickname of", t, d),
-        "member_timeout" => {
-            let until = d.strip_prefix("until ").and_then(|u| u.parse().ok());
-            AuditWords { verb: "timed out".into(), target: t, detail: if until.is_some() { "Until".into() } else { d }, detail_time: until }
-        }
-        "member_timeout_remove" => w("removed the timeout of", t, String::new()),
-        "emoji_create" => w("added emoji", t, String::new()),
-        "emoji_delete" => w("removed emoji", t, String::new()),
-        "sticker_update" => w("updated the sticker packs", String::new(), String::new()),
-        "event_create" => w("scheduled event", t, String::new()),
-        "event_update" => w("updated event", t, String::new()),
-        "event_cancel" => w("cancelled event", t, String::new()),
-        "event_delete" => w("deleted event", t, String::new()),
-        "thread_create" => w("started thread", t, String::new()),
-        "thread_update" => w("renamed thread", t, d),
-        "thread_archive" => w("archived thread", t, String::new()),
-        "thread_unarchive" => w("unarchived thread", t, String::new()),
-        "thread_delete" => w("deleted thread", t, String::new()),
-        other => w(&other.replace('_', " "), t, d),
+/// "Until Today at 2:05 PM": under a time out in the audit log.
+pub fn audit_until(until: Local, now: Local, clock24: bool) -> String {
+    tr!("Until {when}", in "under a member's time out, in the audit log", when = crate::when::when_label(until, now, clock24))
+}
+
+/// `who` did it. `channel` names a channel by id ("#builds"), for the kinds
+/// whose target is one.
+pub fn audit_words(kind: &str, who: &str, target: &str, detail: &str, reason: &str, channel: &dyn Fn(&str) -> Option<String>) -> AuditWords {
+    let ch = |id: &str| channel(id).unwrap_or_else(|| tr!("a deleted channel", in "the audit log: where something was done, and the channel is gone").into());
+    let until = (kind == "member_timeout").then(|| detail.strip_prefix("until ").and_then(|u| u.parse().ok())).flatten();
+    let line = audit_line(kind, &bold(who), target, detail, &ch);
+    AuditWords {
+        line: Line::marked(&if reason.is_empty() { line } else { lang::because(&line, reason) }),
+        detail: if until.is_some() { String::new() } else { audit_detail(kind, target, detail, &ch) },
+        until,
     }
 }
 
-/// A role change's detail with permission names in words: "name: A → B,
-/// permissions +kick_members -ban_members" → "name: A → B, permissions:
-/// +Kick Members −Ban Members".
-fn permission_words(detail: &str) -> String {
-    detail
-        .split(", ")
-        .map(|part| match part.strip_prefix("permissions ") {
-            Some(rest) => {
-                let words: Vec<String> = rest
-                    .split(' ')
-                    .filter_map(|tok| {
-                        let mut cs = tok.chars();
-                        let sign = cs.next()?;
-                        let name = cs.as_str();
-                        let label = Permissions::label(name).unwrap_or(name);
-                        match sign {
-                            '+' => Some(format!("+{label}")),
-                            '-' => Some(format!("−{label}")),
-                            _ => None,
-                        }
-                    })
-                    .collect();
-                format!("permissions: {}", words.join(" "))
-            }
-            None => part.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+/// Who did what to whom. One phrase for each kind: a verb by itself has no
+/// place to stand in most languages.
+fn audit_line(kind: &str, who: &str, target: &str, detail: &str, ch: &dyn Fn(&str) -> String) -> String {
+    let (name, given) = (bold(target), bold(detail));
+    match kind {
+        "server_update" => tr!("{who} updated the server {name}"),
+        "owner_transfer" => tr!("{who} transferred ownership to {name}"),
+        "automod_update" => tr!("{who} updated AutoMod"),
+        "rules_update" => tr!("{who} updated the rules"),
+        "onboarding_update" => tr!("{who} updated onboarding"),
+        "vanity_update" if detail == "off" || detail.is_empty() => tr!("{who} turned off the vanity name"),
+        "vanity_update" => tr!("{who} set the vanity name to {name}", name = given),
+        "listing_update" if detail == "unlisted" => tr!("{who} unlisted the server from Discovery"),
+        "listing_update" => tr!("{who} updated the server's Discovery listing"),
+        "directory_create" => tr!("{who} made a directory of {channel}", channel = name),
+        "directory_delete" => tr!("{who} turned off the directory in {channel}", channel = name),
+        "invites_update" => {
+            let mode = INVITE_MODES.iter().find(|m| m.0 == detail).map_or(detail, |m| m.1.text());
+            tr!("{who} set the invite link to {mode}", in "the audit log; mode is one of a menu's: Off, Ask to join, Anyone with the link", mode = bold(mode))
+        }
+        "invite_limits_update" => tr!("{who} changed the invite link's limits"),
+        "invite_create" => tr!("{who} created invite {code}", code = given),
+        "invite_delete" => tr!("{who} deleted invite {code}", code = given),
+        "follow_create" => tr!("{who} followed an announcement channel into {channel}", in "the audit log: its news are posted in that channel now", channel = bold(&ch(target))),
+        "follow_delete" => tr!("{who} stopped following into {channel}", in "the audit log: an announcement channel's news aren't posted in that channel any more", channel = bold(&ch(target))),
+        "webhook_create" => tr!("{who} created webhook {name}", name = given),
+        "webhook_delete" => tr!("{who} deleted webhook {name}", name = given),
+        "channel_create" => tr!("{who} created channel {channel}", channel = name),
+        "channel_update" => tr!("{who} updated channel {channel}", channel = name),
+        "channel_delete" => tr!("{who} deleted channel {channel}", channel = name),
+        "category_create" => tr!("{who} created category {name}"),
+        "category_update" => tr!("{who} renamed category {name}"),
+        "category_delete" => tr!("{who} deleted category {name}"),
+        "role_create" => tr!("{who} created role {role}", role = name),
+        "role_update" => tr!("{who} updated role {role}", role = name),
+        "role_delete" => tr!("{who} deleted role {role}", role = name),
+        "member_add" => tr!("{who} added {name}"),
+        // The target is whoever left: the one who did it.
+        "member_leave" => tr!("{who} left", in "the audit log: somebody left the server"),
+        "member_kick" => tr!("{who} kicked {name}"),
+        "member_ban" => tr!("{who} banned {name}"),
+        "member_unban" => tr!("{who} unbanned {name}"),
+        "member_role_add" => tr!("{who} gave a role to {name}"),
+        "member_role_remove" => tr!("{who} took a role from {name}"),
+        "member_nickname" if detail == "(cleared)" => tr!("{who} cleared the nickname of {name}"),
+        "member_nickname" => tr!("{who} changed the nickname of {name}"),
+        "member_timeout" => tr!("{who} timed out {name}", in "the audit log: they can't write for a while"),
+        "member_timeout_remove" => tr!("{who} removed the timeout of {name}"),
+        "emoji_create" => tr!("{who} added emoji {emoji}", emoji = name),
+        "emoji_delete" => tr!("{who} removed emoji {emoji}", emoji = name),
+        "sticker_update" => tr!("{who} updated the sticker packs"),
+        "event_create" => tr!("{who} scheduled event {event}", event = name),
+        "event_update" => tr!("{who} updated event {event}", event = name),
+        "event_cancel" => tr!("{who} cancelled event {event}", event = name),
+        "event_delete" => tr!("{who} deleted event {event}", event = name),
+        "thread_create" => tr!("{who} started thread {thread}", thread = name),
+        "thread_update" => tr!("{who} renamed thread {thread}", thread = name),
+        "thread_archive" => tr!("{who} archived thread {thread}", thread = name),
+        "thread_unarchive" => tr!("{who} unarchived thread {thread}", thread = name),
+        "thread_delete" => tr!("{who} deleted thread {thread}", thread = name),
+        // Not translated: a kind newer than this app, by its own name.
+        other => format!("{who} {} {name}", other.replace('_', " ")),
+    }
 }
 
 #[cfg(test)]
@@ -1178,7 +1184,8 @@ mod tests {
         assert_eq!(st(l(None, Some(1), 0)).line, "0 of 1 use · Never expires");
         assert_eq!(st(l(None, None, 3)).line, "Used 3 times · Never expires");
         assert_eq!(st(l(None, None, 1)).line, "Used once · Never expires");
-        assert_eq!(st(l(Some(5_000), Some(10), 3)), InviteStatus { line: "3 of 10 uses · Expires".into(), expires_at: Some(5_000), spent: false });
+        assert_eq!(st(l(Some(5_000), Some(10), 3)), InviteStatus { line: "3 of 10 uses".into(), expires_at: Some(5_000), spent: false });
+        assert_eq!(st(l(Some(5_000), Some(10), 3)).with_time(Some(Local::new(1_797_343_500_000, 0)), Local::new(1_797_350_000_000, 0), false), "3 of 10 uses · Expires Today at 2:05 PM");
         assert_eq!(st(l(Some(1_000), None, 0)), InviteStatus { line: "Expired".into(), expires_at: None, spent: true });
         assert_eq!(st(l(None, Some(5), 5)).line, "Used up");
     }
@@ -1289,25 +1296,30 @@ mod tests {
         assert!(p.error.unwrap().starts_with("not a server template"));
         let t = crate::template::Template::of(&setup().m);
         let p = template_preview(&serde_json::to_string(&t).unwrap());
-        assert_eq!(p.name.as_deref(), Some("S"));
-        assert_eq!(p.summary.as_deref(), Some("1 channel · 4 roles · 0 categories"));
+        assert_eq!(p.line.as_deref(), Some("S — 1 channel · 4 roles · 0 categories"));
     }
 
     #[test]
     fn audit_words_resolve_channels_and_say_it_in_sentences() {
         let ch = |id: &str| (id == "c0ffee").then(|| "#builds".to_string());
-        let w = audit_words("webhook_create", "c0ffee", "CI bot", &ch);
-        assert_eq!((w.verb.as_str(), w.target.as_str(), w.detail.as_str()), ("created webhook", "CI bot", "In #builds"));
-        assert_eq!(audit_words("follow_delete", "gone", "Other #news", &ch).target, "a deleted channel");
-        assert_eq!(audit_words("invites_update", "S", "approval", &ch).target, "Ask to join");
-        assert_eq!(audit_words("vanity_update", "S", "nightowls.01", &ch).verb, "set the vanity name to");
-        assert_eq!(audit_words("member_leave", "Ada", "", &ch).target, "");
-        let t = audit_words("member_timeout", "Bo", "until 1797174000000", &ch);
-        assert_eq!((t.detail.as_str(), t.detail_time), ("Until", Some(1_797_174_000_000)));
-        assert_eq!(audit_words("role_update", "Mod", "name: A → B, permissions +kick_members -ban_members", &ch).detail, "name: A → B, permissions: +Kick Members −Ban Members");
-        assert_eq!(audit_words("role_update", "Mod", "permissions ", &ch).detail, "permissions: ", "no panic on an empty list");
-        assert_eq!(audit_words("role_update", "Mod", "permissions +é", &ch).detail, "permissions: +é");
-        assert_eq!(audit_words("some_new_kind", "x", "y", &ch).verb, "some new kind");
+        let words = |kind: &str, target: &str, detail: &str| audit_words(kind, "Ada", target, detail, "", &ch);
+        let line = |kind: &str, target: &str, detail: &str| words(kind, target, detail).line.plain();
+        let w = words("webhook_create", "c0ffee", "CI bot");
+        assert_eq!((w.line.plain().as_str(), w.detail.as_str()), ("Ada created webhook CI bot", "In #builds"));
+        assert_eq!(w.line.0.iter().filter(|s| s.bold).map(|s| s.text.as_str()).collect::<Vec<_>>(), ["Ada", "CI bot"]);
+        let w = words("follow_delete", "gone", "Other #news");
+        assert_eq!((w.line.plain().as_str(), w.detail.as_str()), ("Ada stopped following into a deleted channel", "From Other #news"));
+        assert_eq!(line("invites_update", "S", "approval"), "Ada set the invite link to Ask to join");
+        assert_eq!(line("vanity_update", "S", "nightowls.01"), "Ada set the vanity name to nightowls.01");
+        assert_eq!(line("member_leave", "Ada", ""), "Ada left");
+        assert_eq!(audit_words("member_ban", "Ada", "Bo", "", "spamming", &ch).line.plain(), "Ada banned Bo: spamming");
+        let t = words("member_timeout", "Bo", "until 1797174000000");
+        assert_eq!((t.line.plain().as_str(), t.detail.as_str(), t.until), ("Ada timed out Bo", "", Some(1_797_174_000_000)));
+        assert_eq!(audit_until(Local::new(1_797_343_500_000, 0), Local::new(1_797_350_000_000, 0), false), "Until Today at 2:05 PM");
+        assert_eq!(words("role_update", "Mod", "name: A → B, permissions +kick_members -ban_members").detail, "name: A → B, permissions: +Kick Members −Ban Members");
+        assert_eq!(words("role_update", "Mod", "permissions ").detail, "permissions: ", "no panic on an empty list");
+        assert_eq!(words("role_update", "Mod", "permissions +é").detail, "permissions: +é");
+        assert_eq!(line("some_new_kind", "x", "y"), "Ada some new kind x");
         // Every kind describe() logs has its own words and a group.
         for k in [
             "server_update", "owner_transfer", "automod_update", "rules_update", "onboarding_update", "vanity_update", "listing_update", "directory_create",
@@ -1317,7 +1329,7 @@ mod tests {
             "member_nickname", "member_timeout", "member_timeout_remove", "emoji_create", "emoji_delete", "sticker_update", "event_create", "event_update",
             "event_cancel", "event_delete", "thread_create", "thread_update", "thread_archive", "thread_unarchive", "thread_delete",
         ] {
-            assert_ne!(audit_words(k, "t", "d", &ch).verb, k.replace('_', " "), "{k} has no words");
+            assert!(!line(k, "t", "d").contains(&k.replace('_', " ")), "{k} has no words");
             assert!(AUDIT_GROUPS.iter().any(|g| g.0 == audit_group(k)), "{k}");
         }
         assert_eq!(audit_group("webhook_create"), "integrations");

@@ -72,7 +72,8 @@ impl Daemon {
 fn tmp() -> PathBuf {
     let base = std::env::temp_dir();
     let base = if base.as_os_str().len() > 40 { PathBuf::from("/tmp") } else { base };
-    let d = base.join(format!("sgown-{}", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let d = base.join(format!("sgown-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -81,7 +82,7 @@ fn tmp() -> PathBuf {
 /// As Fletcher starts it, on the fake signal-cli, once the bridge is up.
 fn start() -> Daemon {
     let dir = tmp();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../guild-signalcli/tests/fake_signal_cli.py");
+    let fake = format!("{}/../guild-signalcli/tests/fake_signal_cli.py", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let sc = dir.join("signal-cli");
     std::fs::write(&sc, format!("#!/bin/sh\nexec python3 -I '{fake}' \"$@\"\n")).unwrap();
     std::fs::set_permissions(&sc, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -92,6 +93,7 @@ fn start() -> Daemon {
         .arg(dir.join("data"))
         .env("SIGNAL_CLI", &sc)
         .env("RUST_LOG", "info")
+        .env("FAKE_SIGNAL_SENT", dir.join("sent.jsonl"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -190,4 +192,30 @@ fn deletes_a_server_it_made_once_nothing_bridges_into_it() {
     d.fletcher("unmirror", json!({"guild": "41"})).unwrap();
     let done = ctl(&data, json!({"op": "delete-own-server", "server": second})).unwrap();
     assert_eq!(done, json!({"deleted": second, "name": "Guild", "finished": true, "forgot": ["41"]}), "{}", d.log());
+}
+
+/// The daemon as it really runs hears a code written to its account 1:1,
+/// and answers there: here that Bob doesn't manage the server.
+#[test]
+fn hears_a_code_written_to_it() {
+    let mut d = start();
+    let mirror = |id: &str, name: &str| json!({"guild": {"id": id, "name": name}, "channels": [{"id": format!("{id}0"), "name": "general"}]});
+    d.fletcher("mirror", mirror("41", "Lantern")).unwrap();
+    d.fletcher("unmirror", json!({"guild": "41"})).unwrap();
+    d.fletcher("mirror", mirror("42", "Elsewhere")).unwrap();
+    // Unbridged, a guild may ask for a server by name: here its old one.
+    let mut ask = mirror("41", "Guild");
+    ask["attach"] = json!("Lantern");
+    let code = d.fletcher("mirror", ask).unwrap()["pending"]["code"].as_str().unwrap().to_string();
+    d.fletcher("post", json!({"channel": "420", "id": "900", "author": {"name": "Dee"}, "content": format!("dm-say:{code}")})).unwrap();
+    let start = Instant::now();
+    loop {
+        let sent = std::fs::read_to_string(d.dir.join("sent.jsonl")).unwrap_or_default();
+        let to_bob = |l: &str| l.contains("\"to\": \"00000000-0000-4000-8000-00000000000b\"") && l.contains("Only someone who can manage Lantern");
+        if sent.lines().any(to_bob) {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "Bob has no answer:\n{sent}\n{}", d.log());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

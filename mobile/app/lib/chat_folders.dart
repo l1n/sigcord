@@ -97,7 +97,7 @@ class HomeFolderBar extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(child: Text(view['hidden_line'] as String? ?? '', style: TextStyle(color: Palette.muted))),
           ]),
-          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => onReveal(true), child: const Text('Show them'))),
+          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => onReveal(true), child: Text(Pure.chat('home', 'show_them')))),
         ]),
       );
     }
@@ -112,7 +112,7 @@ class HomeFolderBar extends StatelessWidget {
             child: Row(children: [
               Icon(Icons.arrow_back_rounded, size: 20, color: Palette.muted),
               const SizedBox(width: 8),
-              Text('Archived chats', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: Palette.header)),
+              Text(Pure.chat('home', 'archived'), style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: Palette.header)),
             ]),
           ),
         )),
@@ -124,8 +124,8 @@ class HomeFolderBar extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(left: 16, right: 8),
           child: Row(children: [
-            Expanded(child: Text('Plain chats stay muted.', style: TextStyle(fontSize: 12, color: Palette.muted))),
-            TextButton(onPressed: () => onReveal(false), child: const Text('Hide')),
+            Expanded(child: Text(Pure.chat('home', 'stay_muted'), style: TextStyle(fontSize: 12, color: Palette.muted))),
+            TextButton(onPressed: () => onReveal(false), child: Text(Pure.chat('home', 'hide'))),
           ]),
         ),
       if (folders.isNotEmpty)
@@ -163,9 +163,10 @@ class ArchivedEntry extends StatelessWidget {
     final n = ((view['archived'] as List?) ?? const []).length;
     if (view['hidden'] == true || archive || n == 0) return const SizedBox.shrink();
     final unread = (view['archived_unread'] as int?) ?? 0;
+    final label = view['archived_label'] as String? ?? '';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      child: Said(Pure.spokenUnread('Archived chats ($n)', unread), onTap: onOpen, child: InkWell(
+      child: Said(Pure.spokenUnread(label, unread), onTap: onOpen, child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onOpen,
         child: Padding(
@@ -174,7 +175,7 @@ class ArchivedEntry extends StatelessWidget {
             Icon(Icons.archive_outlined, size: 20, color: Palette.muted),
             const SizedBox(width: 8),
             Expanded(
-                child: Text('Archived chats ($n)',
+                child: Text(label,
                     style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Palette.muted))),
             if (unread > 0) Text('$unread', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.header)),
           ]),

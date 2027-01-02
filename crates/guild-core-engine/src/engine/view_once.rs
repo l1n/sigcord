@@ -15,6 +15,8 @@
 
 use super::*;
 pub use crate::stored::Once;
+use crate::lang::Word;
+use crate::word;
 
 /// How long unopened view-once media is kept, from when it arrived:
 /// Signal's apps erase it after 30 days.
@@ -54,10 +56,10 @@ pub enum OnceRefusal {
 impl OnceRefusal {
     pub fn text(self) -> &'static str {
         match self {
-            OnceRefusal::NotFound => "no such view-once message",
-            OnceRefusal::Ours => "you sent this view-once message, so it can't be opened again",
-            OnceRefusal::Viewed => "this view-once media has been viewed",
-            OnceRefusal::Opening => "this view-once media is opening",
+            OnceRefusal::NotFound => tr!("no such view-once message", in "why a photo or video couldn't be opened, after a colon"),
+            OnceRefusal::Ours => tr!("you sent this view-once message, so it can't be opened again", in "why a photo or video couldn't be opened, after a colon"),
+            OnceRefusal::Viewed => tr!("this view-once media has been viewed", in "why a photo or video couldn't be opened, after a colon"),
+            OnceRefusal::Opening => tr!("this view-once media is opening", in "why a photo or video couldn't be opened, after a colon"),
         }
     }
 }
@@ -193,22 +195,22 @@ impl Engine {
 /// so, and the computer showed the raw error.
 pub fn open_failed(code: Option<&str>, why: &str) -> String {
     match code {
-        Some("unreachable") => "Can't load it on this network. Try again later.".into(),
-        _ => format!("Couldn't open it: {why}"),
+        Some("unreachable") => tr!("Can't load it on this network. Try again later.", in "a photo or video").into(),
+        _ => tr!("Couldn't open it: {why}", in "a photo or video"),
     }
 }
 
 /// Opened, but this app can't show it (a picture it can't read, a video
 /// with no private file to play from).
-pub const CANT_SHOW: &str = "Couldn't show this view-once media here.";
+pub const CANT_SHOW: Word = word!("Couldn't show this view-once media here.");
 
 /// A short line for view-once media (notifications, lists, quotes), as
 /// Signal words it.
 pub fn once_text(once: Option<&Once>) -> &'static str {
     match once {
-        Some(o) if o.video => "View-once video",
-        Some(_) => "View-once photo",
-        None => "View-once media",
+        Some(o) if o.video => tr!("View-once video", in "a message in a notification or quoted: it can be seen once"),
+        Some(_) => tr!("View-once photo", in "a message in a notification or quoted: it can be seen once"),
+        None => tr!("View-once media", in "a message in a notification or quoted: a photo or video that can be seen once"),
     }
 }
 

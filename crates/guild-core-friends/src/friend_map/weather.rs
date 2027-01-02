@@ -7,12 +7,14 @@ use super::wire::Weather;
 use serde::Deserialize;
 
 const URL: &str = "https://api.open-meteo.com/v1/forecast";
-/// Shown beside the weather, as a link: Open-Meteo's own words for it.
+/// Shown beside the weather, as a link.
+/// Not translated: Open-Meteo's own words for it.
 pub const CREDIT: (&str, &str) = ("Weather data by Open-Meteo.com", "https://open-meteo.com/");
 /// The most of an answer taken.
 pub const MAX: usize = 16 * 1024;
 
 /// For a point already rounded to 0.1° (about 10 km), and nothing else.
+// Not translated: an address.
 pub fn url(lat: f64, lon: f64) -> String {
     format!("{URL}?latitude={lat:.1}&longitude={lon:.1}&current=temperature_2m,weather_code")
 }

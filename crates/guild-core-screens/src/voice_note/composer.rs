@@ -12,7 +12,7 @@ pub fn refusal(chat: Option<&Chat>, at: Composer, waiting: usize) -> Option<&'st
     if let Some(why) = upload_refusal(chat, at) {
         return Some(why);
     }
-    (waiting > 0).then_some(ALONE)
+    (waiting > 0).then(|| ALONE.text())
 }
 
 #[cfg(test)]
@@ -29,7 +29,7 @@ mod tests {
         assert_eq!(refusal(None, Composer::Chat, 0), Some("Open a chat to send files."));
         assert_eq!(refusal(Some(&chat("text")), Composer::Chat, 0), None);
         assert_eq!(refusal(Some(&chat("dm")), Composer::Chat, 0), None);
-        assert_eq!(refusal(Some(&chat("text")), Composer::Chat, 1), Some(ALONE));
+        assert_eq!(refusal(Some(&chat("text")), Composer::Chat, 1), Some(ALONE.text()));
         let no = Chat { can_send: false, ..chat("text") };
         assert_eq!(refusal(Some(&no), Composer::Chat, 0), Some("You don't have permission to send files here."));
         assert_eq!(refusal(Some(&chat("forum")), Composer::Chat, 0), Some("Files go in a post here: start one with New Post."));

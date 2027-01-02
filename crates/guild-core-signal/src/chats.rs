@@ -10,6 +10,7 @@
 //! Which chats a folder shows, and in what order, are pure functions here,
 //! so both apps list the same chats.
 
+use crate::tr;
 use crate::ids::GroupId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -237,7 +238,7 @@ pub fn folder_tabs(org: &ChatOrganisation) -> Vec<(String, String)> {
     custom.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.name.cmp(&b.name)));
     let all_at = org.folders.iter().find(|f| f.all).map(|a| custom.iter().take_while(|f| f.position < a.position).count()).unwrap_or(0);
     let mut tabs: Vec<(String, String)> = custom.iter().map(|f| (f.id.clone(), f.name.clone())).collect();
-    tabs.insert(all_at, (ALL.to_string(), "All".to_string()));
+    tabs.insert(all_at, (ALL.to_string(), tr!("All", in "the first tab over the list of chats: every chat, not one folder's").to_string()));
     tabs
 }
 

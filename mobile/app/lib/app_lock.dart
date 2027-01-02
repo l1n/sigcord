@@ -97,14 +97,24 @@ class AppLock extends ChangeNotifier with WidgetsBindingObserver {
   bool _refused = false;
   bool _missed = false;
 
-  /// How it counts then: locked, as it may be on. Its words are here, for
-  /// core can't be reached. (Settings that can't be read don't refuse it:
-  /// core locks it then, and says so.)
-  static const Json _shut = {
-    'on': true,
-    'locked': true,
-    'screen': {'title': 'sigcord is locked', 'line': 'App lock isn’t answering, so sigcord stays locked. Try again, or close sigcord and open it again.', 'button': 'Try again'},
-  };
+  /// How it counts then: locked, as it may be on. (Settings that can't be
+  /// read don't refuse it: core locks it then, and says so.)
+  static Json get _shut => {'on': true, 'locked': true, 'screen': _shutWords()};
+
+  /// Its words are core's, which may answer this though it gave no answer
+  /// about the lock.
+  // Not translated: what's here is for when core can't be reached at all.
+  static Json _shutWords() {
+    try {
+      return {'title': Pure.start('locked'), 'line': Pure.start('lock_silent'), 'button': Pure.start('try_again')};
+    } catch (_) {
+      return const {
+        'title': 'sigcord is locked',
+        'line': 'App lock isn’t answering, so sigcord stays locked. Try again, or close sigcord and open it again.',
+        'button': 'Try again',
+      };
+    }
+  }
 
   Json _opened() {
     try {

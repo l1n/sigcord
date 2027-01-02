@@ -8,7 +8,9 @@
 //! server (or the person) chose that bot, and people on Signal's own apps
 //! who type the name reach the bot anyway.
 
+use crate::lang::Word;
 use crate::options::{CommandOption, OptionKind};
+use crate::{tr, word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Builtin {
@@ -143,42 +145,51 @@ pub fn offered(b: Builtin, h: &Here) -> bool {
 }
 
 /// Time Out's lengths, as Discord offers them: (as typed, seconds, words).
-pub const TIMEOUTS: [(&str, u64, &str); 6] =
-    [("60s", 60, "60 seconds"), ("5m", 300, "5 minutes"), ("10m", 600, "10 minutes"), ("1h", 3600, "1 hour"), ("1d", 86_400, "1 day"), ("1w", 604_800, "1 week")];
+pub const TIMEOUTS: [(&str, u64, Word); 6] = [
+    ("60s", 60, word!("60 seconds", in "how long a member is timed out for")),
+    ("5m", 300, word!("5 minutes", in "how long a member is timed out for")),
+    ("10m", 600, word!("10 minutes", in "how long a member is timed out for")),
+    ("1h", 3600, word!("1 hour", in "how long a member is timed out for")),
+    ("1d", 86_400, word!("1 day", in "how long a member is timed out for")),
+    ("1w", 604_800, word!("1 week", in "how long a member is timed out for")),
+];
 
 fn opt(name: &str, description: &str, kind: OptionKind, required: bool) -> CommandOption {
     CommandOption { name: name.into(), description: description.into(), kind, required, ..Default::default() }
 }
 
-/// What `b` says it does here, and what it takes.
+/// What `b` says it does here, and what it takes. The names of commands and
+/// options are typed, so they're the same in every language.
 pub fn spec(b: Builtin, h: &Here) -> (String, Vec<CommandOption>) {
     use OptionKind::{String as Text, User};
     let group = h.place == Place::Group;
-    let message = |required| opt("message", "What to say", Text, required);
+    let message = |required| opt("message", tr!("What to say", in "after a command"), Text, required);
+    let appends;
     let (description, options) = match b {
-        Builtin::Invite if group => ("Add people to this group, or open the list", vec![opt("who", "Someone from your contacts", User, false)]),
-        Builtin::Invite => ("Invite someone to this server, or open Invite People", vec![opt("who", "Someone from your contacts", User, false)]),
-        Builtin::Nick => ("Change your nickname in this server", vec![opt("nickname", "Your new nickname (leave it out to clear it)", Text, false)]),
-        Builtin::Leave if group => ("Leave this group", vec![]),
-        Builtin::Leave => ("Leave this server", vec![]),
-        Builtin::Me => ("Say something in italics, about yourself", vec![message(true)]),
-        Builtin::Shrug => ("Append ¯\\_(ツ)_/¯ to your message", vec![message(false)]),
-        Builtin::Tableflip => ("Append (╯°□°)╯︵ ┻━┻ to your message", vec![message(false)]),
-        Builtin::Unflip => ("Append ┬─┬ノ( º _ ºノ) to your message", vec![message(false)]),
-        Builtin::Spoiler => ("Send a message hidden until tapped", vec![message(true)]),
-        Builtin::Giphy => ("Search GIPHY for a GIF to send", vec![opt("search", "What to look for", Text, true)]),
-        Builtin::Msg => ("Open a 1:1 chat, and send a message there", vec![opt("who", "Who to write to", User, true), opt("message", "What to send them", Text, false)]),
-        Builtin::Kick if group => ("Remove someone from this group", vec![opt("who", "Who to remove", User, true)]),
-        Builtin::Kick => ("Kick a member from this server", vec![opt("who", "Who to kick", User, true), opt("reason", "Why, for the audit log", Text, false)]),
-        Builtin::Ban => ("Ban a member from this server", vec![opt("who", "Who to ban", User, true), opt("reason", "Why, for the audit log", Text, false)]),
-        Builtin::Timeout => {
-            let mut how_long = opt("duration", "How long", Text, true);
-            how_long.choices = TIMEOUTS.iter().map(|t| t.0.to_string()).collect();
-            ("Time out a member: they can't post or react for a while", vec![opt("who", "Who to time out", User, true), how_long, opt("reason", "Why, for the audit log", Text, false)])
+        Builtin::Invite if group => (tr!("Add people to this group, or open the list", in "what a command does"), vec![opt("who", tr!("Someone from your contacts", in "after /invite"), User, false)]),
+        Builtin::Invite => (tr!("Invite someone to this server, or open Invite People", in "what a command does; Invite People is a window's name"), vec![opt("who", tr!("Someone from your contacts", in "after /invite"), User, false)]),
+        Builtin::Nick => (tr!("Change your nickname in this server", in "what a command does"), vec![opt("nickname", tr!("Your new nickname (leave it out to clear it)", in "after /nick"), Text, false)]),
+        Builtin::Leave if group => (tr!("Leave this group", in "what a command does"), vec![]),
+        Builtin::Leave => (tr!("Leave this server", in "what a command does"), vec![]),
+        Builtin::Me => (tr!("Say something in italics, about yourself", in "what a command does"), vec![message(true)]),
+        Builtin::Shrug | Builtin::Tableflip | Builtin::Unflip => {
+            appends = tr!("Append {face} to your message", in "what a command does: a face made of signs, ¯\\_(ツ)_/¯", face = b.kaomoji().unwrap_or_default());
+            (appends.as_str(), vec![message(false)])
         }
-        Builtin::Thread => ("Start a thread in this channel", vec![opt("name", "The thread's name", Text, true)]),
-        Builtin::Topic if group => ("Set this group's description", vec![opt("text", "The new description (leave it out to clear it)", Text, false)]),
-        Builtin::Topic => ("Set this channel's topic", vec![opt("text", "The new topic (leave it out to clear it)", Text, false)]),
+        Builtin::Spoiler => (tr!("Send a message hidden until tapped", in "what a command does"), vec![message(true)]),
+        Builtin::Giphy => (tr!("Search GIPHY for a GIF to send", in "what a command does"), vec![opt("search", tr!("What to look for", in "after /giphy"), Text, true)]),
+        Builtin::Msg => (tr!("Open a 1:1 chat, and send a message there", in "what a command does"), vec![opt("who", tr!("Who to write to", in "after /msg"), User, true), opt("message", tr!("What to send them", in "after /msg"), Text, false)]),
+        Builtin::Kick if group => (tr!("Remove someone from this group", in "what a command does"), vec![opt("who", tr!("Who to remove", in "after /kick"), User, true)]),
+        Builtin::Kick => (tr!("Kick a member from this server", in "what a command does"), vec![opt("who", tr!("Who to kick", in "after /kick"), User, true), opt("reason", tr!("Why, for the audit log", in "after a command"), Text, false)]),
+        Builtin::Ban => (tr!("Ban a member from this server", in "what a command does"), vec![opt("who", tr!("Who to ban", in "after /ban"), User, true), opt("reason", tr!("Why, for the audit log", in "after a command"), Text, false)]),
+        Builtin::Timeout => {
+            let mut how_long = opt("duration", tr!("How long", in "after /timeout"), Text, true);
+            how_long.choices = TIMEOUTS.iter().map(|t| t.0.to_string()).collect();
+            (tr!("Time out a member: they can't post or react for a while", in "what a command does"), vec![opt("who", tr!("Who to time out", in "after /timeout"), User, true), how_long, opt("reason", tr!("Why, for the audit log", in "after a command"), Text, false)])
+        }
+        Builtin::Thread => (tr!("Start a thread in this channel", in "what a command does"), vec![opt("name", tr!("The thread's name", in "after /thread"), Text, true)]),
+        Builtin::Topic if group => (tr!("Set this group's description", in "what a command does"), vec![opt("text", tr!("The new description (leave it out to clear it)", in "after /topic"), Text, false)]),
+        Builtin::Topic => (tr!("Set this channel's topic", in "what a command does"), vec![opt("text", tr!("The new topic (leave it out to clear it)", in "after /topic"), Text, false)]),
     };
     (description.into(), options)
 }

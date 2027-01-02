@@ -66,6 +66,7 @@ impl Serialize for Place {
 impl<'de> Deserialize<'de> for Place {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let key = String::deserialize(d)?;
+        // Not translated: a broken file's, for the log.
         Place::parse(&key).ok_or_else(|| serde::de::Error::custom("not a place a chat's colour is for"))
     }
 }

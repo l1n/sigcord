@@ -11,6 +11,7 @@ use super::status::{Reader, Said};
 use super::wire::{Loc, TripWire, WireMode};
 use super::{geo, status, story, Fix, FriendMap, Heard, Out};
 use crate::ids::Aci;
+use crate::tr;
 
 /// Rougher than this, two locations don't say two people are together.
 const SURE_M: u32 = 100;
@@ -219,7 +220,7 @@ impl FriendMap {
     fn whose<'a>(&'a self, who: Option<&'a Aci>, name: String) -> (Option<&'a Life>, story::Whose<'a>) {
         let s = &self.state;
         match who {
-            None => (Some(&s.my_life), story::Whose { who, name: "You".into(), mode: "precise", seen: 0 }),
+            None => (Some(&s.my_life), story::Whose { who, name: tr!("You", in "your own row among your friends").into(), mode: "precise", seen: 0 }),
             Some(a) => (s.lives.get(a), story::Whose { who, name, mode: s.heard.get(a).map_or("off", mode), seen: s.story_seen.get(a).copied().unwrap_or(0) }),
         }
     }
@@ -396,7 +397,8 @@ mod tests {
         }
         assert!(!m.take_dirty() && m.capture(now) == capture);
         assert_eq!(serde_json::to_string(&m.state).unwrap(), before);
-        assert!(m.tick(now).is_empty(), "nothing was left to send");
+        let left: Vec<Out> = m.tick(now).into_iter().filter(|o| !matches!(o, Out::Own(Payload::Sharing { .. }))).collect();
+        assert!(left.is_empty(), "nothing was left to send, but to our other devices whom we share with: {left:?}");
     }
 
     /// We read "How Bea sees you", so what would call her "you" names her:

@@ -135,7 +135,7 @@ class MapFriend {
   String get aci => json['aci'] as String;
   String get name => json['name'] as String? ?? '';
 
-  /// guild_core::map_stage::look: {doing?, pin?, near, line, battery?, heading?}.
+  /// guild_core::map_stage::look: {doing?: [{text, bold}], pin?, near, line, battery?, heading?}.
   Json get look => (json['look'] as Map?)?.cast<String, dynamic>() ?? const {};
 
   /// The one line about them where there's room for one.

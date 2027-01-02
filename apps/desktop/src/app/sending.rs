@@ -66,7 +66,7 @@ impl GuildApp {
             .left_0()
             .right_0()
             .bottom_0()
-            .h(px(30.))
+            .min_h(px(30.))
             .px_2()
             .rounded_b(px(8.))
             .bg(rgba(0x000000b8))
@@ -96,7 +96,7 @@ impl GuildApp {
     pub(super) fn render_post_sending(&mut self, i: usize, p: &ThreadView, s: &SendingView, cx: &mut Context<Self>) -> AnyElement {
         let line = div().pt_1().text_color(t::muted());
         if !s.failed() && p.cover.is_none() {
-            return line.flex().items_center().gap_2().text_xs().child(crate::invites::spinner()).child("Sending…").into_any_element();
+            return line.flex().items_center().gap_2().text_xs().child(crate::invites::spinner()).child(s.label()).into_any_element();
         }
         self.sending_bits(500_000 + i, &p.group, p.root_sent_at, s, line, t::muted(), cx)
     }
@@ -104,7 +104,7 @@ impl GuildApp {
     /// A media post of ours on its way, in the grid: its cover faded, with
     /// the strip a file gets over its foot.
     pub(super) fn with_post_sending(&mut self, i: usize, p: &ThreadView, s: &SendingView, cover: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        let strip = div().absolute().left_0().right_0().bottom_0().h(px(30.)).px_2().bg(rgba(0x000000b8)).overflow_hidden().text_color(t::on_fill());
+        let strip = div().absolute().left_0().right_0().bottom_0().min_h(px(30.)).px_2().bg(rgba(0x000000b8)).overflow_hidden().text_color(t::on_fill());
         div()
             .relative()
             .size_full()
@@ -144,16 +144,19 @@ impl GuildApp {
                         _ => Ok(()),
                     };
                     if let Err(e) = done {
-                        this.notify_error(sentence(&e.to_string()), cx);
+                        this.notify_error(moderation::error_text(&e), cx);
                     }
                     cx.notify();
                 }))
             });
+            // What to do about it goes on a line below where there's no room.
             return base
+                .flex_wrap()
+                .gap_y_0()
                 .id(("send-failed", id))
                 .tooltip_text(why)
                 .child(tw::icon("triangle-alert", px(14.)).text_color(t::danger_text()))
-                .child(div().flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(t::danger_text()).child(SharedString::from(s.label())))
+                .child(div().flex_auto().min_w(px(0.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(t::danger_text()).child(SharedString::from(s.label())))
                 .children(links.collect::<Vec<_>>())
                 .into_any_element();
         }

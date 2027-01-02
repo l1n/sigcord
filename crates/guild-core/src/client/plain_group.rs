@@ -10,7 +10,9 @@ use crate::admin_view::InviteCandidate;
 use crate::backend::{GroupChange, GroupInfo, WhoMay};
 use crate::ids::{dm_peer, Aci, GroupId};
 use crate::plain_group::{self, Permission, PlainGroupView};
+use crate::tr;
 use std::sync::Arc;
+use crate::word;
 
 impl Client {
     /// The group, if it's a plain Signal group we know: not a server's,
@@ -18,9 +20,9 @@ impl Client {
     fn plain_info(&self, group: &GroupId) -> CResult<GroupInfo> {
         let e = self.inner.engine.lock().unwrap();
         if dm_peer(group).is_some() || e.locate(group).is_some() || e.app_group(group) {
-            return Err(ClientError::Invalid("That isn't a Signal group outside a server.".into()));
+            return Err(ClientError::Invalid(word!("That isn't a Signal group outside a server.").into()));
         }
-        e.group(group).cloned().ok_or_else(|| ClientError::Invalid("That group isn't known here yet.".into()))
+        e.group(group).cloned().ok_or_else(|| ClientError::Invalid(word!("That group isn't known here yet.").into()))
     }
 
     /// Whether `group` is a plain Signal group we're in: it has group
@@ -34,7 +36,7 @@ impl Client {
         let info = self.plain_info(group)?;
         let me = self.me();
         let e = self.inner.engine.lock().unwrap();
-        Ok(plain_group::view(&info, &me, &|a| if a == &me { "You".into() } else { e.display_name(a, None) }))
+        Ok(plain_group::view(&info, &me, &|a| if a == &me { tr!("You", in "yourself, in a list of people").into() } else { e.display_name(a, None) }))
     }
 
     /// Who from our contacts could be added: not us, not in it already
@@ -64,8 +66,8 @@ impl Client {
     }
 
     /// Make `change` to a plain group, after Signal's rules say we may.
-    /// `doing` names it for a notice if Signal refuses ("add Ada").
-    async fn change_plain(&self, group: &GroupId, change: GroupChange, doing: &str) -> CResult<()> {
+    /// `couldnt` says it for a notice if Signal refuses ("Couldn't add Ada").
+    async fn change_plain<S: Into<String>>(&self, group: &GroupId, change: GroupChange, couldnt: impl Fn() -> S) -> CResult<()> {
         let info = self.plain_info(group)?;
         let left = change.left_to_do(&info);
         if left.is_empty() {
@@ -74,7 +76,7 @@ impl Client {
         if let Some(why) = plain_group::refusal(&info, &self.me(), &left) {
             return Err(ClientError::Invalid(why.into()));
         }
-        self.inner.backend.update_group(group, change).await.map_err(|e| self.group_failed(doing, e))?;
+        self.inner.backend.update_group(group, change).await.map_err(|e| self.group_failed(couldnt, e))?;
         // The settings show it at once, and the next change starts from it,
         // rather than waiting for the update event.
         self.refresh_group(group).await;
@@ -92,39 +94,35 @@ impl Client {
         let me = self.me();
         let who: Vec<Aci> = who.iter().filter(|a| **a != me && !info.members.contains(a) && !info.pending.contains(a)).cloned().collect();
         if who.is_empty() {
-            return Err(ClientError::Invalid("They're already in this group, or invited.".into()));
+            return Err(ClientError::Invalid(word!("They're already in this group, or invited.").into()));
         }
         if let Some(a) = who.iter().find(|a| info.requesting.contains(a)) {
-            return Err(ClientError::Invalid(format!("{} asked to join: approve them instead.", self.name_of(a))));
+            return Err(ClientError::said(|| tr!("{name} asked to join: approve them instead.", name = self.name_of(a))));
         }
         let names: Vec<String> = who.iter().map(|a| self.name_of(a)).collect();
-        let line = plain_group::names_line(&names);
-        self.change_plain(group, GroupChange { add_members: who, ..Default::default() }, &format!("add {line}")).await?;
-        Ok(format!("Added {line} to {}.", group_name(&info)))
+        let names = crate::lang::list(&names);
+        self.change_plain(group, GroupChange { add_members: who, ..Default::default() }, || tr!("Couldn't add {names}")).await?;
+        Ok(tr!("Added {names} to {group}.", group = group_name(&info)))
     }
 
     /// Remove someone, or take back an invite.
     pub async fn remove_from_group(&self, group: &GroupId, who: &Aci) -> CResult<()> {
         if who == &self.me() {
-            return Err(ClientError::Invalid("To go, leave the group.".into()));
+            return Err(ClientError::Invalid(word!("To go, leave the group.", in "you can't take yourself out of a group with the button for others").into()));
         }
         let name = self.name_of(who);
-        self.change_plain(group, GroupChange { remove_members: vec![who.clone()], ..Default::default() }, &format!("remove {name}")).await
+        self.change_plain(group, GroupChange { remove_members: vec![who.clone()], ..Default::default() }, || tr!("Couldn't remove {name}")).await
     }
 
     /// Make someone an admin, or (`on` false) take it back.
     pub async fn set_group_admin(&self, group: &GroupId, who: &Aci, on: bool) -> CResult<()> {
         let info = self.plain_info(group)?;
         if !info.members.contains(who) {
-            return Err(ClientError::Invalid("Only members can be admins.".into()));
+            return Err(ClientError::Invalid(word!("Only members can be admins.").into()));
         }
         let name = self.name_of(who);
-        let (change, doing) = if on {
-            (GroupChange { make_admin: vec![who.clone()], ..Default::default() }, format!("make {name} an admin"))
-        } else {
-            (GroupChange { revoke_admin: vec![who.clone()], ..Default::default() }, format!("remove {name} as an admin"))
-        };
-        self.change_plain(group, change, &doing).await
+        let change = if on { GroupChange { make_admin: vec![who.clone()], ..Default::default() } } else { GroupChange { revoke_admin: vec![who.clone()], ..Default::default() } };
+        self.change_plain(group, change, || if on { tr!("Couldn't make {name} an admin") } else { tr!("Couldn't remove {name} as an admin") }).await
     }
 
     /// The group link on or off. Turning it on keeps whether an admin
@@ -133,7 +131,7 @@ impl Client {
         let info = self.plain_info(group)?;
         let approval = info.invite_link.as_ref().is_some_and(|l| l.approval);
         let change = GroupChange { invite_link: Some(on), link_approval: on.then_some(approval), ..Default::default() };
-        self.change_plain(group, change, if on { "turn the group link on" } else { "turn the group link off" }).await
+        self.change_plain(group, change, || if on { tr!("Couldn't turn the group link on") } else { tr!("Couldn't turn the group link off") }).await
     }
 
     /// Whether joining through the link waits for an admin (Signal's
@@ -141,19 +139,19 @@ impl Client {
     pub async fn set_group_link_approval(&self, group: &GroupId, approval: bool) -> CResult<()> {
         let info = self.plain_info(group)?;
         if info.invite_link.is_none() {
-            return Err(ClientError::Invalid("Turn the group link on first.".into()));
+            return Err(ClientError::Invalid(word!("Turn the group link on first.").into()));
         }
-        let doing = if approval { "make new members wait for an admin" } else { "let new members in without an admin" };
-        self.change_plain(group, GroupChange { link_approval: Some(approval), ..Default::default() }, doing).await
+        let couldnt = || if approval { tr!("Couldn't make new members wait for an admin") } else { tr!("Couldn't let new members in without an admin") };
+        self.change_plain(group, GroupChange { link_approval: Some(approval), ..Default::default() }, couldnt).await
     }
 
     /// A new link: the old one stops working.
     pub async fn reset_group_link(&self, group: &GroupId) -> CResult<()> {
         let info = self.plain_info(group)?;
         if info.invite_link.is_none() {
-            return Err(ClientError::Invalid("The group link is off.".into()));
+            return Err(ClientError::Invalid(word!("The group link is off.").into()));
         }
-        self.change_plain(group, GroupChange { reset_invite_link: true, ..Default::default() }, "reset the group link").await
+        self.change_plain(group, GroupChange { reset_invite_link: true, ..Default::default() }, || tr!("Couldn't reset the group link")).await
     }
 
     /// The link to share, if it's on and we may share it (admins, and
@@ -161,10 +159,10 @@ impl Client {
     pub fn group_link(&self, group: &GroupId) -> CResult<String> {
         let v = self.plain_group(group)?;
         if !v.link.on {
-            return Err(ClientError::Invalid(if v.link.can_change { "The group link is off: turn it on in Group Settings." } else { "This group has no link: an admin can turn it on." }.into()));
+            return Err(ClientError::Invalid(if v.link.can_change { word!("The group link is off: turn it on in Group Settings.") } else { word!("This group has no link: an admin can turn it on.") }.into()));
         }
         if v.link.url.is_empty() {
-            return Err(ClientError::Invalid("Only admins can share this group's link.".into()));
+            return Err(ClientError::Invalid(word!("Only admins can share this group's link.").into()));
         }
         Ok(v.link.url)
     }
@@ -173,15 +171,11 @@ impl Client {
     pub async fn answer_group_request(&self, group: &GroupId, who: &Aci, approve: bool) -> CResult<()> {
         let info = self.plain_info(group)?;
         if !info.requesting.contains(who) {
-            return Err(ClientError::Invalid("They aren't asking to join any more.".into()));
+            return Err(ClientError::Invalid(word!("They aren't asking to join any more.").into()));
         }
         let name = self.name_of(who);
-        let (change, doing) = if approve {
-            (GroupChange { add_members: vec![who.clone()], ..Default::default() }, format!("approve {name}"))
-        } else {
-            (GroupChange { remove_members: vec![who.clone()], ..Default::default() }, format!("deny {name}"))
-        };
-        self.change_plain(group, change, &doing).await
+        let change = if approve { GroupChange { add_members: vec![who.clone()], ..Default::default() } } else { GroupChange { remove_members: vec![who.clone()], ..Default::default() } };
+        self.change_plain(group, change, || if approve { tr!("Couldn't approve {name}", in "someone who asked to join a group") } else { tr!("Couldn't deny {name}", in "someone who asked to join a group") }).await
     }
 
     /// The name and description (either may stay as it is).
@@ -190,9 +184,9 @@ impl Client {
         let description = description.map(|d| d.trim().to_string());
         // Signal's limit.
         if description.as_ref().is_some_and(|d| d.chars().count() > 480) {
-            return Err(ClientError::Invalid("A group's description can be at most 480 characters.".into()));
+            return Err(ClientError::Invalid(word!("A group's description can be at most 480 characters.").into()));
         }
-        self.change_plain(group, GroupChange { title, description, ..Default::default() }, "change the group's details").await
+        self.change_plain(group, GroupChange { title, description, ..Default::default() }, || tr!("Couldn't change the group's details")).await
     }
 
     /// A new photo from a picture file, made square as Signal's are, or
@@ -202,13 +196,13 @@ impl Client {
             Some(p) => read_photo(p)?,
             None => vec![],
         };
-        let doing = if path.is_some() { "change the group's photo" } else { "remove the group's photo" };
-        self.change_plain(group, GroupChange { avatar: Some(bytes), ..Default::default() }, doing).await
+        let couldnt = || if path.is_some() { tr!("Couldn't change the group's photo") } else { tr!("Couldn't remove the group's photo") };
+        self.change_plain(group, GroupChange { avatar: Some(bytes), ..Default::default() }, couldnt).await
     }
 
     /// Who may add people, edit the group's details, or send messages.
     pub async fn set_group_permission(&self, group: &GroupId, permission: Permission, who: WhoMay) -> CResult<()> {
-        self.change_plain(group, permission.change(who), "change what members may do").await
+        self.change_plain(group, permission.change(who), || tr!("Couldn't change what members may do")).await
     }
 
     /// Leave a plain group. Its only admin makes someone else one first,
@@ -216,9 +210,9 @@ impl Client {
     pub async fn leave_plain_group(&self, group: &GroupId) -> CResult<()> {
         let v = self.plain_group(group)?;
         if !v.leave_first.is_empty() {
-            return Err(ClientError::Invalid(v.leave_first));
+            return Err(ClientError::Invalid(v.leave_first.into()));
         }
-        self.inner.backend.leave_group(group).await.map_err(|e| self.group_failed(&format!("leave {}", if v.title.is_empty() { "the group" } else { &v.title }), e))
+        self.inner.backend.leave_group(group).await.map_err(|e| self.group_failed(|| if v.title.is_empty() { tr!("Couldn't leave the group").to_string() } else { tr!("Couldn't leave {group}", group = v.title) }, e))
     }
 
     /// The group's photo, if it has one and the backend can get it; kept on
@@ -248,13 +242,13 @@ impl Client {
 
 /// A picture file as a group's photo: square, as Signal's are.
 pub(super) fn read_photo(path: &str) -> CResult<Vec<u8>> {
-    let raw = std::fs::read(path).map_err(|e| ClientError::Invalid(format!("Couldn't read that picture: {e}")))?;
-    crate::my_profile::prepare_photo(&raw, None).map_err(|e| ClientError::Invalid(e.to_string()))
+    let raw = std::fs::read(path).map_err(|e| ClientError::said(|| crate::lang::because(tr!("Couldn't read that picture"), &e.to_string())))?;
+    crate::my_profile::prepare_photo(&raw, None).map_err(|e| ClientError::said(|| e.to_string()))
 }
 
 fn group_name(info: &GroupInfo) -> String {
     match info.title.trim() {
-        "" => "the group".into(),
+        "" => tr!("the group", in "a Signal group without a name, in the middle of a sentence").into(),
         t => t.into(),
     }
 }

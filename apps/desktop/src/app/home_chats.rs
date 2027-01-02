@@ -11,6 +11,7 @@ use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
 use guild_core::chats::ALL;
+use guild_core::chat_pages::home::WORDS as W;
 
 #[derive(Default)]
 pub struct HomeChats {
@@ -49,10 +50,6 @@ impl HomeChats {
     }
 }
 
-fn archive_label(count: usize) -> String {
-    format!("Archived chats ({count})")
-}
-
 impl GuildApp {
     /// Above Home's chats: Signal's folder tabs, the line saying plain
     /// chats are hidden, or the archive's header.
@@ -71,7 +68,7 @@ impl GuildApp {
                     .flex_col()
                     .gap_2()
                     .child(div().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("eye-off", px(16.)).text_color(t::faint())).words(v.hidden_line.clone()))
-                    .child(div().flex().child(Button::new("plain-show").small().label("Show them").on_click(cx.listener(|this, _, _, cx| this.reveal_plain(true, cx)))))
+                    .child(div().flex().child(Button::new("plain-show").small().label(W.show_them.text()).on_click(cx.listener(|this, _, _, cx| this.reveal_plain(true, cx)))))
                     .into_any_element(),
             );
         }
@@ -93,8 +90,8 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("chevron-left", px(16.)).text_color(t::muted()))
-                    .child("Archived chats")
-                    .says("Archived chats")
+                    .child(W.archived.text())
+                    .says(W.archived.text())
                     .on_click(cx.listener(|this, _, _, cx| this.open_archive(false, cx)))
                     .into_any_element(),
             );
@@ -113,8 +110,8 @@ impl GuildApp {
                     .text_xs()
                     .text_color(t::faint())
                     .child(tw::icon("eye", px(14.)).text_color(t::faint()))
-                    .child(div().flex_1().words("Plain chats stay muted."))
-                    .child(div().id("plain-hide").cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child("Hide").says("Hide").on_click(cx.listener(|this, _, _, cx| this.reveal_plain(false, cx)))),
+                    .child(div().flex_1().words(W.stay_muted.text()))
+                    .child(div().id("plain-hide").cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child(W.hide.text()).says(W.hide.text()).on_click(cx.listener(|this, _, _, cx| this.reveal_plain(false, cx)))),
             );
         }
         if !v.folders.is_empty() {
@@ -169,9 +166,9 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
                 .child(tw::icon("archive", px(18.)).text_color(t::muted()))
-                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(archive_label(v.archived.len())))
+                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(SharedString::from(v.archived_label.clone())))
                 .when(unread > 0, |d| d.child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(unread.to_string()))))
-                .says(guild_core::spoken::unread(&archive_label(v.archived.len()), unread))
+                .says(guild_core::spoken::unread(&v.archived_label, unread))
                 .on_click(cx.listener(|this, _, _, cx| this.open_archive(true, cx)))
                 .into_any_element(),
         )
@@ -209,7 +206,7 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("SIGNAL CHATS"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.plain_heading.text()))
         .child(
             div()
                 .pt_1()
@@ -224,12 +221,10 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).words("Hide and mute plain Signal chats"))
-                        .child(div().text_sm().text_color(t::muted()).child(
-                            "Direct messages and groups that aren't servers leave Home, never notify, and never count towards a badge. Only on this computer: Signal and your phone don't change.",
-                        )),
+                        .child(div().text_color(t::text_strong()).words(W.plain_title.text()))
+                        .child(div().text_sm().text_color(t::muted()).child(W.plain_note.text())),
                 )
-                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("hide-plain").accessibility_label("Hide and mute plain Signal chats").checked(on).on_click(move |on: &bool, _, cx| {
+                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("hide-plain").accessibility_label(W.plain_title.text()).checked(on).on_click(move |on: &bool, _, cx| {
                     let on = *on;
                     app.update(cx, |a, cx| a.set_hide_plain(on, cx));
                 }))),
@@ -238,14 +233,9 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{archive_label, HomeChats, HOME};
+    use super::{HomeChats, HOME};
     use guild_core::engine::app_badge::count as dock_count;
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn words() {
-        assert_eq!(archive_label(2), "Archived chats (2)");
-    }
 
     /// The Dock badge (core's app badge, the phone's too) leaves hidden
     /// plain chats out (core zeroes Home's count), and keeps servers'

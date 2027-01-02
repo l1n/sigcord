@@ -508,7 +508,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(t::hover_strong()))
                             .child(tw::emoji(&e, px(28.)))
-                            .says(guild_core::spoken::words().react_with.replace("{}", &e))
+                            .says(guild_core::spoken::does(guild_core::spoken::Does::ReactWith, &e))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.call.state.live.is_some() {
                                     this.react_in_call(&e, cx)
@@ -528,7 +528,9 @@ impl GuildApp {
                         div()
                             .id(("call-sound", i))
                             .w(px(144.))
-                            .h(px(36.))
+                            // A longer language's name wraps in it.
+                            .min_h(px(36.))
+                            .py_1()
                             .px_2()
                             .rounded(px(6.))
                             .bg(t::hover_strong())
@@ -538,8 +540,8 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|st| st.bg(t::selected()))
                             .child(tw::emoji(e, px(20.)))
-                            .child(div().text_sm().text_color(t::text_strong()).child(s.name))
-                            .says(s.name)
+                            .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(s.name.text()))
+                            .says(s.name.text())
                             .on_click(cx.listener(move |this, _, _, cx| this.react_in_call(e, cx))),
                     );
                 }
@@ -603,7 +605,7 @@ impl GuildApp {
                                     .flex_1()
                                     .min_w(px(0.))
                                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&a.name, px(14.))))
-                                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("{} · {}", a.app, a.host), px(13.)))),
+                                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&guild_core::lang::facts([&a.app, &a.host]), px(13.)))),
                             )
                             .says_tip(a.url.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.start_activity(bot.clone(), name.clone(), true, cx))),

@@ -55,6 +55,7 @@ pub enum Hold {
 
 impl Hold {
     /// For the log, which is where the integrator sees why it waited.
+    // Not translated: for the log.
     pub fn why(self) -> &'static str {
         match self {
             Hold::Off => "Install updates automatically is off",

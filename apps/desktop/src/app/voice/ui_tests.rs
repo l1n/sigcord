@@ -222,7 +222,7 @@ fn one_core_cant_decode_opens_in_the_system_player(cx: &mut TestAppContext) {
         _ => panic!("{key} isn't ready"),
     });
     assert_eq!(cx.opened_path(), Some(path));
-    assert_eq!(notice(&w, cx).as_deref(), Some(vp::PLAYS_ELSEWHERE));
+    assert_eq!(notice(&w, cx).as_deref(), Some(vp::PLAYS_ELSEWHERE.text()));
 }
 
 /// What core can't read at all (Ogg here; Signal Desktop's MP3 alike)
@@ -238,7 +238,7 @@ fn windows_opens_what_core_cant_read_in_the_system_player(cx: &mut TestAppContex
     press(&w, cx, &key);
     assert!(!face(&w, cx, &key).playing);
     assert!(cx.opened_path().is_some_and(|p| p.extension().is_some_and(|x| x == "ogg")));
-    assert_eq!(notice(&w, cx).as_deref(), Some(vp::PLAYS_ELSEWHERE));
+    assert_eq!(notice(&w, cx).as_deref(), Some(vp::PLAYS_ELSEWHERE.text()));
 }
 
 /// Pressed twice before its WAV is made, it doesn't start, and the WAV

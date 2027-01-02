@@ -97,7 +97,7 @@ void main() {
   Future<void> verify(WidgetTester tester) async {
     await tester.tap(find.byKey(const ValueKey('send-verify')));
     await tester.pumpAndSettle();
-    expect(find.text('Verify you’re human'), findsOneWidget);
+    expect(find.text("Verify You're Human"), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('verify-continue')));
     await tester.pumpAndSettle();
   }
@@ -173,7 +173,7 @@ void main() {
     expect(store.notices.single, "Couldn't verify: Signal didn't accept the check (it may have expired). Try it again.");
   });
 
-  testWidgets('closing the page, or Not now, sends nothing', (tester) async {
+  testWidgets('closing the page, or Not Now, sends nothing', (tester) async {
     opens = null;
     await show(tester, _failed());
     await verify(tester);
@@ -182,9 +182,9 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('send-verify')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Not now'));
+    await tester.tap(find.text('Not Now'));
     await tester.pumpAndSettle();
-    expect(pages, hasLength(1), reason: 'Not now shows no page');
+    expect(pages, hasLength(1), reason: 'Not Now shows no page');
   });
 
   testWidgets('nothing asked any more: Retry instead', (tester) async {
@@ -192,7 +192,7 @@ void main() {
     await show(tester, _failed());
     await tester.tap(find.byKey(const ValueKey('send-verify')));
     await tester.pumpAndSettle();
-    expect(find.text('Verify you’re human'), findsNothing);
+    expect(find.text("Verify You're Human"), findsNothing);
     expect(pages, isEmpty);
     expect(store.notices.single, contains('Retry the message'));
   });

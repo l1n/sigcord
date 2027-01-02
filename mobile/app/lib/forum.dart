@@ -223,21 +223,22 @@ class _PostCard extends StatelessWidget {
                 builder: (_, s, __) => SendingStrip(s: s, actions: store.sendingActions(root), over: false),
               )
             else
-              Row(children: [
-                Icon(Icons.chat_bubble_outline_rounded, size: 14, color: Palette.muted),
-                const SizedBox(width: 3),
-                Text(foot['replies'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: EmojiText(foot['line'] as String,
-                      store: store, ours: true, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
-                ),
-                if (post['archived'] == true) ...[
-                  const SizedBox(width: 8),
+              Wrap(spacing: 10, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.chat_bubble_outline_rounded, size: 14, color: Palette.muted),
+                  const SizedBox(width: 3),
+                  Flexible(child: Text(foot['replies'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted))),
+                ]),
+                EmojiText(foot['line'] as String,
+                    store: store,
+                    ours: true,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
+                if (post['archived'] == true)
                   Tooltip(
                       message: Pure.forumWords['archived'] as String,
                       child: Icon(Icons.inventory_2_outlined, size: 14, color: Palette.muted)),
-                ],
               ]),
           ]),
         ),
@@ -283,19 +284,24 @@ class _MediaTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Palette.header)),
               const SizedBox(height: 2),
+              if (tags.isNotEmpty)
+                EmojiText(Pure.commas(tags),
+                    store: store,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: Palette.muted)),
               Row(children: [
-                // All the room there is, so the count ends every tile's line.
-                Expanded(
-                  child: EmojiText(tags.join(', '),
+                Icon(Icons.chat_bubble_outline_rounded, size: 13, color: Palette.muted),
+                const SizedBox(width: 3),
+                // "3 replies · Ada", as the computer's tile: a long name is
+                // cut, never the count.
+                Flexible(
+                  child: EmojiText(Pure.facts([Pure.forumPostWords(n, '', null)['replies'] as String, post['created_by_name'] as String? ?? '']),
                       store: store,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: Palette.muted)),
                 ),
-                const SizedBox(width: 6),
-                Icon(Icons.chat_bubble_outline_rounded, size: 13, color: Palette.muted),
-                const SizedBox(width: 3),
-                Text(Pure.forumPostWords(n, '', null)['replies'] as String, style: TextStyle(fontSize: 12, color: Palette.muted)),
               ]),
             ]),
           ),
@@ -351,7 +357,7 @@ class MediaCover extends StatelessWidget {
         }
         return Semantics(
           image: true,
-          label: video ? 'Video ${attachmentName(a)}' : 'Image ${attachmentName(a)}',
+          label: video ? Pure.chatLine('video', {'name': attachmentName(a), 'length': null}) : Pure.chatLine('picture', {'name': attachmentName(a)}),
           child: Stack(fit: StackFit.expand, children: [
             Image.memory(b, fit: BoxFit.cover, cacheWidth: px, gaplessPlayback: true, errorBuilder: (_, __, ___) => blank),
             if (video)
@@ -420,6 +426,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
@@ -505,7 +512,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
     // video (its path's, else its type's), named so first if it isn't.
     var path = f.path;
     final want = Pure.mediaPostExt(path, f.mime);
-    if (want == null) throw 'A media post is a picture or a video.';
+    if (want == null) throw Pure.forumWords['not_media'] as String;
     if (!path.toLowerCase().endsWith('.$want')) path = (await File(path).rename('$path.$want')).path;
     // Shows at once, its upload over its cover; a failure stays to retry.
     id = await store.guild.call('start_media_post', {
@@ -564,7 +571,7 @@ List<Widget> _postFields(GuildStore store, Json form, TextEditingController titl
       ComposerListsView(lists: body.lists),
       if (tags.isNotEmpty) ...[
         const SizedBox(height: 12),
-        Text((form['tags'] as String).toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        Text(Pure.capitals(form['tags'] as String), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         const SizedBox(height: 6),
         TagPicker(store: store, all: tags, picked: picked, onChanged: onPicked),
       ],
@@ -617,6 +624,7 @@ Future<void> showNewPost(BuildContext context, GuildStore store) async {
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
@@ -687,15 +695,15 @@ class _TagEditorState extends State<TagEditor> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 6, runSpacing: 4, children: [
           for (final t in widget.tags)
-            InputChip(label: EmojiText(t, store: widget.store), deleteButtonTooltipMessage: Pure.spoken('remove', t), onDeleted: () => widget.onChanged([...widget.tags]..remove(t))),
+            InputChip(label: EmojiText(t, store: widget.store), deleteButtonTooltipMessage: Pure.spokenDoes('remove', t), onDeleted: () => widget.onChanged([...widget.tags]..remove(t))),
         ]),
         TextField(
           controller: add,
           maxLength: 20,
           decoration: InputDecoration(
-            labelText: 'Add a tag',
+            labelText: Pure.chat('posts', 'add_tag'),
             counterText: '',
-            suffixIcon: IconButton(tooltip: 'Add tag', icon: const Icon(Icons.add), onPressed: _add),
+            suffixIcon: IconButton(tooltip: Pure.chat('posts', 'add_tag_button'), icon: const Icon(Icons.add), onPressed: _add),
           ),
           onSubmitted: (_) => _add(),
         ),

@@ -28,6 +28,7 @@ class PickedMention {
   @override
   int get hashCode => Object.hash(start, end, aci);
   @override
+  // Not translated: for us.
   String toString() => 'PickedMention($start, $end, $aci)';
 }
 

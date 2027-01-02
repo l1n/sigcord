@@ -5,6 +5,8 @@
 //! before they fetch a file nobody asked for.
 
 use crate::backend::Attachment;
+use crate::lang::{self, Word};
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -23,9 +25,9 @@ impl Connection {
     /// Its row's name, Signal's.
     pub fn label(self) -> &'static str {
         match self {
-            Connection::Wifi => "When using Wi-Fi",
-            Connection::Mobile => "When using mobile data",
-            Connection::Roaming => "When roaming",
+            Connection::Wifi => tr!("When using Wi-Fi"),
+            Connection::Mobile => tr!("When using mobile data"),
+            Connection::Roaming => tr!("When roaming"),
         }
     }
 }
@@ -46,10 +48,10 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Photos => "Photos",
-            Kind::Audio => "Audio",
-            Kind::Videos => "Videos",
-            Kind::Files => "Files",
+            Kind::Photos => tr!("Photos", in "a kind of file"),
+            Kind::Audio => tr!("Audio", in "a kind of file"),
+            Kind::Videos => tr!("Videos", in "a kind of file"),
+            Kind::Files => tr!("Files", in "a kind of file"),
         }
     }
 
@@ -115,7 +117,7 @@ impl Rules {
     /// "Photos, Audio", or "None": a row's value.
     pub fn line(&self, c: Connection) -> String {
         let on: Vec<&str> = self.on(c).iter().map(|k| k.label()).collect();
-        if on.is_empty() { "None".into() } else { on.join(", ") }
+        if on.is_empty() { tr!("None", in "which media comes down by itself: no kind of it").into() } else { lang::commas(&on) }
     }
 }
 
@@ -125,24 +127,25 @@ pub fn by_itself(rules: &Rules, on: Connection, a: &Attachment) -> bool {
     a.size <= MOST_BYTES && (a.voice && a.size <= ALWAYS_BYTES || rules.on(on).contains(&Kind::of(a)))
 }
 
-pub const TITLE: &str = "Media auto-download";
+pub const TITLE: Word = word!("Media auto-download");
 
 /// Under the choices.
 pub fn note(device: super::data_settings::Device) -> String {
     let most = crate::fmt::size_text(MOST_BYTES);
     let roams = match device {
-        super::data_settings::Device::Iphone => " An iPhone doesn't tell apps when it's roaming: that counts as mobile data.",
+        super::data_settings::Device::Iphone => tr!("An iPhone doesn't tell apps when it's roaming: that counts as mobile data."),
         _ => "",
     };
-    format!("Voice messages and stickers under 100 KB are always downloaded. Anything over {most} waits until you ask for it, and so does everything from someone whose message request you haven't accepted.{roams}")
+    lang::sentences([
+        tr!("Voice messages and stickers under 100 KB are always downloaded. Anything over {most} waits until you ask for it, and so does everything from someone whose message request you haven't accepted."),
+        roams.into(),
+    ])
 }
 
 /// On a file that hasn't come: its button, and what a screen reader says.
 pub fn download_label(size: u64) -> String {
-    match size {
-        0 => "Download".into(),
-        n => format!("Download · {}", crate::fmt::size_text(n)),
-    }
+    let size = if size == 0 { String::new() } else { crate::fmt::size_text(size) };
+    lang::facts([tr!("Download", in "a button on a file that isn't on this device yet"), &size])
 }
 
 #[cfg(test)]

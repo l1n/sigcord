@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'map_host.dart';
 import 'map_play/pins.dart';
-import 'map_play/play.dart' show rowOf;
+import 'map_play/play.dart' show rowOf, rowsOf;
 import 'theme.dart';
 
 /// Where the line is.
@@ -42,11 +42,12 @@ class MapStatus extends StatelessWidget {
         if (status != null) return StatusLine(status, size: 12.5, color: Palette.muted);
         return line(friend.line, TextStyle(color: Palette.muted, fontSize: 12.5));
       case MapStatusAt.card:
-        final doing = look['doing'] as String?, near = look['near'] as String? ?? '';
-        // Large text takes the lines it needs to say it all.
-        final lines = MediaQuery.textScalerOf(context).scale(15) > 19 ? 12 : 2;
+        final near = look['near'] as String? ?? '';
+        // Large text takes the lines it needs to say it all, and so do a
+        // language's longer words: how long comes last.
+        final lines = MediaQuery.textScalerOf(context).scale(15) > 19 ? 12 : 4;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          if (status != null) StatusLine(status, size: 15, aside: true, lines: lines, lasting: !near.contains(status['lasting'] as String? ?? '-')) else if (doing != null) line(doing, TextStyle(color: Palette.text, fontSize: 15, fontWeight: FontWeight.w500)),
+          if (status != null) StatusLine(status, size: 15, aside: true, lines: lines, doing: rowsOf(look['doing'])),
           if (near.isNotEmpty) line(near, TextStyle(color: Palette.muted, fontSize: 13)),
           LookingLine(line: friend.json['looking'] as String?),
         ]);

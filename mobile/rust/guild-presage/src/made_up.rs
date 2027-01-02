@@ -9,6 +9,8 @@
 //!
 //! or `a_made_up_world`: the demo's servers, chats and friend map, as such
 //! an account's own.
+//!
+//! Not translated: made up, for tests.
 
 use crate::offline::{self, Offline};
 use crate::PresageBackend;

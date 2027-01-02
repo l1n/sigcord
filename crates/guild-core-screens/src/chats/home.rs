@@ -68,6 +68,7 @@ pub fn home_view(
             .collect(),
         folder: chosen.map(|f| f.id.clone()).unwrap_or_default(),
         chats: shown,
+        archived_label: crate::tr!("Archived chats ({count})", count = archived.len()),
         archived,
         archived_unread,
         hide_plain: state.hide_plain,
@@ -83,9 +84,8 @@ pub fn home_view(
 /// chats, the same on every app.
 pub fn hidden_line(count: u32) -> String {
     match count {
-        0 => "Plain Signal chats are hidden and muted.".into(),
-        1 => "1 plain Signal chat is hidden and muted.".into(),
-        n => format!("{n} plain Signal chats are hidden and muted."),
+        0 => crate::tr!("Plain Signal chats are hidden and muted.").into(),
+        n => crate::tr_n!(n, "1 plain Signal chat is hidden and muted.", "{n} plain Signal chats are hidden and muted."),
     }
 }
 

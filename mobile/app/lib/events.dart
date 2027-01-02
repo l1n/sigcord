@@ -98,16 +98,20 @@ class _EventCard extends StatelessWidget {
             Row(children: [
               Icon(live ? Icons.sensors_rounded : Icons.event_rounded, size: 16, color: live ? Palette.green : Palette.muted),
               const SizedBox(width: 6),
+              // How many are going has a line of its own where both don't fit.
               Expanded(
-                child: Text(when,
-                    style: TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w700, color: live ? Palette.green : (over ? Palette.muted : Palette.blurple))),
+                child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                  Text(when,
+                      style: TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w700, color: live ? Palette.green : (over ? Palette.muted : Palette.blurple))),
+                  if (lines['interested'] != null)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.people_alt_rounded, size: 14, color: Palette.muted),
+                      const SizedBox(width: 3),
+                      Flexible(child: Text(lines['interested'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted))),
+                    ]),
+                ]),
               ),
-              if (lines['interested'] != null) ...[
-                Icon(Icons.people_alt_rounded, size: 14, color: Palette.muted),
-                const SizedBox(width: 3),
-                Text(lines['interested'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
-              ],
               if (e['can_manage'] == true)
                 IconButton(
                   tooltip: w['options'] as String,
@@ -131,7 +135,8 @@ class _EventCard extends StatelessWidget {
                 child: EmojiText(
                   lines['place'] as String,
                   store: store, ours: true,
-                  maxLines: 2,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 13, color: Palette.muted),
                 ),
               ),
@@ -232,6 +237,7 @@ Future<void> showEventForm(BuildContext context, GuildStore store, {Json? event}
   final saved = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
       Widget whenTile(String label, DateTime? v, void Function(DateTime?) onPick, {bool clearable = false}) => ListTile(
             contentPadding: EdgeInsets.zero,
@@ -284,9 +290,11 @@ Future<void> showEventForm(BuildContext context, GuildStore store, {Json? event}
               if (inChannel)
                 DropdownButtonFormField<String>(
                   initialValue: channels.any((c) => c['id'] == channel) ? channel : null,
+                  // No wider than the form: a long name ends in "…".
+                  isExpanded: true,
                   decoration: InputDecoration(labelText: w['channel'] as String),
                   items: [
-                    for (final c in channels) DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, ours: true)),
+                    for (final c in channels) DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (v) => set(() => channel = v),
                 )

@@ -130,7 +130,7 @@ impl GuildApp {
                     t.hold.to(&target.author.0, target.sent_at);
                     this.flash = Some((target, Instant::now()));
                 }
-                _ => this.notify_error("That message isn't in the thread any more.", cx),
+                _ => this.notify_error(guild_core::chat_pages::message::WORDS.not_in_thread.text(), cx),
             }
             cx.notify();
         });
@@ -150,7 +150,7 @@ pub fn settings_section(app: Entity<GuildApp>, on: bool) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("READING"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::chat_pages::message::WORDS.reading.text()))
         .child(
             div()
                 .pt_1()

@@ -253,7 +253,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
             child: TextField(
               key: const ValueKey('new-group-name'),
               controller: name,
-              decoration: InputDecoration(hintText: w['name'] as String, isDense: true),
+              decoration: InputDecoration(hintText: w['name'] as String, hintMaxLines: 2, isDense: true),
               onChanged: (_) => setState(() {}),
             ),
           ),
@@ -287,6 +287,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(
             hintText: nm['username'] as String,
+            hintMaxLines: 2,
             prefixIcon: const Icon(Icons.alternate_email_rounded),
             isDense: true,
             suffixIcon: finding

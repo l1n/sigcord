@@ -25,6 +25,7 @@ mod history_card;
 mod in_common;
 mod late_history;
 mod link_passkeys;
+mod made_up;
 mod mod_reason_compat;
 mod moving;
 mod multiline;

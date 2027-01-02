@@ -4,6 +4,7 @@
 //! each app's player only draws paths (docs/design/linking.md, The pictures
 //! that move) and both look the same.
 
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 pub const FPS: u32 = 30;
@@ -376,7 +377,9 @@ fn fade(frames: usize) -> Vec<f32> {
     (0..frames).map(|i| ((i as f32 / FADE).min((frames - 1 - i) as f32 / FADE).min(1.) * 100.).round() / 100.).collect()
 }
 
-const LINKED: &str = "Linked!";
+fn linked() -> &'static str {
+    tr!("Linked!", in "under a little film of how to link sigcord: its last part")
+}
 
 /// The scene, from its phase `from` on: what's before is done, and playing
 /// it again would only be in the way.
@@ -405,8 +408,8 @@ fn whole(name: Name) -> Scene {
             s.scan(42., 246., (58., 134.), (3.9, 5.7));
             s.done(78., 112., 6.15);
             s.scene(
-                "The code goes from this phone to the computer’s screen. Then Signal’s camera, on this phone, points at the computer, and it’s linked.",
-                &[(2.7, 2.35, "Send the code to yourself"), (6.1, 4.6, "Point Signal at the computer"), (8.4, 7.1, LINKED)],
+                tr!("The code goes from this phone to the computer’s screen. Then Signal’s camera, on this phone, points at the computer, and it’s linked."),
+                &[(2.7, 2.35, tr!("Send the code to yourself", in "under a little film of how to link sigcord")), (6.1, 4.6, tr!("Point Signal at the computer", in "under a little film of how to link sigcord")), (8.4, 7.1, linked())],
             )
         }
         Name::Photo => {
@@ -426,8 +429,8 @@ fn whole(name: Name) -> Scene {
             s.scan(40., 268., (74., 150.), (4.9, 6.9));
             s.done(92., 112., 7.35);
             s.scene(
-                "Another device takes a photo of the code on this phone. Then Signal’s camera, on this phone, points at that photo, and it’s linked.",
-                &[(3.7, 2.5, "Take a photo of the code"), (7.3, 5.6, "Point Signal at the photo"), (9.6, 8.3, LINKED)],
+                tr!("Another device takes a photo of the code on this phone. Then Signal’s camera, on this phone, points at that photo, and it’s linked."),
+                &[(3.7, 2.5, tr!("Take a photo of the code", in "under a little film of how to link sigcord")), (7.3, 5.6, tr!("Point Signal at the photo", in "under a little film of how to link sigcord")), (9.6, 8.3, linked())],
             )
         }
         Name::OtherPhone => {
@@ -441,8 +444,8 @@ fn whole(name: Name) -> Scene {
             s.scan(34., 262., (80., 144.), (1.8, 4.));
             s.done(262., 112., 4.35);
             s.scene(
-                "The phone with Signal points its camera at the code on this phone, and it’s linked.",
-                &[(4.3, 2.9, "Point the other phone at this one"), (6.6, 5.3, LINKED)],
+                tr!("The phone with Signal points its camera at the code on this phone, and it’s linked."),
+                &[(4.3, 2.9, tr!("Point the other phone at this one", in "under a little film of how to link sigcord")), (6.6, 5.3, linked())],
             )
         }
         Name::Desktop => {
@@ -456,8 +459,8 @@ fn whole(name: Name) -> Scene {
             s.scan(42., 246., (58., 134.), (1.8, 4.));
             s.done(246., 96., 4.35);
             s.scene(
-                "Your phone’s Signal points its camera at the code on this computer, and it’s linked.",
-                &[(4.3, 2.9, "Point Signal at this window"), (6.6, 5.3, LINKED)],
+                tr!("Your phone’s Signal points its camera at the code on this computer, and it’s linked."),
+                &[(4.3, 2.9, tr!("Point Signal at this window", in "under a little film of how to link sigcord")), (6.6, 5.3, linked())],
             )
         }
     }

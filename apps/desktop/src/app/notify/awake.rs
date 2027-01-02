@@ -8,6 +8,7 @@ pub(super) struct Awake(objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn o
 
 #[cfg(target_os = "macos")]
 impl Awake {
+    // Not translated: for the Mac's own list of what keeps it from napping.
     pub fn new() -> Self {
         use objc2_foundation::{ns_string, NSActivityOptions, NSProcessInfo};
         Awake(NSProcessInfo::processInfo().beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, ns_string!("A notification is waiting")))

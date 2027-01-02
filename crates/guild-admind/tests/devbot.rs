@@ -59,7 +59,7 @@ fn ctl_drives_the_daemon_and_logs_are_kept() {
     let dir = tmp();
     let data = dir.join("data");
     // signal-cli for the daemon: the fake, by way of a script.
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../guild-signalcli/tests/fake_signal_cli.py");
+    let fake = format!("{}/../guild-signalcli/tests/fake_signal_cli.py", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let sc = dir.join("signal-cli");
     std::fs::write(&sc, format!("#!/bin/sh\nexec python3 -I '{fake}' \"$@\"\n")).unwrap();
     std::fs::set_permissions(&sc, std::fs::Permissions::from_mode(0o755)).unwrap();

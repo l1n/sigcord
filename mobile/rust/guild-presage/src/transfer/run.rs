@@ -17,6 +17,8 @@
 use super::*;
 use base64::Engine as _;
 use guild_core::at_rest::Vault;
+use guild_core::lang::{self, Why};
+use guild_core::tr;
 use presage::manager::RegistrationData;
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use serde_json::{json, Value};
@@ -190,7 +192,7 @@ pub(crate) fn carry_on(m: &Mgr, f: &Files, ev: &UnboundedSender<BackendEvent>) {
         Kept::Nothing => return,
         Kept::Keyless => {
             tracing::warn!("history transfer: one was under way, but its key wasn't kept");
-            end(f, None, ev, failed("sigcord was closed before it had all arrived"));
+            end(f, None, ev, failed(tr!("sigcord was closed before it had all arrived", in "why your older messages didn't come from your phone")));
             return;
         }
         Kept::One(r) => *r,
@@ -247,7 +249,7 @@ async fn run(m: Mgr, ev: UnboundedSender<BackendEvent>, f: Files, mut r: Record)
         Ok(status) => end(&f, Some(r), &ev, status),
         Err(e) => {
             tracing::warn!("history transfer failed: {e:#}");
-            end(&f, Some(r), &ev, failed(&format!("{e:#}")));
+            end(&f, Some(r), &ev, failed(&crate::words(&e)));
         }
     }
 }
@@ -256,7 +258,7 @@ async fn fetch(m: &Mgr, ev: &UnboundedSender<BackendEvent>, f: &Files, r: &mut R
     let say = |status| {
         let _ = ev.send(BackendEvent::HistoryTransfer { status });
     };
-    let key = r.key.context("its key is gone")?;
+    let key = r.key.ok_or_else(|| no(word!("its key is gone", in "why your older messages didn't come from your phone")))?;
     let net = Net::of(m, &f.db)?;
     if r.place.is_none() {
         say(TransferStatus::Waiting { since: r.since });
@@ -365,12 +367,17 @@ enum Archive {
     Relink,
 }
 
+/// [`no`], for words with parts.
+fn reason(words: impl Fn() -> String) -> Reason {
+    Reason(Why::said(words))
+}
+
 /// Why a try got nothing.
 enum Miss {
     /// Couldn't reach Signal, or was cut off: worth waiting out.
     Offline(String),
     /// Signal answered with something we can't use.
-    Bad(String),
+    Bad(Reason),
     /// Nothing more will come of it.
     Final(anyhow::Error),
 }
@@ -394,9 +401,10 @@ struct Tries<'a> {
 
 impl Tries<'_> {
     fn check(&self) -> anyhow::Result<()> {
+        // Not translated: it goes on when the account is next open.
         ensure!(!self.ev.is_closed(), "the account was closed");
         if now_ms() >= self.since + WAIT_MS {
-            bail!(if self.offline > 0 { "sigcord couldn't reach Signal in time" } else { "your phone didn't send it within an hour" });
+            bail!(no(if self.offline > 0 { word!("sigcord couldn't reach Signal in time", in "why your older messages didn't come from your phone") } else { word!("your phone didn't send it within an hour", in "why your older messages didn't come from your phone") }));
         }
         Ok(())
     }
@@ -414,7 +422,7 @@ impl Tries<'_> {
             Miss::Bad(why) => {
                 self.bad += 1;
                 tracing::warn!(tries = self.bad, "history transfer: {}: {why}", self.what);
-                ensure!(self.bad < BAD_ANSWERS, "{why}");
+                ensure!(self.bad < BAD_ANSWERS, why);
             }
         }
         self.wait(self.pause).await;
@@ -441,7 +449,7 @@ async fn wait(net: &Net, ev: &UnboundedSender<BackendEvent>, since: u64) -> anyh
             let resp = net.waiting.get(Endpoint::service(PATH), PATH).map_err(Miss::Final)?.send().await?;
             match resp.status().as_u16() {
                 200 => {
-                    let v: Value = serde_json::from_slice(&resp.bytes().await?).map_err(|_| Miss::Bad("Signal's answer makes no sense".into()))?;
+                    let v: Value = serde_json::from_slice(&resp.bytes().await?).map_err(|_| Miss::Bad(no(word!("Signal's answer makes no sense", in "why your older messages didn't come from your phone"))))?;
                     answer(&v).map(Some).map_err(Miss::Final)
                 }
                 204 => Ok(None),
@@ -450,11 +458,12 @@ async fn wait(net: &Net, ev: &UnboundedSender<BackendEvent>, since: u64) -> anyh
                     tries.wait(Duration::from_secs(after.clamp(5, 300))).await;
                     Ok(None)
                 }
-                s => Err(Miss::Bad(format!("Signal's server said {s}"))),
+                s => Err(Miss::Bad(reason(|| tr!("Signal's server said {status}", in "why your older messages didn't come from your phone", status = s)))),
             }
         };
         let got: Result<Option<Archive>, Miss> = tokio::select! {
             r = ask => r,
+            // Not translated: it goes on when the account is next open.
             _ = ev.closed() => bail!("the account was closed"),
         };
         match got {
@@ -470,10 +479,12 @@ fn answer(v: &Value) -> anyhow::Result<Archive> {
         return match e {
             "CONTINUE_WITHOUT_UPLOAD" => Ok(Archive::Declined),
             "RELINK_REQUESTED" => Ok(Archive::Relink),
-            _ => bail!("your phone couldn't send it"),
+            _ => bail!(no(word!("your phone couldn't send it", in "why your older messages didn't come from your phone"))),
         };
     }
+    // Not translated: what's missing, for us.
     let cdn = v.get("cdn").and_then(|c| c.as_u64()).context("Signal's answer has no CDN")?;
+    // Not translated: what's missing, for us.
     let key = v.get("key").and_then(|k| k.as_str()).context("Signal's answer has no key")?;
     Ok(Archive::Ready(Place { cdn: u32::try_from(cdn)?, key: key.to_string() }))
 }
@@ -505,13 +516,14 @@ async fn download(net: &Net, ev: &UnboundedSender<BackendEvent>, place: &Place, 
                 206 if range.starts_with(&format!("bytes {have}-")) => have,
                 200 => 0,
                 // Nothing after what we have: it's all here.
+                // Not translated: a header, as it is.
                 416 if range == format!("bytes */{have}") => return Ok(true),
                 206 | 416 => {
                     let _ = std::fs::remove_file(to);
-                    return Err(Miss::Bad("Signal's CDN sent another part than we asked for".into()));
+                    return Err(Miss::Bad(no(word!("Signal's CDN sent another part than we asked for", in "why your older messages didn't come from your phone; the CDN is where Signal keeps files"))));
                 }
-                404 => return Err(Miss::Final(anyhow!("it's no longer on Signal's servers"))),
-                s => return Err(Miss::Bad(format!("Signal's CDN said {s}"))),
+                404 => return Err(Miss::Final(no(word!("it's no longer on Signal's servers", in "why your older messages didn't come from your phone")).into())),
+                s => return Err(Miss::Bad(reason(|| tr!("Signal's CDN said {status}", in "why your older messages didn't come from your phone; the CDN is where Signal keeps files", status = s)))),
             };
             if from > 0 {
                 tracing::info!(bytes = from, "history transfer: going on with the download");
@@ -522,7 +534,7 @@ async fn download(net: &Net, ev: &UnboundedSender<BackendEvent>, place: &Place, 
             let say = |done| ev.send(BackendEvent::HistoryTransfer { status: TransferStatus::Downloading { done, total } });
             let _ = say(from);
             let mut said = from;
-            let disk = |e: io::Error| Miss::Final(anyhow!("there was no room for it, or the disk failed: {e}"));
+            let disk = |e: io::Error| Miss::Final(reason(|| lang::because(tr!("there was no room for it, or the disk failed", in "why your older messages didn't come from your phone"), &e.to_string())).into());
             let mut open = std::fs::OpenOptions::new();
             open.create(true).append(resumed).write(true).truncate(!resumed);
             #[cfg(unix)]
@@ -531,7 +543,7 @@ async fn download(net: &Net, ev: &UnboundedSender<BackendEvent>, place: &Place, 
             while let Some(chunk) = resp.chunk().await? {
                 from += chunk.len() as u64;
                 if from > MAX_ARCHIVE {
-                    return Err(Miss::Final(anyhow!("it's too big")));
+                    return Err(Miss::Final(no(word!("it's too big", in "why your older messages didn't come from your phone")).into()));
                 }
                 f.write_all(&chunk).map_err(disk)?;
                 // A few hundred times in all (core shows fewer yet).
@@ -545,6 +557,7 @@ async fn download(net: &Net, ev: &UnboundedSender<BackendEvent>, place: &Place, 
         };
         let got: Result<bool, Miss> = tokio::select! {
             r = get => r,
+            // Not translated: it goes on when the account is next open.
             _ = ev.closed() => bail!("the account was closed"),
         };
         match got {

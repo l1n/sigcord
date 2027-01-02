@@ -216,9 +216,9 @@ mod tests {
         assert_eq!(ask(json!({"method": "download_label", "size": 2_000}))["ok"], "Download · 2 KB");
         assert_eq!(ask(json!({"method": "quality_choice", "files": [{"path": "/a.jpg"}], "picked": "high"}))["ok"]["value"], "High");
         assert_eq!(ask(json!({"method": "quality_choice", "files": [{"path": "/a.pdf"}], "picked": "high"}))["ok"], Value::Null);
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+        let dir = format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap());
         for m in super::METHODS {
-            assert!(std::path::Path::new(dir).join(format!("{m}.json")).exists(), "{m} has no vectors");
+            assert!(std::path::Path::new(&dir).join(format!("{m}.json")).exists(), "{m} has no vectors");
         }
     }
 }

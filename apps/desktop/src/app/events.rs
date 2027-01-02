@@ -14,6 +14,7 @@ use guild_core::ChannelId;
 
 use crate::local_time::{offset_at, utc_of_local};
 use guild_core::when::{days_from_civil, Local};
+use guild_core::chat_pages::posts;
 
 /// "2026-12-20" or "12/20/2026".
 fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
@@ -127,7 +128,7 @@ impl GuildApp {
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(div().w(px(20.)).flex().justify_center().child(tw::icon("calendar", px(18.)).text_color(t::faint())))
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(sum.label.clone()))
-            .when(sum.live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green_fill()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child("LIVE")))
+            .when(sum.live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green_fill()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child(SharedString::from(guild_core::chat_pages::message::WORDS.live.text().into_owned()))))
             .says(guild_core::spoken::line([sum.label.to_string(), if sum.live { "live".into() } else { String::new() }]))
             .on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx)))
             .into_any_element()
@@ -187,10 +188,10 @@ impl GuildApp {
             name: capped(window, cx, w.topic_hint, existing.as_ref().map(|e| e.name.as_str()).unwrap_or(""), guild_core::event_rules::NAME_MAX),
             // Core's cap is said on Save: a box of lines can't refuse a key.
             description: crate::forms::lines(window, cx, w.description_hint, existing.as_ref().map(|e| e.description.as_str()).unwrap_or(""), (2, 4)),
-            start_date: input(window, cx, "YYYY-MM-DD", &date_str(start, offset_at(start))),
+            start_date: input(window, cx, posts::WORDS.date.text(), &date_str(start, offset_at(start))),
             start_time: input(window, cx, like(21), &time_str(start, offset_at(start))),
-            end_date: input(window, cx, "YYYY-MM-DD (optional)", &end.map(|e| date_str(e, offset_at(e))).unwrap_or_default()),
-            end_time: input(window, cx, format!("{} (optional)", like(23)), &end.map(|e| time_str(e, offset_at(e))).unwrap_or_default()),
+            end_date: input(window, cx, posts::WORDS.date_optional.text(), &end.map(|e| date_str(e, offset_at(e))).unwrap_or_default()),
+            end_time: input(window, cx, posts::time_optional(&like(23)), &end.map(|e| time_str(e, offset_at(e))).unwrap_or_default()),
             location: capped(window, cx, w.location_hint, existing.as_ref().and_then(|e| e.location.as_deref()).unwrap_or(""), guild_core::event_rules::LOCATION_MAX),
             channel: existing.as_ref().map(|e| e.channel.clone()).unwrap_or_else(|| channels.first().map(|c| c.0.clone())),
             channels,
@@ -223,7 +224,7 @@ impl GuildApp {
                 w.close_dialog(cx);
             });
             d.title(title).w(px(520.)).child(form.clone()).footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("event-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
+                div().flex().justify_end().gap_2().pt_3().child(Button::new("event-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
     }
@@ -366,9 +367,12 @@ impl EventsList {
                 div()
                     .pt_1p5()
                     .flex()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(0.)).text_xs().text_color(t::faint()).words_line(&lines.created_by, px(14.)))
+                    // On a line of its own where the buttons leave it no room.
+                    .child(div().flex_auto().min_w(px(0.)).text_xs().text_color(t::faint()).words_line(&lines.created_by, px(14.)))
                     .child(manage)
                     .when(active, |d| d.child(interest)),
             )
@@ -393,13 +397,13 @@ pub struct EventForm {
 impl EventForm {
     fn spec(&self, cx: &App) -> Result<EventSpec, String> {
         let name = value(&self.name, cx);
-        let start = to_ms(&value(&self.start_date, cx), &value(&self.start_time, cx)).ok_or_else(|| format!("Start: use a date like 2026-12-20 and a time like {}.", like(21)))?;
+        let start = to_ms(&value(&self.start_date, cx), &value(&self.start_time, cx)).ok_or_else(|| posts::start_typed(&like(21)))?;
         let (ed, et) = (value(&self.end_date, cx), value(&self.end_time, cx));
         let end = match (ed.is_empty(), et.is_empty()) {
             (true, true) => None,
             // Just a time: the same day it starts.
-            (true, false) => Some(to_ms(&date_str(start, offset_at(start)), &et).ok_or_else(|| format!("End: use a time like {}.", like(23)))?),
-            (false, _) => Some(to_ms(&ed, if et.is_empty() { "23:59" } else { &et }).ok_or_else(|| format!("End: use a date like 2026-12-20 and a time like {}.", like(23)))?),
+            (true, false) => Some(to_ms(&date_str(start, offset_at(start)), &et).ok_or_else(|| posts::end_typed(false, &like(23)))?),
+            (false, _) => Some(to_ms(&ed, if et.is_empty() { "23:59" } else { &et }).ok_or_else(|| posts::end_typed(true, &like(23)))?),
         };
         let (location, description) = (value(&self.location, cx), self.description.read(cx).value().trim().to_string());
         // Core's rule and words, the phone's too (what typed dates mean is ours).
@@ -434,20 +438,20 @@ impl Render for EventForm {
             cx.notify()
         })));
         let pair = |of: &str, a: &Entity<InputState>, b: &Entity<InputState>| {
-            div().flex().gap_2().child(div().flex_1().child(Input::new(a).aria_label(format!("{of}, date")))).child(div().w(px(150.)).child(Input::new(b).aria_label(format!("{of}, time"))))
+            div().flex().gap_2().child(div().flex_1().child(Input::new(a).aria_label(posts::date_box(of)))).child(div().flex_none().w(px(190.)).child(Input::new(b).aria_label(posts::time_box(of))))
         };
         div()
             .flex()
             .flex_col()
-            .child(label(w.topic.to_uppercase()))
+            .child(label(guild_core::lang::capitals(w.topic).to_string()))
             .child(Input::new(&self.name).aria_label(w.topic))
-            .child(label(w.description.to_uppercase()))
+            .child(label(guild_core::lang::capitals(w.description).to_string()))
             .child(div().debug_selector(|| "event-description".into()).child(Textarea::new(&self.description).aria_label(w.description)))
-            .child(label(w.start.to_uppercase()))
+            .child(label(guild_core::lang::capitals(w.start).to_string()))
             .child(pair(w.start, &self.start_date, &self.start_time))
-            .child(label(w.end.to_uppercase()))
+            .child(label(guild_core::lang::capitals(w.end).to_string()))
             .child(pair(w.end, &self.end_date, &self.end_time))
-            .child(label(w.where_.to_uppercase()))
+            .child(label(guild_core::lang::capitals(w.where_).to_string()))
             .child(wheres)
             .when(self.channel.is_none(), |d| d.child(div().pt_2().child(Input::new(&self.location).aria_label(w.where_))))
             .child(div().pt_2().text_xs().text_color(t::faint()).words(w.note))

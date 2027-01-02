@@ -9,8 +9,12 @@ import 'package:flutter/material.dart';
 
 import 'admin.dart' show EmojiField, confirm, roleLabel;
 import 'emoji.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
+
+/// A word of these screens, asked of core (guild_core::server_words::onboarding).
+String _w(String key) => Pure.serverWords('onboarding')[key] as String;
 
 /// Question id → picked option ids, from a member's view.
 Map<String, Set<String>> _picked(Json view) => {
@@ -88,19 +92,19 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     final store = widget.store;
     final q = questions[step];
     final last = step == questions.length - 1;
-    final name = store.tree?['name'] as String? ?? 'this server';
+    final name = store.tree?['name'] as String? ?? '';
     return Scaffold(
       backgroundColor: Palette.chat,
       appBar: AppBar(
         backgroundColor: Palette.chat,
         leading: IconButton(
-          tooltip: required ? 'Later' : 'Close',
+          tooltip: required ? _w('later') : Pure.button('close'),
           icon: const Icon(Icons.close),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text('Question ${step + 1} of ${questions.length}', style: TextStyle(fontSize: 15, color: Palette.muted)),
+        title: Text(Pure.serverLine('step', {'n': step + 1, 'total': questions.length}), style: TextStyle(fontSize: 15, color: Palette.muted)),
         actions: [
-          if (!required) TextButton(onPressed: busy ? null : () => _finish(skip: true), child: const Text('Skip')),
+          if (!required) TextButton(onPressed: busy ? null : () => _finish(skip: true), child: Text(_w('skip'))),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(3),
@@ -113,28 +117,28 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 20), children: [
         if (step == 0) ...[
-          EmojiText('Welcome to $name',
-              store: store, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Palette.blurple)),
+          EmojiText(Pure.serverLine('welcome', {'server': name}),
+              store: store, ours: true, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Palette.blurple)),
           const SizedBox(height: 6),
         ],
         EmojiText(q['title'] as String? ?? '',
             store: store, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Palette.header)),
         const SizedBox(height: 6),
-        Text(_hint(q), style: TextStyle(color: Palette.muted)),
+        Text(_pickNow(q), style: TextStyle(color: Palette.muted)),
         const SizedBox(height: 18),
         OptionChips(
             store: store, question: q, picked: picks[q['id']] ?? {}, onChanged: (v) => setState(() => picks[q['id'] as String] = v)),
-        if (step == 0 && required) ...[
+        if (step == 0) ...[
           const SizedBox(height: 18),
-          Text('You can post once you’ve answered. Change your answers any time under Channels & Roles.',
-              style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          EmojiText(Pure.serverLine('what_for', {'server': name}),
+              store: store, ours: true, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
         ],
       ]),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: Row(children: [
-            if (step > 0) OutlinedButton(onPressed: busy ? null : () => setState(() => step--), child: const Text('Back')),
+            if (step > 0) OutlinedButton(onPressed: busy ? null : () => setState(() => step--), child: Text(Pure.button('back'))),
             const Spacer(),
             FilledButton(
               onPressed: busy || !_answered(q, picks)
@@ -144,7 +148,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                       : () => setState(() => step++),
               child: busy
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(last ? 'Finish' : 'Next'),
+                  : Text(last ? _w('finish') : _w('next')),
             ),
           ]),
         ),
@@ -153,10 +157,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 }
 
-String _hint(Json q) {
-  final parts = [q['multiple'] == true ? 'Pick as many as you like' : 'Pick one', if (q['required'] == true) 'required'];
-  return parts.join(' · ');
-}
+Map<String, bool> _kind(Json q) => {'multiple': q['multiple'] == true, 'required': q['required'] == true};
+
+/// How a question is answered, where it's being answered.
+String _pickNow(Json q) => Pure.serverLine('pick_now', _kind(q));
 
 /// A question's options as large chips: emoji, label, description, and what
 /// picking it gives.
@@ -261,8 +265,15 @@ class OnboardBar extends StatelessWidget {
           child: Row(children: [
             Icon(Icons.checklist_rounded, color: Palette.muted),
             const SizedBox(width: 10),
-            Expanded(child: Text('Answer a few questions from this server before you post.', style: TextStyle(color: Palette.text))),
-            FilledButton(onPressed: () => showOnboarding(context, store), child: const Text('Answer')),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(_w('bar_title'), style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+                EmojiText(Pure.serverLine('onboarding_bar', {'server': store.tree?['name'] as String? ?? ''}),
+                    store: store, ours: true, style: TextStyle(color: Palette.text)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(onPressed: () => showOnboarding(context, store), child: Text(_w('get_started'))),
           ]),
         ),
       );
@@ -320,24 +331,24 @@ class _ChannelsAndRolesScreenState extends State<ChannelsAndRolesScreen> {
     final questions = ((v?['questions'] as List?) ?? []).cast<Json>();
     final complete = questions.every((q) => _answered(q, picks));
     return Scaffold(
-      appBar: AppBar(title: const Text('Channels & Roles')),
+      appBar: AppBar(title: Text(_w('title'))),
       body: v == null
           ? const Center(child: CircularProgressIndicator())
           : questions.isEmpty
               ? Center(
                   child: Padding(
                   padding: const EdgeInsets.all(32),
-                  child: Text('This server hasn’t set any questions.', style: TextStyle(color: Palette.muted)),
+                  child: Text(_w('no_questions'), style: TextStyle(color: Palette.muted)),
                 ))
               : ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
-                  Text('Your answers pick the roles you have and the opt-in channels you follow here.',
+                  Text(_w('yours'),
                       style: TextStyle(color: Palette.muted)),
                   for (final q in questions) ...[
                     const SizedBox(height: 22),
                     EmojiText(q['title'] as String? ?? '',
                         store: store, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Palette.header)),
                     const SizedBox(height: 2),
-                    Text(_hint(q), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+                    Text(_pickNow(q), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
                     const SizedBox(height: 10),
                     OptionChips(
                       store: store,
@@ -363,9 +374,9 @@ class _ChannelsAndRolesScreenState extends State<ChannelsAndRolesScreen> {
                             busy = false;
                             if (ok) saved = _clone(picks);
                           });
-                          if (ok) store.showNotice('Answers saved.');
+                          if (ok) store.showNotice(_w('answers_saved'));
                         },
-                  child: Text(complete ? 'Save' : 'Answer the required questions'),
+                  child: Text(complete ? Pure.button('save') : _w('answer_required')),
                 ),
               ),
             ),
@@ -429,7 +440,7 @@ class _OnboardingSettingsScreenState extends State<OnboardingSettingsScreen> {
     if (!mounted) return;
     setState(() => busy = false);
     if (ok) {
-      widget.store.showNotice('Onboarding saved.');
+      widget.store.showNotice(_w('saved'));
       await _load();
     }
   }
@@ -468,38 +479,38 @@ class _OnboardingSettingsScreenState extends State<OnboardingSettingsScreen> {
       canPop: !dirty,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        if (await confirm(context, 'Discard changes?', 'Your changes to the questions haven’t been saved.', 'Discard') && context.mounted) {
+        if (await confirm(context, _w('discard_title'), _w('discard_body'), _w('discard')) && context.mounted) {
           setState(() => dirty = false);
           Navigator.pop(context);
         }
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Onboarding'),
+          title: Text(Pure.page('onboarding')),
           actions: [
-            TextButton(onPressed: busy || !dirty ? null : _save, child: const Text('Save')),
+            TextButton(onPressed: busy || !dirty ? null : _save, child: Text(Pure.button('save'))),
           ],
         ),
         floatingActionButton: s == null || questions.length >= max
             ? null
             : FloatingActionButton.extended(
-                onPressed: () => _edit(), icon: const Icon(Icons.add_rounded), label: const Text('Add question')),
+                onPressed: () => _edit(), icon: const Icon(Icons.add_rounded), label: Text(_w('add'))),
         body: s == null
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 96), children: [
-                Text(
-                  'New members answer these when they arrive. Answers can give roles (ones with no permissions beyond '
-                  '@everyone’s, other than sending and reacting) and follow opt-in channels. A required question holds '
-                  'their posting until it’s answered.',
-                  style: TextStyle(color: Palette.muted),
-                ),
+                Text(_w('intro'), style: TextStyle(color: Palette.muted)),
                 const SizedBox(height: 6),
-                Text('${questions.length} of $max questions', style: TextStyle(fontSize: 12, color: Palette.muted)),
+                if (questions.isNotEmpty) ...[
+                  Text(Pure.serverLine('required_note', {'n': questions.where((q) => q['required'] == true).length}),
+                      style: TextStyle(color: Palette.muted)),
+                  const SizedBox(height: 6),
+                ],
+                Text(Pure.serverLine('questions_of', {'have': questions.length, 'most': max}), style: TextStyle(fontSize: 12, color: Palette.muted)),
                 const SizedBox(height: 12),
                 if (questions.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Center(child: Text('No questions yet.', style: TextStyle(color: Palette.muted))),
+                    child: Center(child: Text(_w('none'), style: TextStyle(color: Palette.muted))),
                   ),
                 for (var i = 0; i < questions.length; i++)
                   Card(
@@ -514,7 +525,7 @@ class _OnboardingSettingsScreenState extends State<OnboardingSettingsScreen> {
                                 store: store, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
                           ),
                           IconButton(
-                            tooltip: 'Move up',
+                            tooltip: _w('move_up'),
                             icon: const Icon(Icons.arrow_upward_rounded, size: 20),
                             onPressed: i == 0
                                 ? null
@@ -524,9 +535,9 @@ class _OnboardingSettingsScreenState extends State<OnboardingSettingsScreen> {
                                     }),
                           ),
                           IconButton(
-                              tooltip: 'Edit question', icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(index: i)),
+                              tooltip: _w('edit'), icon: const Icon(Icons.edit_outlined, size: 20), onPressed: () => _edit(index: i)),
                           IconButton(
-                            tooltip: 'Delete question',
+                            tooltip: _w('remove'),
                             icon: Icon(Icons.delete_outline_rounded, size: 20, color: Palette.danger),
                             onPressed: () => setState(() {
                               questions.removeAt(i);
@@ -534,7 +545,7 @@ class _OnboardingSettingsScreenState extends State<OnboardingSettingsScreen> {
                             }),
                           ),
                         ]),
-                        Text(_hint(questions[i]), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+                        Text(Pure.serverLine('pick', _kind(questions[i])), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
                         const SizedBox(height: 8),
                         Wrap(spacing: 6, runSpacing: 6, children: [
                           for (final o in ((questions[i]['options'] as List?) ?? []).cast<Json>())
@@ -620,7 +631,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
     final maxOptions = (widget.settings['max_options'] as int?) ?? 50;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.question == null ? 'New question' : 'Edit question'),
+        title: Text(widget.question == null ? _w('new') : _w('edit')),
         actions: [
           TextButton(
             onPressed: !_valid
@@ -632,7 +643,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                       'required': required,
                       'options': [for (final o in options) o.toJson()],
                     }),
-            child: const Text('Done'),
+            child: Text(Pure.button('done')),
           ),
         ],
       ),
@@ -640,24 +651,23 @@ class _QuestionEditorState extends State<_QuestionEditor> {
         TextField(
           controller: title,
           maxLength: 100,
-          decoration: const InputDecoration(labelText: 'Question', hintText: 'What brings you here?', counterText: ''),
+          decoration: InputDecoration(labelText: _w('question'), hintText: _w('question_hint'), counterText: ''),
           onChanged: (_) => setState(() {}),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Allow more than one answer'),
+          title: Text(_w('multiple')),
           value: multiple,
           onChanged: (v) => setState(() => multiple = v),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Required'),
-          subtitle: const Text('Members answer it before they can post'),
+          title: Text(_w('required')),
           value: required,
           onChanged: (v) => setState(() => required = v),
         ),
         const SizedBox(height: 8),
-        Text('ANSWERS (${options.length} of $maxOptions)',
+        Text(Pure.serverLine('answers_heading', {'n': options.length}),
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         for (var i = 0; i < options.length; i++)
           Card(
@@ -671,12 +681,12 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                     child: TextField(
                       controller: options[i].label,
                       maxLength: 50,
-                      decoration: const InputDecoration(labelText: 'Answer', counterText: ''),
+                      decoration: InputDecoration(labelText: _w('answer'), counterText: ''),
                       onChanged: (_) => setState(() {}),
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Remove answer',
+                    tooltip: _w('remove_answer'),
                     icon: const Icon(Icons.close_rounded),
                     onPressed: options.length == 1 ? null : () => setState(() => options.removeAt(i)),
                   ),
@@ -685,18 +695,18 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                   padding: const EdgeInsets.only(right: 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const SizedBox(height: 6),
-                    EmojiField(controller: options[i].emoji, store: store, label: 'Emoji (optional)'),
+                    EmojiField(controller: options[i].emoji, store: store, label: _w('answer_emoji')),
                     const SizedBox(height: 6),
                     TextField(
                       controller: options[i].description,
                       maxLength: 100,
-                      decoration: const InputDecoration(labelText: 'Description (optional)', counterText: ''),
+                      decoration: InputDecoration(labelText: _w('answer_description'), counterText: ''),
                     ),
                     const SizedBox(height: 10),
-                    Text('GIVES ROLES', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
+                    Text(_w('gives_roles'), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
                     const SizedBox(height: 4),
                     if (roles.isEmpty)
-                      Text('No roles can be given: only roles without permissions beyond @everyone’s (but sending and reacting) can.',
+                      Text(_w('no_roles'),
                           style: TextStyle(fontSize: 12.5, color: Palette.muted))
                     else
                       Wrap(spacing: 6, runSpacing: 4, children: [
@@ -710,10 +720,10 @@ class _QuestionEditorState extends State<_QuestionEditor> {
                           ),
                       ]),
                     const SizedBox(height: 10),
-                    Text('FOLLOWS CHANNELS', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
+                    Text(_w('follows_channels'), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
                     const SizedBox(height: 4),
                     if (channels.isEmpty)
-                      Text('Make a channel opt-in to offer it here.', style: TextStyle(fontSize: 12.5, color: Palette.muted))
+                      Text(_w('no_channels'), style: TextStyle(fontSize: 12.5, color: Palette.muted))
                     else
                       Wrap(spacing: 6, runSpacing: 4, children: [
                         for (final c in channels)
@@ -735,7 +745,7 @@ class _QuestionEditorState extends State<_QuestionEditor> {
           OutlinedButton.icon(
             onPressed: () => setState(() => options.add(_Opt({}))),
             icon: const Icon(Icons.add_rounded),
-            label: const Text('Add an answer'),
+            label: Text(_w('add_answer')),
           ),
       ]),
     );

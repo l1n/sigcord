@@ -51,6 +51,7 @@ const TARGET: &str = "tungstenite::protocol::frame";
 /// stops here instead.
 const _: () = assert!(log::STATIC_MAX_LEVEL as usize == log::LevelFilter::Trace as usize, "log's TRACE lines are compiled out of this build, so no reporting token would be read");
 /// How a received frame's line starts ("writing frame " for ours).
+// Not translated: read in a log line, not said.
 const RECEIVED: &str = "received frame ";
 /// No longer line is read: Signal's server sends nothing near this big
 /// (an envelope is 256 KB at most), and a frame this size isn't one.
@@ -224,6 +225,7 @@ fn note(e: &Event<'_>) {
 /// only a whole binary message in one frame, uncompressed. A message
 /// split over frames is skipped (its token is lost): not worth piecing
 /// together from log lines.
+// Not translated: read in a log line, not said.
 fn payload(line: &str) -> Option<Vec<u8>> {
     let field = |key: &str| line.find(key).map(|i| line[i + key.len()..].lines().next().unwrap_or("").trim());
     if !line.starts_with(RECEIVED) || field("final: ")? != "true" || field("reserved: ")? != "false false false" || field("opcode: ")? != "BINARY" {

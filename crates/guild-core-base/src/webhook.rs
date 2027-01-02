@@ -3,6 +3,7 @@
 //! it says where in the control group, checks each post's token against
 //! the hash in the manifest, and posts it as `🪝 {name}` and the text.
 
+use crate::tr;
 use serde::Deserialize;
 
 /// Discord's limits.
@@ -49,6 +50,7 @@ pub struct EmbedField {
 }
 
 impl WebhookPayload {
+    // Not translated: the tool that posted gets it, over HTTP.
     pub fn parse(json: &[u8]) -> Result<Self, String> {
         let p: WebhookPayload = serde_json::from_slice(json).map_err(|e| format!("bad JSON: {e}"))?;
         if p.content.as_deref().is_some_and(|c| c.chars().count() > MAX_CONTENT) {
@@ -98,6 +100,7 @@ pub fn display_name(webhook: &str, username: Option<&str>) -> String {
     let n = username.map(str::trim).filter(|u| !u.is_empty()).unwrap_or(webhook);
     let n: String = n.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
     if n.trim().is_empty() {
+        // Not translated: it goes to the channel, as the post's name.
         "Webhook".into()
     } else {
         n
@@ -115,8 +118,8 @@ pub fn header(name: &str) -> String {
 /// view's). Both apps built it from the message's fields.
 pub fn origin_line(host: &str, bridged_from: Option<&str>) -> String {
     match bridged_from {
-        Some(from) => format!("From {from}, bridged by {host}'s account."),
-        None => format!("Posted through a webhook that {host}'s app hosts."),
+        Some(from) => tr!("From {app}, bridged by {name}'s account.", in "where a post is from: from Discord, by a member's account", app = from, name = host),
+        None => tr!("Posted through a webhook that {name}'s app hosts.", name = host),
     }
 }
 

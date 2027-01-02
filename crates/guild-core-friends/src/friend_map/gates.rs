@@ -10,7 +10,8 @@
 
 use super::wire::{Payload, WireMode};
 use super::{geo, words, Aci, Fix, FriendMap, Out, Person, Share, ShareMode};
-use crate::tr;
+use crate::lang::Word;
+use crate::{lang, tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -536,24 +537,24 @@ impl FriendMap {
         let rules = &self.state.gates.rules;
         let (id, name, lat, lon) = match spot {
             Spot::Area(id) => {
-                let a = rules.areas.get(id).ok_or("that area is gone")?;
+                let a = rules.areas.get(id).ok_or(tr!("that area is gone", in "a protected one"))?;
                 (Some(id.clone()), a.name.clone(), a.lat, a.lon)
             }
             Spot::Place(p) => {
-                let p = self.state.places.iter().find(|x| &x.id == p).ok_or("that place is gone")?;
+                let p = self.state.places.iter().find(|x| &x.id == p).ok_or(tr!("that place is gone", in "one somebody saved on the map"))?;
                 (area_at(rules, p.lat, p.lon), p.name.clone(), p.lat, p.lon)
             }
             Spot::New { name, lat, lon } => {
                 if !geo::valid(*lat, *lon) {
-                    return Err("that isn't a place on Earth".into());
+                    return Err(tr!("that isn't a place on Earth").into());
                 }
                 let name = super::wire::clip(name.trim());
-                (area_at(rules, *lat, *lon), if name.is_empty() { "A spot".into() } else { name }, *lat, *lon)
+                (area_at(rules, *lat, *lon), if name.is_empty() { super::places::A_SPOT.into() } else { name }, *lat, *lon)
             }
         };
         let was = id.as_ref().and_then(|id| rules.areas.get(id));
         if show.is_some() && was.is_none_or(|a| a.show.is_none()) && rules.areas.values().filter(|a| a.show.is_some()).count() >= MAX_AREAS {
-            return Err(format!("you have {MAX_AREAS} protected areas: take one away first"));
+            return Err(tr_n!(n = MAX_AREAS, "you have {n} protected areas: take one away first"));
         }
         if was.is_none() && show.is_none() {
             return Ok(vec![]);
@@ -685,24 +686,24 @@ impl FriendMap {
         }
         let names = crate::lang::list(&whom.iter().map(|a| name(a)).collect::<Vec<_>>());
         let why = match here.iter().map(|h| h.1).find(|w| *w == Why::Area).or(here.first().map(|h| h.1)) {
-            Some(Why::Area | Why::FrozenArea) => "You're in a protected area.",
-            Some(Why::Elsewhere) => "You're not in the same city.",
-            Some(Why::Unknown) => "sigcord can't tell if you're in the same city.",
-            None => "You're going to a protected area.",
+            Some(Why::Area | Why::FrozenArea) => tr!("You're in a protected area.", in "before: Ada would see less of this trip than usual"),
+            Some(Why::Elsewhere) => tr!("You're not in the same city.", in "before: Ada would see less of this trip than usual"),
+            Some(Why::Unknown) => tr!("sigcord can't tell if you're in the same city.", in "before: Ada would see less of this trip than usual"),
+            None => tr!("You're going to a protected area.", in "before: Ada would see less of this trip than usual"),
         };
         Some(TripAsk {
-            title: format!("Show {names} the whole way?"),
-            text: format!("{why} {names} would see less of this trip than usual, or none of it, while your rules apply. Showing the whole way includes where you start and arrive."),
-            keep: "Keep to my rules",
-            open: "Show the whole way",
-            cancel: "Cancel",
+            title: tr!("Show {names} the whole way?", in "where you are, on your way there"),
+            text: lang::sentences([why, &tr!("{names} would see less of this trip than usual, or none of it, while your rules apply. Showing the whole way includes where you start and arrive.")]),
+            keep: tr!("Keep to my rules", in "a button: friends see less of this trip"),
+            open: tr!("Show the whole way", in "a button: friends see all of this trip"),
+            cancel: tr!("Cancel", in "a button: don't set out"),
         })
     }
 
     /// Whether a spot may be shown to all of `to`; why not, if not.
     pub(super) fn may_show_spot(&self, p: (f64, f64), to: &BTreeSet<Aci>) -> Result<(), String> {
         if to.iter().any(|a| self.keeps_from(&self.state.gates.rules, a, p)) {
-            return Err("that spot is in one of your protected areas: choose another, or only close friends".into());
+            return Err(tr!("that spot is in one of your protected areas: choose another, or only close friends").into());
         }
         Ok(())
     }
@@ -716,16 +717,16 @@ impl FriendMap {
             Held::No => return None,
             // They'd get that by the share itself.
             Held::Rough(_) if mode == ShareMode::Approximate => return None,
-            Held::Rough(_) => "Only roughly for now",
-            Held::Quiet => "Nothing new for now",
+            Held::Rough(_) => tr!("Only roughly for now", in "what a friend sees of where you are, before why"),
+            Held::Quiet => tr!("Nothing new for now", in "what a friend sees of where you are, before why"),
         };
         let why = match why? {
-            Why::Area => "you're in a protected area",
-            Why::FrozenArea => "the spot is in a protected area",
-            Why::Elsewhere => "you're not in the same city",
-            Why::Unknown => "no telling if you're in the same city",
+            Why::Area => tr!("you're in a protected area", in "after: Only roughly for now"),
+            Why::FrozenArea => tr!("the spot is in a protected area", in "after: Only roughly for now"),
+            Why::Elsewhere => tr!("you're not in the same city", in "after: Only roughly for now"),
+            Why::Unknown => tr!("no telling if you're in the same city", in "after: Only roughly for now"),
         };
-        Some(format!("{what}: {why}"))
+        Some(lang::because(what, why))
     }
 
     /// The rules, with those chosen for someone in their editor.
@@ -745,17 +746,17 @@ impl FriendMap {
         let mode = share.mode.filter(|_| share.until.is_none_or(|u| now < u));
         let usual = if close { None } else { rules.city.0 };
         let as_usual = match usual {
-            None => tr!("Usual: as shared"),
-            Some(Instead::Approximate) => tr!("Usual: roughly"),
-            Some(Instead::Nothing) => tr!("Usual: nothing"),
+            None => tr!("Usual: as shared", in "what this friend sees of you in another city: what everyone does by your rules"),
+            Some(Instead::Approximate) => tr!("Usual: roughly", in "what this friend sees of you in another city: what everyone does by your rules"),
+            Some(Instead::Nothing) => tr!("Usual: nothing", in "what this friend sees of you in another city: what everyone does by your rules"),
         };
         let choice = |c: City, label: &str| Choice { id: c.id(), label: label.into(), chosen: c == city };
         PersonRulesView {
             shown: mode.is_some_and(|m| m != ShareMode::Ghost),
-            close: Switch { label: "Close friend", note: CLOSE_NOTE, on: close },
+            close: Switch { label: tr!("Close friend", in "a switch: whether this friend is one"), note: CLOSE_NOTE.text(), on: close },
             city: Choices {
-                label: "In another city",
-                note: CITY_NOTE,
+                label: tr!("In another city", in "over what somebody sees of you while you're in different cities"),
+                note: CITY_NOTE.text(),
                 choices: vec![choice(City::Usual, as_usual), choice(City::Off, words::instead(None)), choice(City::Approximate, words::instead(Some(Instead::Approximate))), choice(City::Nothing, words::instead(Some(Instead::Nothing)))],
             },
             city_shown: matches!(mode, Some(ShareMode::Precise | ShareMode::Approximate)),
@@ -774,7 +775,7 @@ impl FriendMap {
             AreaView {
                 id: id.cloned(),
                 place,
-                name: name.into(),
+                name: super::places::said(name).into_owned(),
                 kind,
                 lat,
                 lon,
@@ -795,21 +796,21 @@ impl FriendMap {
             areas.push(row(Some(id), None, Default::default(), &a.name, a.lat, a.lon));
         }
         GatesView {
-            title: "Protected areas and close friends",
-            intro: "Nothing here is told to anyone. A rule only ever shows people less than you share with them.",
-            close_title: "Close friends",
-            close_note: "They see what you share with them, wherever you are.",
-            close_add: "Choose close friends…",
-            close_nobody: "Nobody yet: every area and rule here is for everyone.",
+            title: tr!("Protected areas and close friends"),
+            intro: tr!("Nothing here is told to anyone. A rule only ever shows people less than you share with them."),
+            close_title: tr!("Close friends", in "a heading over who they are"),
+            close_note: tr!("They see what you share with them, wherever you are."),
+            close_add: tr!("Choose close friends…"),
+            close_nobody: tr!("Nobody yet: every area and rule here is for everyone.", in "where your close friends would stand"),
             close,
-            areas_title: "Protected areas",
-            areas_note: "While you're there, everyone else sees this instead. Each reaches up to about 1.5 km further than its size, moved to one side, so where it begins doesn't point at the place.",
-            areas_empty: "Save a place first: home, work, or any spot on the map.",
+            areas_title: tr!("Protected areas", in "a heading: where friends see less of you than you share"),
+            areas_note: tr!("While you're there, everyone else sees this instead. Each reaches up to about 1.5 km further than its size, moved to one side, so where it begins doesn't point at the place.", in "over your places and what friends who aren't close see while you're at each"),
+            areas_empty: tr!("Save a place first: home, work, or any spot on the map."),
             areas,
-            size_label: "Size",
-            city: Choices { label: "In another city", note: CITY_NOTE, choices: instead_choices(r.city.0) },
-            city_for: "For everyone who isn't a close friend",
-            note: (!self.is_source() && self.state.gates.unkept && !r.is_none()).then_some("Another of your devices sends your location, and hasn't confirmed these rules. It may be asleep, or its sigcord too old to keep them: until it's updated, it may share as before."),
+            size_label: tr!("Size", in "how far a protected area reaches"),
+            city: Choices { label: tr!("In another city", in "over what somebody sees of you while you're in different cities"), note: CITY_NOTE.text(), choices: instead_choices(r.city.0) },
+            city_for: tr!("For everyone who isn't a close friend"),
+            note: (!self.is_source() && self.state.gates.unkept && !r.is_none()).then(|| tr!("Another of your devices sends your location, and hasn't confirmed these rules. It may be asleep, or its sigcord too old to keep them: until it's updated, it may share as before.")),
         }
     }
 }
@@ -842,8 +843,8 @@ fn instead_choices(chosen: Option<Instead>) -> Vec<Choice> {
     [None, Some(Instead::Approximate), Some(Instead::Nothing)].into_iter().map(|i| Choice { id: Instead::id(i), label: words::instead(i).into(), chosen: i == chosen }).collect()
 }
 
-const CLOSE_NOTE: &str = "Your rules for places and cities don't apply to them. They aren't told.";
-const CITY_NOTE: &str = "The same city means within about 30 km, by the location they share with you. If they share none, or their phone hasn't said where they are for 12 hours, you count as apart.";
+const CLOSE_NOTE: Word = word!("Your rules for places and cities don't apply to them. They aren't told.", in "under the switch that makes a friend a close one");
+const CITY_NOTE: Word = word!("The same city means within about 30 km, by the location they share with you. If they share none, or their phone hasn't said where they are for 12 hours, you count as apart.");
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Choice {

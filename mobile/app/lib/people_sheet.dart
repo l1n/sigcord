@@ -123,7 +123,7 @@ class _PeopleSheetState extends State<PeopleSheet> {
               child: Row(children: [
                 if (tabs.firstOrNull?['reaction'] case final int i) ...[ReactionGlyph(store: store, r: _reaction(i), size: 26), const SizedBox(width: 10)],
                 Expanded(
-                  child: Text('${list['title']}${rows.isEmpty ? '' : ' · ${rows.length}'}',
+                  child: Text(Pure.facts([list['title'] as String?, if (rows.isNotEmpty) '${rows.length}']),
                       style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Palette.header)),
                 ),
               ]),
@@ -212,7 +212,7 @@ class _PeopleSheetState extends State<PeopleSheet> {
                       child: Text(Pure.chatWords['remove_reaction'] as String),
                     ),
                   for (final g in gave) ...[
-                    if (g['burst'] == true) const Tooltip(message: 'Super reaction', child: Icon(Icons.auto_awesome_rounded, size: 16, color: superGlow)),
+                    if (g['burst'] == true) Tooltip(message: Pure.chat('message', 'super_reaction'), child: const Icon(Icons.auto_awesome_rounded, size: 16, color: superGlow)),
                     if (all) ...[const SizedBox(width: 8), ReactionGlyph(store: store, r: _reaction(g['reaction'] as int), size: 24)],
                   ],
                 ]),

@@ -3,6 +3,7 @@
 //! takes you to the message.
 
 use super::*;
+use guild_core::chat_pages::find::{self, WORDS as W};
 
 /// As many hits as the phone asks for (core's).
 pub(super) const LIMIT: usize = guild_core::search::SHOWN;
@@ -72,7 +73,7 @@ impl GuildApp {
         let active = self.search.is_some() || has_text;
         if self.tight_header() && !self.search_box_open(window, cx) {
             // A button, till it's wanted.
-            return Self::icon_btn("search-box", "search", "Search", false).on_click(cx.listener(|this, _, window, cx| this.search_input.update(cx, |s, cx| s.focus(window, cx)))).into_any_element();
+            return Self::icon_btn("search-box", "search", W.search.text(), false).on_click(cx.listener(|this, _, window, cx| this.search_input.update(cx, |s, cx| s.focus(window, cx)))).into_any_element();
         }
         div()
             .id("search-box")
@@ -97,7 +98,7 @@ impl GuildApp {
                     .id("search-clear")
                     .cursor_pointer()
                     .child(tw::icon("x", px(16.)).text_color(t::muted()))
-                    .says("Close")
+                    .says(guild_core::button_words::CLOSE.text())
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx)))
                     .into_any_element()
             } else {
@@ -126,7 +127,7 @@ impl GuildApp {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("SEARCH OPTIONS"));
+            .child(div().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.options.text()));
         // Core's options, the phone's help too.
         for o in guild_core::search::options() {
             let (k, v) = (o.key, o.example);
@@ -153,7 +154,7 @@ impl GuildApp {
             let s = self.search.as_ref()?;
             (s.query.clone(), s.hits.clone(), s.loading, s.scope_name.clone())
         };
-        let count = if loading { "Searching…".to_string() } else { guild_core::search::count_label(hits.len()) };
+        let count = if loading { W.searching.to_string() } else { guild_core::search::count_label(hits.len()) };
         let header = div()
             .h(px(48.))
             .px_4()
@@ -168,7 +169,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(count))
-                    .child(div().text_xs().text_color(t::muted()).words_line(&format!("“{}” in {scope_name}", guild_core::bidi::apart(&query)), px(14.))),
+                    .child(div().text_xs().text_color(t::muted()).words_line(&find::query_in(&query, &scope_name), px(14.))),
             )
             .child(
                 div()
@@ -181,7 +182,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("x", px(18.)).text_color(t::muted()))
-                    .says_tip("Close")
+                    .says_tip(guild_core::button_words::CLOSE.text())
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx))),
             );
         let mut list = div().id("search-results").flex_1().overflow_y_scroll().p_3().flex().flex_col().gap_2();
@@ -194,8 +195,8 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("search-x", px(48.)).text_color(t::faint()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).words(guild_core::search::NO_RESULTS))
-                    .child(div().text_xs().text_color(t::muted()).words(guild_core::search::NO_RESULTS_NOTE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).words(guild_core::search::NO_RESULTS.text()))
+                    .child(div().text_xs().text_color(t::muted()).words(guild_core::search::NO_RESULTS_NOTE.text())),
             );
         }
         let mut last_title = String::new();
@@ -258,7 +259,7 @@ impl GuildApp {
                             .text_color(t::text())
                             .invisible()
                             .group_hover(row_group, |s| s.visible())
-                            .child("Jump"),
+                            .child(W.jump.text()),
                     )
                     .says(said)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_hit(&hit, cx))),

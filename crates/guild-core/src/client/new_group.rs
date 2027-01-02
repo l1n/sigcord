@@ -53,13 +53,13 @@ impl Client {
         let Some(aci) = found.aci.map(Aci) else { return FoundPerson { person: None, notice: found.notice } };
         let no = |s: &str| FoundPerson { person: None, notice: Some(s.into()) };
         if aci == self.me() {
-            return no("That's you.");
+            return no(tr!("That's you.", in "the answer to looking somebody up by their username"));
         }
         if self.inner.engine.lock().unwrap().is_blocked(&aci) {
-            return no("You've blocked them. Unblock them first.");
+            return no(tr!("You've blocked them. Unblock them first."));
         }
         if leave_out.contains(&aci) {
-            return no("They're already here.");
+            return no(tr!("They're already here.", in "somebody you wanted to add to a group you're making"));
         }
         let profile = self.profile_name(&aci).await;
         let name = new_group::name_to_others(&self.contact_name(&aci), &profile).unwrap_or_else(|| {
@@ -111,7 +111,7 @@ impl Client {
     /// New Group: the group we already have with just these people, if any.
     pub fn existing_group(&self, who: &[Aci]) -> Option<ExistingGroup> {
         let (g, title) = self.group_with_exactly(who)?;
-        let label = format!("You already have a group with just these people: “{title}”.");
+        let label = tr!("You already have a group with just these people: “{title}”.");
         Some(ExistingGroup { group: g.to_base64(), title, label })
     }
 
@@ -123,7 +123,7 @@ impl Client {
         let (name, message) = new_group::introduction(said(&a, who).as_deref(), said(&b, other).as_deref());
         let existing = self.group_with_exactly(&[who.clone(), other.clone()]).map(|(g, title)| ExistingGroup {
             group: g.to_base64(),
-            label: format!("Post it in “{title}”, the group you three already have"),
+            label: tr!("Post it in “{title}”, the group you three already have", in "a choice: where a message that introduces two people to each other goes"),
             title,
         });
         Ok(IntroduceForm {
@@ -146,14 +146,14 @@ impl Client {
             }
         }
         if introducing && who.len() != 2 {
-            return Err(ClientError::Invalid("Pick two different people to introduce.".into()));
+            return Err(ClientError::Invalid(word!("Pick two different people to introduce.").into()));
         }
         if who.is_empty() {
-            return Err(ClientError::Invalid("Pick someone for the group.".into()));
+            return Err(ClientError::Invalid(word!("Pick someone for the group.").into()));
         }
         let e = self.inner.engine.lock().unwrap();
         if let Some(b) = who.iter().find(|a| e.is_blocked(a)) {
-            return Err(ClientError::Invalid(format!("You've blocked {}. Unblock them first.", e.display_name(b, None))));
+            return Err(ClientError::said(|| tr!("You've blocked {name}. Unblock them first.", name = e.display_name(b, None))));
         }
         Ok(who)
     }
@@ -166,7 +166,7 @@ impl Client {
         let who = self.new_members(&asked, ask.message.is_some())?;
         let message = ask.message.as_deref().map(str::trim);
         if message == Some("") {
-            return Err(ClientError::Invalid("Write a message to introduce them.".into()));
+            return Err(ClientError::Invalid(word!("Write a message to introduce them.").into()));
         }
         let attempt = {
             let mut seed = [0; 32];
@@ -182,10 +182,10 @@ impl Client {
         let gid = match (a.group, &ask.existing) {
             (Some(g), _) => g,
             (None, Some(g)) => {
-                let g = super::group_id(g).map_err(|e| ClientError::Invalid(e.to_string()))?;
+                let g = super::group_id(g).map_err(|e| ClientError::Invalid(e.to_string().into()))?;
                 // Still just us: someone may have joined since the form opened.
                 if self.group_with_exactly(&who).is_none_or(|(now, _)| now != g) {
-                    return Err(ClientError::Invalid("That group has changed. Make a new one instead.".into()));
+                    return Err(ClientError::Invalid(word!("That group has changed. Make a new one instead.").into()));
                 }
                 g
             }
@@ -195,14 +195,14 @@ impl Client {
                 // As Signal's apps: new chats start with the account's timer.
                 let timer = self.chat_organisation().default_timer.filter(|t| *t > 0);
                 let new = NewPlainGroup { key: a.seed, title, members: who.clone(), photo, timer };
-                self.inner.backend.create_plain_group(new).await.map_err(|e| self.group_failed("make the group", e))?.id
+                self.inner.backend.create_plain_group(new).await.map_err(|e| self.group_failed(|| crate::tr!("Couldn't make the group"), e))?.id
             }
         };
         a.group = Some(gid);
         // Known here before the message goes, and to say who's in.
         self.refresh_group(&gid).await;
         if let Some(text) = message {
-            self.start_text(&gid, text, None).await.map_err(|e| ClientError::Invalid(format!("The group is there, but your message didn't go: {e}")))?;
+            self.start_text(&gid, text, None).await.map_err(|e| ClientError::said(|| tr!("The group is there, but your message didn't go: {why}", why = e.user_text(now_ms()))))?;
         }
         let done = NewGroupMade { group: gid.to_base64(), notice: self.who_isnt_in(&gid, &who, message.is_some()) };
         a.done = Some(done.clone());

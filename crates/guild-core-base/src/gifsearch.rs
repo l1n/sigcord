@@ -3,6 +3,7 @@
 //! address and the search; Signal's apps go through Signal's content proxy
 //! instead. Off until a key is set. Only GIPHY's hosts are ever fetched.
 
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 /// Results per page.
@@ -64,14 +65,14 @@ pub fn search_url(key: &str, query: &str, offset: u32) -> String {
 
 /// GIPHY's answer, as results (only those on GIPHY's hosts).
 pub fn parse(body: &[u8]) -> Result<Vec<FoundGif>, String> {
-    let v: serde_json::Value = serde_json::from_slice(body).map_err(|e| format!("GIPHY's answer didn't parse: {e}"))?;
+    let v: serde_json::Value = serde_json::from_slice(body).map_err(|e| tr!("GIPHY's answer didn't parse: {why}", why = e))?;
     if let Some(status) = v["meta"]["status"].as_u64().filter(|s| *s != 200) {
-        return Err(format!("GIPHY said {status}: {}", v["meta"]["msg"].as_str().unwrap_or("error")));
+        return Err(tr!("GIPHY said {status}: {words}", in "an error of GIPHY's: its number, and its own words", words = v["meta"]["msg"].as_str().unwrap_or("error")));
     }
     let num = |x: &serde_json::Value| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0);
     let found = v["data"]
         .as_array()
-        .ok_or("GIPHY's answer had no results")?
+        .ok_or_else(|| tr!("GIPHY's answer had no results").to_string())?
         .iter()
         .filter_map(|g| {
             let images = &g["images"];

@@ -115,14 +115,17 @@ In order, repeated until nothing changes:
   dots, dashes or brackets between groups, and the North American forms
   ((555) 123-4567, 555-123-4567, 555.123.4567, 555 123 4567).
 * Hex longer than 16 characters, and base64 or base64url longer than 20
-  that looks random (digits mixed with letters, or many capitals, or
-  changing kind often), become `…a1b`. Random 16-byte keys get through
-  about 1 in 12,000 times; 24 bytes and more, none in a million tries.
+  that ends in base64's padding or looks random (digits mixed with
+  letters, or many capitals, or two pairs of letters that words don't
+  have, or changing kind often), become `…a1b`. Random 16-byte keys
+  without padding get through 5 times in a million (83 before the pairs
+  of letters); 24 bytes and more, none in a million tries.
   Some long identifiers in plain words (a target triple, a long crate
   path) are cut too: too much is better than too little.
 
 It's tested on examples and with property tests: random numbers, emails,
-UUIDs and keys in random text never survive, and scrubbing never panics
-and settles. Reqwest's errors quote the URL they fetched (a GIF search,
-a place for the weather, a link someone sent), so `http_get` drops it
-before the error goes anywhere.
+UUIDs and padded keys in random text never survive, and scrubbing never
+panics and settles. For keys without padding a test counts the same
+100,000 each time, and lets 1 through at most. Reqwest's errors quote the
+URL they fetched (a GIF search, a place for the weather, a link someone
+sent), so `http_get` drops it before the error goes anywhere.

@@ -8,6 +8,7 @@ use super::urgency::Carry;
 use super::wire::{Payload, WireMode};
 use super::{geo, FriendMap, Out, Person, ShareMode};
 use crate::ids::Aci;
+use crate::tr;
 
 /// Both within this long of each other, by when each got here: clocks differ.
 const WINDOW_MS: u64 = 8_000;
@@ -28,7 +29,11 @@ pub struct Shakes {
 }
 
 pub fn rules() -> ShakeRules {
-    ShakeRules { title: "Bump by shaking", steps: vec!["Stand next to a friend. You both share exact locations with each other.", "Shake both phones at the same time.", "That counts as a meeting, right away."], every_ms: EVERY_MS }
+    ShakeRules {
+        title: tr!("Bump by shaking", in "two friends shake their phones together, which counts as having met"),
+        steps: vec![tr!("Stand next to a friend. You both share exact locations with each other.", in "what it takes to bump by shaking"), tr!("Shake both phones at the same time."), tr!("That counts as a meeting, right away.", in "after: Shake both phones at the same time.")],
+        every_ms: EVERY_MS,
+    }
 }
 
 impl FriendMap {
@@ -43,10 +48,10 @@ impl FriendMap {
     /// This phone was shaken.
     pub fn shake(&mut self, now: u64, name: &dyn Fn(&Aci) -> String) -> Result<(Shaken, Vec<Out>), String> {
         if !self.state.enabled {
-            return Err("turn the map on first".into());
+            return Err(tr!("turn the map on first").into());
         }
         if self.shakes.mine.is_some_and(|t| now.saturating_sub(t) < EVERY_MS) {
-            return Err("give it a moment before shaking again".into());
+            return Err(tr!("give it a moment before shaking again").into());
         }
         self.shakes.mine = Some(now);
         let mut near: Vec<(Aci, f64)> = self.state.heard.keys().filter_map(|a| Some((a.clone(), self.beside(a, now)?))).collect();
@@ -66,13 +71,14 @@ impl FriendMap {
         let (near, bumped) = (people(near.into_iter().map(|n| n.0).collect()), people(bumped));
         let names = |p: &[Person]| crate::lang::list(&p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
         let line = match (near.is_empty(), bumped.is_empty()) {
-            (true, _) => "No friend close enough to bump with.".into(),
-            (_, false) => format!("Bumped with {}!", names(&bumped)),
-            _ => format!("Now {}: shake too.", near[0].name),
+            (true, _) => tr!("No friend close enough to bump with.").into(),
+            (_, false) => tr!("Bumped with {names}!", in "friends, by shaking phones together", names = names(&bumped)),
+            _ => tr!("Now {name}: shake too.", in "you shook your phone, and it's a friend's turn", name = near[0].name),
         };
         Ok((Shaken { near, bumped, line }, out))
     }
 
+    // Not translated: for the log.
     pub(super) fn receive_shake(&mut self, from: &Aci, now: u64, out: &mut Vec<Out>) -> Result<(), &'static str> {
         if self.beside(from, now).is_none() {
             return Err("not from someone near");

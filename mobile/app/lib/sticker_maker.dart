@@ -22,6 +22,7 @@ import 'native.dart' show NativeError;
 import 'sticker_pack.dart' show showStickerPack;
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
+import 'pure.dart';
 
 /// What the maker needs from the app: core's calls and the phone's pickers
 /// (tests pass fakes).
@@ -387,7 +388,7 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
     Widget head(String t, {String? right}) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
           child: Row(children: [
-            Expanded(child: Text(t.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted))),
+            Expanded(child: Text(Pure.capitals(t), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted))),
             if (right != null) Text(right, style: TextStyle(fontSize: 12, color: Palette.faint)),
           ]),
         );
@@ -418,12 +419,12 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
             onChanged: (t) => change({'change': 'author', 'author': t}),
           ),
         ),
-        head('Stickers', right: v['count'] as String),
+        head(Pure.chat('stickers', 'stickers'), right: v['count'] as String),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             for (final s in stickers)
-              Semantics(button: true, label: 'Sticker', selected: s['cover'] == true, child: InkWell(
+              Semantics(button: true, label: s['spoken'] as String? ?? '', excludeSemantics: true, onTap: () => _edit(s), child: InkWell(
                 key: ValueKey('maker tile ${s['id']}'),
                 onTap: () => _edit(s),
                 borderRadius: BorderRadius.circular(8),
@@ -475,7 +476,7 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
           ),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text(v['rules'] as String, style: TextStyle(fontSize: 12, color: Palette.faint))),
         ] else ...[
-          head('Link'),
+          head(Pure.chat('stickers', 'link_heading')),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SelectableText(published['link'] as String, style: TextStyle(fontSize: 12.5, color: Palette.text)),
@@ -561,7 +562,7 @@ class _StickerEditScreenState extends State<_StickerEditScreen> {
       final picture = _bytes(await host.call('maker_picture', {'draft': pack.widget.draft, 'sticker': widget.sticker}));
       if (!mounted) return;
       final crop = await Navigator.of(context).push<Map<String, double>>(MaterialPageRoute(
-        builder: (_) => PhotoCropScreen(preview: picture, width: st['width'] as int, height: st['height'] as int, round: false, title: 'Choose the square', use: 'Use square'),
+        builder: (_) => PhotoCropScreen(preview: picture, width: st['width'] as int, height: st['height'] as int, round: false, title: Pure.chat('stickers', 'choose_square'), use: Pure.chat('stickers', 'use_square')),
       ));
       if (crop != null) await _change({'change': 'frame', 'sticker': widget.sticker, 'frame': {'kind': 'square', 'crop': crop}});
     } catch (e) {
@@ -615,7 +616,7 @@ class _StickerEditScreenState extends State<_StickerEditScreen> {
     final pad = padding ?? (edit['padding'] as num).toDouble();
     Widget head(String t) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-          child: Text(t.toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          child: Text(Pure.capitals(t), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         );
     Widget on(Color bg, String name) => Column(children: [
           Container(

@@ -63,6 +63,7 @@ mod mac {
     impl Player {
         /// Open `path` (paused). Main thread only.
         pub fn open(path: &Path, opts: Opts) -> Result<Player, String> {
+            // Not translated: for us.
             let mtm = MainThreadMarker::new().ok_or("players live on the main thread")?;
             // SAFETY: AVFoundation's documented calls on the main thread, with
             // a file URL; the dictionary holds the CoreVideo keys and values
@@ -83,6 +84,7 @@ mod mac {
                 let mut values: Vec<&AnyObject> = vec![&format, &yes, &empty];
                 let size = opts.size.map(|(w, h)| (NSNumber::new_u32(w), NSNumber::new_u32(h)));
                 if let Some((w, h)) = &size {
+                    // Not translated: AVFoundation's keys.
                     keys.extend([ns_string!("Width"), ns_string!("Height")]);
                     values.extend([&**w as &AnyObject, &**h as &AnyObject]);
                 }
@@ -210,8 +212,10 @@ mod mac {
         // it lives and inside the rows it says it has.
         unsafe {
             let asset = AVURLAsset::URLAssetWithURL_options(&url(path), None);
+            // Not translated: for the log.
             let video = AVMediaTypeVideo.ok_or("no video type")?;
             #[allow(deprecated)]
+            // Not translated: for the log.
             let track = asset.tracksWithMediaType(video).firstObject().ok_or("no picture in it")?;
             let (n, t) = (track.naturalSize(), track.preferredTransform());
             let (w, h) = ((t.a * n.width + t.c * n.height).abs(), (t.b * n.width + t.d * n.height).abs());

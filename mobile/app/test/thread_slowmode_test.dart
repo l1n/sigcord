@@ -229,7 +229,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reply'));
     await tester.pumpAndSettle();
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
   }
 
   testWidgets('timed out: core’s gate in place of the thread’s box, naming the server, as the channel’s', (tester) async {
@@ -326,7 +326,7 @@ void main() {
     expect(store.notice, isNull, reason: 'on the composer’s line, not a SnackBar over the box');
     expect(box(tester), 'this one');
     expect(find.byType(PendingAttachment), findsOneWidget);
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
     // Now the wait is known: it counts down on the box, and Send waits.
     expect(find.textContaining(RegExp(r'^Wait \d+s$')), findsOneWidget);
     expect(send(tester).onPressed, isNull);
@@ -347,7 +347,7 @@ void main() {
     });
     expect(box(tester), isEmpty);
     expect(find.byType(PendingAttachment), findsNothing);
-    expect(find.text('Replying to '), findsNothing);
+    expect(find.textContaining('Replying to '), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

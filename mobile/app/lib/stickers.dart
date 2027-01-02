@@ -25,24 +25,22 @@ Future<List<Json>> addedPacks(GuildStore store) async {
 
 /// `"Add this pack to <server>"`: a look at the pack, its title, and Add.
 Future<void> showAddStickerPack(BuildContext context, GuildStore store, String packId, String packKey) async {
-  final server = store.tree?['name'] as String? ?? 'this server';
+  final server = store.tree?['name'] as String? ?? '';
   final info = await store.stickerPack(packId, packKey);
   if (!context.mounted) return;
   final stickers = ((info?['stickers'] as List?) ?? []).cast<Json>();
   final given = (info?['title'] as String? ?? '').trim();
   final author = (info?['author'] as String? ?? '').trim();
+  // Not translated: everyone in the server gets it, unless another is typed.
   final title = TextEditingController(text: given.isEmpty ? 'Stickers' : given);
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text('Add this pack to $server?'),
+      title: Text(Pure.chatLine('add_pack', {'server': server})),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(
-            [
-              '${stickers.length} ${stickers.length == 1 ? 'sticker' : 'stickers'}',
-              if (author.isNotEmpty) 'by $author',
-            ].join(' '),
+            Pure.chatLine('sticker_pack', {'count': stickers.length, 'author': author}),
             style: TextStyle(color: Palette.muted),
           ),
           const SizedBox(height: 10),
@@ -59,16 +57,16 @@ Future<void> showAddStickerPack(BuildContext context, GuildStore store, String p
           TextField(
             controller: title,
             maxLength: 100,
-            decoration: const InputDecoration(labelText: 'Name in the sticker picker'),
+            decoration: InputDecoration(labelText: Pure.chat('stickers', 'pack_name')),
             onSubmitted: (_) => Navigator.pop(ctx, true),
           ),
-          Text('Everyone here gets it in their sticker picker. It stays the pack’s owner’s: they can’t be stopped from changing it.',
+          Text(Pure.chat('stickers', 'add_note'),
               style: TextStyle(fontSize: 12.5, color: Palette.muted)),
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add pack')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.chat('stickers', 'add'))),
       ],
     ),
   );
@@ -76,7 +74,7 @@ Future<void> showAddStickerPack(BuildContext context, GuildStore store, String p
   await store.run(() async {
     await store.guild
         .call('add_sticker_pack', {'server': store.serverId, 'pack_id': packId, 'pack_key': packKey, 'title': title.text.trim()});
-    store.showNotice('Added ${title.text.trim().isEmpty ? 'the pack' : title.text.trim()} to $server’s stickers.');
+    store.showNotice(Pure.chatLine('pack_added', {'pack': title.text.trim(), 'server': server}));
   });
 }
 
@@ -110,28 +108,29 @@ class _StickerPacksSectionState extends State<StickerPacksSection> {
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: const Text('Add a sticker pack'),
+        title: Text(Pure.serverWords('emoji')['add_pack'] as String),
         content: TextField(
           controller: link,
           autofocus: true,
           autocorrect: false,
-          decoration: const InputDecoration(
-            labelText: 'Pack link',
+          decoration: InputDecoration(
+            labelText: Pure.serverWords('emoji')['pack_link'] as String,
             hintText: 'https://signal.art/addstickers/#pack_id=…',
-            helperText: 'From the pack’s share button in Signal, or signal.art',
+            helperText: Pure.serverWords('emoji')['pack_note'] as String,
+            helperMaxLines: 4,
           ),
           onSubmitted: (v) => Navigator.pop(ctx, v),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, link.text), child: const Text('Next')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(Pure.button('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, link.text), child: Text(Pure.serverWords('emoji')['next'] as String)),
         ],
       ),
     );
     if (url == null || !mounted) return;
     final p = Pure.stickerLink(url);
     if (p == null) {
-      store.showNotice('That isn’t a Signal sticker pack link (https://signal.art/addstickers/#pack_id=…&pack_key=…).');
+      store.showNotice(Pure.serverLine('not_a_pack'));
       return;
     }
     await showAddStickerPack(context, store, p.packId, p.packKey);
@@ -142,25 +141,24 @@ class _StickerPacksSectionState extends State<StickerPacksSection> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 2),
-          child: Text('STICKER PACKS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          child: Text(Pure.serverWords('emoji')['packs_heading'] as String, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: Text('Packs added here show in everyone’s sticker picker.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          child: Text(Pure.serverWords('emoji')['packs_note'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
         ),
         for (final p in packs ?? const <Json>[])
           ListTile(
             dense: true,
             leading: PackImage(store: store, packId: p['pack_id'] as String, packKey: p['pack_key'] as String, stickerId: 0, size: 32),
-            title: Text(p['title'] as String? ?? 'Stickers'),
+            title: Text(p['title'] as String? ?? Pure.pickerWords['stickers'] as String),
             // As desktop: the pack behind the server's emoji, or one added.
-            subtitle: Text('${store.emoji.any((e) => e['pack_id'] == p['pack_id']) ? 'Holds server emoji' : 'Sticker pack'}'
-                ' · ${(p['pack_id'] as String).substring(0, 8)}…'),
+            subtitle: Text(Pure.serverLine('pack_line', {'holds_emoji': store.emoji.any((e) => e['pack_id'] == p['pack_id']), 'id': p['pack_id']})),
           ),
         if (store.can('manage_emoji'))
           ListTile(
             leading: const Icon(Icons.add_link_rounded),
-            title: const Text('Add a sticker pack link'),
+            title: Text(Pure.serverWords('emoji')['add_pack'] as String),
             onTap: _addByLink,
           ),
       ]);

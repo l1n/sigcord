@@ -1,0 +1,698 @@
+{
+ "about": "The lines on a server's screens with a name or a number in them, each by its own name with what goes in it.",
+ "core": "guild_core::server_words::Line::said",
+ "pure": "server_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "line": "listed",
+    "server": "Night Owls",
+    "channel": "find-servers",
+    "vanity": null
+   },
+   "out": "Listed in Night Owls #find-servers"
+  },
+  {
+   "in": {
+    "line": "listed",
+    "server": "Night Owls",
+    "channel": "find-servers",
+    "vanity": "owls"
+   },
+   "out": "Listed in Night Owls #find-servers · join by name owls"
+  },
+  {
+   "in": {
+    "line": "app_listed",
+    "added": [],
+    "server": "Night Owls",
+    "channel": "apps"
+   },
+   "out": "Listed in Night Owls #apps"
+  },
+  {
+   "in": {
+    "line": "app_listed",
+    "added": [
+     "Book Club",
+     "Chess"
+    ],
+    "server": "Night Owls",
+    "channel": "apps"
+   },
+   "out": "In Book Club, Chess · listed in Night Owls #apps"
+  },
+  {
+   "in": {
+    "line": "activity",
+    "name": "Chess"
+   },
+   "out": "Chess · activity"
+  },
+  {
+   "in": {
+    "line": "add_to",
+    "server": "Night Owls"
+   },
+   "out": "Add to Night Owls"
+  },
+  {
+   "in": {
+    "line": "asked_to_join",
+    "server": "Night Owls"
+   },
+   "out": "Asked to join Night Owls"
+  },
+  {
+   "in": {
+    "line": "app_asked",
+    "app": "Robo",
+    "server": "Night Owls"
+   },
+   "out": "Asked Robo to join Night Owls. It gets the Apps role when it does."
+  },
+  {
+   "in": {
+    "line": "app_added",
+    "app": "Robo"
+   },
+   "out": "Robo's commands now work in any chat."
+  },
+  {
+   "in": {
+    "line": "app_removed",
+    "app": "Robo"
+   },
+   "out": "Removed Robo from your apps."
+  },
+  {
+   "in": {
+    "line": "app_not_added",
+    "app": "Robo",
+    "why": "You can only do that in your own server."
+   },
+   "out": "Couldn't add Robo: You can only do that in your own server."
+  },
+  {
+   "in": {
+    "line": "tags_heading",
+    "n": 2
+   },
+   "out": "TAGS · 2 OF 5"
+  },
+  {
+   "in": {
+    "line": "with_vanity",
+    "name": "owls"
+   },
+   "out": "Listings include the vanity name owls."
+  },
+  {
+   "in": {
+    "line": "posted",
+    "server": "Night Owls",
+    "channel": "find-servers"
+   },
+   "out": "Posted to Night Owls #find-servers."
+  },
+  {
+   "in": {
+    "line": "nothing_listed",
+    "apps": false,
+    "searching": false
+   },
+   "out": {
+    "body": "Servers show here when they're posted in a directory channel of a server you're in.",
+    "title": "No servers listed yet"
+   }
+  },
+  {
+   "in": {
+    "line": "nothing_listed",
+    "apps": false,
+    "searching": true
+   },
+   "out": {
+    "body": "Try another word, or a tag.",
+    "title": "Nothing matches that"
+   }
+  },
+  {
+   "in": {
+    "line": "nothing_listed",
+    "apps": true,
+    "searching": false
+   },
+   "out": {
+    "body": "Apps show here when a bot lists itself in a directory channel of a server you're in.",
+    "title": "No apps listed yet"
+   }
+  },
+  {
+   "in": {
+    "line": "nothing_listed",
+    "apps": true,
+    "searching": true
+   },
+   "out": {
+    "body": "Try another word, or a command.",
+    "title": "Nothing matches that"
+   }
+  },
+  {
+   "in": {
+    "line": "made_by",
+    "name": "Ada"
+   },
+   "out": "by Ada"
+  },
+  {
+   "in": {
+    "line": "vanity_saved",
+    "name": "owls"
+   },
+   "out": "People can join with owls."
+  },
+  {
+   "in": {
+    "line": "vanity_on",
+    "name": "owls",
+    "host": "example.org"
+   },
+   "out": "People can join with owls. example.org's app answers with the invite link."
+  },
+  {
+   "in": {
+    "line": "join_hint"
+   },
+   "out": "https://signal.group/#… or nightowls.01"
+  },
+  {
+   "in": {
+    "line": "join_examples"
+   },
+   "out": "Links look like https://signal.group/#CjQKI…; names like nightowls.01"
+  },
+  {
+   "in": {
+    "line": "join_button",
+    "server": true,
+    "approval": false
+   },
+   "out": "Join Server"
+  },
+  {
+   "in": {
+    "line": "join_button",
+    "server": true,
+    "approval": true
+   },
+   "out": "Ask to Join"
+  },
+  {
+   "in": {
+    "line": "join_button",
+    "server": false,
+    "approval": false
+   },
+   "out": "Join Group"
+  },
+  {
+   "in": {
+    "line": "join_button",
+    "server": false,
+    "approval": true
+   },
+   "out": "Ask to Join"
+  },
+  {
+   "in": {
+    "line": "joined_notice",
+    "server": "Night Owls"
+   },
+   "out": "Joined Night Owls. Its channels show up as Signal adds you to them."
+  },
+  {
+   "in": {
+    "line": "requests_note"
+   },
+   "out": "People who asked to join through the invite link. \"Let in\" adds them everywhere, for people on sigcord; \"Let in (Signal app only)\" adds them to the channels but not the hidden sync group, for people on the official Signal app."
+  },
+  {
+   "in": {
+    "line": "no_requests",
+    "mode": "approval"
+   },
+   "out": "Nobody's waiting. People who ask through the link show up here."
+  },
+  {
+   "in": {
+    "line": "no_requests",
+    "mode": "on"
+   },
+   "out": "Nobody's waiting. Set the link to \"Ask to join\" to choose who joins."
+  },
+  {
+   "in": {
+    "line": "was_let_in",
+    "name": "Ada"
+   },
+   "out": "Let Ada in."
+  },
+  {
+   "in": {
+    "line": "was_turned_down",
+    "name": "Ada"
+   },
+   "out": "Turned down Ada."
+  },
+  {
+   "in": {
+    "line": "share_text",
+    "server": "Night Owls",
+    "link": "https://signal.group/#abc"
+   },
+   "out": "Join Night Owls on Signal: https://signal.group/#abc"
+  },
+  {
+   "in": {
+    "line": "share_text",
+    "server": null,
+    "link": "https://signal.group/#abc"
+   },
+   "out": "Join my server on Signal: https://signal.group/#abc"
+  },
+  {
+   "in": {
+    "line": "questions",
+    "n": 1
+   },
+   "out": "1 question for new members"
+  },
+  {
+   "in": {
+    "line": "questions",
+    "n": 3
+   },
+   "out": "3 questions for new members"
+  },
+  {
+   "in": {
+    "line": "waiting",
+    "n": 0
+   },
+   "out": "0 waiting"
+  },
+  {
+   "in": {
+    "line": "waiting",
+    "n": 1
+   },
+   "out": "1 waiting"
+  },
+  {
+   "in": {
+    "line": "waiting",
+    "n": 2
+   },
+   "out": "2 waiting"
+  },
+  {
+   "in": {
+    "line": "slowmode_note",
+    "secs": 0
+   },
+   "out": "Members can send messages as fast as they like."
+  },
+  {
+   "in": {
+    "line": "slowmode_note",
+    "secs": 30
+   },
+   "out": "Members can send one message every 30 seconds. People who manage channels aren't held."
+  },
+  {
+   "in": {
+    "line": "slowmode_note",
+    "secs": 3600
+   },
+   "out": "Members can send one message every 1 hour. People who manage channels aren't held."
+  },
+  {
+   "in": {
+    "line": "directory_set",
+    "name": "find-servers",
+    "on": true
+   },
+   "out": "#find-servers is a directory: links posted there show in Discover."
+  },
+  {
+   "in": {
+    "line": "directory_set",
+    "name": "find-servers",
+    "on": false
+   },
+   "out": "#find-servers isn't a directory any more."
+  },
+  {
+   "in": {
+    "line": "role_line",
+    "n": 1,
+    "editable": true
+   },
+   "out": "1 member"
+  },
+  {
+   "in": {
+    "line": "role_line",
+    "n": 3,
+    "editable": false
+   },
+   "out": "3 members · at or above your highest role"
+  },
+  {
+   "in": {
+    "line": "mention_note"
+   },
+   "out": "People with \"Mention @everyone, @here and All Roles\" can always mention it."
+  },
+  {
+   "in": {
+    "line": "emoji_heading",
+    "n": 12
+   },
+   "out": "Emoji — 12"
+  },
+  {
+   "in": {
+    "line": "emoji_taken",
+    "name": "owl"
+   },
+   "out": ":owl: is taken"
+  },
+  {
+   "in": {
+    "line": "emoji_unusable",
+    "why": "it's empty"
+   },
+   "out": "That image can't be used: it's empty"
+  },
+  {
+   "in": {
+    "line": "pack_line",
+    "holds_emoji": true,
+    "id": "0123456789abcdef"
+   },
+   "out": "holds server emoji · 01234567…"
+  },
+  {
+   "in": {
+    "line": "pack_line",
+    "holds_emoji": false,
+    "id": "0123456789abcdef"
+   },
+   "out": "sticker pack · 01234567…"
+  },
+  {
+   "in": {
+    "line": "not_a_pack"
+   },
+   "out": "That isn't a Signal sticker pack link (https://signal.art/addstickers/#pack_id=…&pack_key=…)"
+  },
+  {
+   "in": {
+    "line": "commands_removed",
+    "name": "Weather Bot"
+   },
+   "out": "Removed Weather Bot's commands."
+  },
+  {
+   "in": {
+    "line": "list_size",
+    "words": 1
+   },
+   "out": "1 word or phrase"
+  },
+  {
+   "in": {
+    "line": "list_size",
+    "words": 120
+   },
+   "out": "120 words and phrases"
+  },
+  {
+   "in": {
+    "line": "owner_acts",
+    "name": "Ada"
+   },
+   "out": "Ada (owner, default)"
+  },
+  {
+   "in": {
+    "line": "nth_rule",
+    "n": 2
+   },
+   "out": "Rule 2"
+  },
+  {
+   "in": {
+    "line": "rules_intro"
+   },
+   "out": "Members agree to these before they can post or react. Changing them asks everyone to agree again. People who manage the server don't have to. Leave none to turn screening off."
+  },
+  {
+   "in": {
+    "line": "webhooks_intro",
+    "hosted": true
+   },
+   "out": "Other services can post into a channel through a webhook URL. A member's always-on guild-admind takes the posts and passes them on."
+  },
+  {
+   "in": {
+    "line": "webhooks_intro",
+    "hosted": false
+   },
+   "out": "Other services can post into a channel through a webhook URL. Nobody in this server hosts webhooks yet. A member needs to run guild-admind with --webhooks on an always-on machine with a public address."
+  },
+  {
+   "in": {
+    "line": "view_host",
+    "name": "Ada"
+   },
+   "out": "View Ada"
+  },
+  {
+   "in": {
+    "line": "required_note",
+    "n": 0
+   },
+   "out": "None required: members are offered the questions once, and can skip them."
+  },
+  {
+   "in": {
+    "line": "required_note",
+    "n": 1
+   },
+   "out": "1 required: members answer it before they can post. People who manage the server aren't asked."
+  },
+  {
+   "in": {
+    "line": "required_note",
+    "n": 2
+   },
+   "out": "2 required: members answer those before they can post. People who manage the server aren't asked."
+  },
+  {
+   "in": {
+    "line": "questions_of",
+    "have": 2,
+    "most": 15
+   },
+   "out": "2 of 15 questions"
+  },
+  {
+   "in": {
+    "line": "answers_heading",
+    "n": 2
+   },
+   "out": "ANSWERS · 2 OF 50"
+  },
+  {
+   "in": {
+    "line": "pick",
+    "multiple": false,
+    "required": false
+   },
+   "out": "Pick one"
+  },
+  {
+   "in": {
+    "line": "pick",
+    "multiple": false,
+    "required": true
+   },
+   "out": "Pick one · Required"
+  },
+  {
+   "in": {
+    "line": "pick",
+    "multiple": true,
+    "required": false
+   },
+   "out": "Any number"
+  },
+  {
+   "in": {
+    "line": "pick",
+    "multiple": true,
+    "required": true
+   },
+   "out": "Any number · Required"
+  },
+  {
+   "in": {
+    "line": "pick_now",
+    "multiple": false,
+    "required": false
+   },
+   "out": "Pick one."
+  },
+  {
+   "in": {
+    "line": "pick_now",
+    "multiple": false,
+    "required": true
+   },
+   "out": "Pick one. An answer is needed before you can post."
+  },
+  {
+   "in": {
+    "line": "pick_now",
+    "multiple": true,
+    "required": false
+   },
+   "out": "Pick as many as you like."
+  },
+  {
+   "in": {
+    "line": "pick_now",
+    "multiple": true,
+    "required": true
+   },
+   "out": "Pick as many as you like. An answer is needed before you can post."
+  },
+  {
+   "in": {
+    "line": "step",
+    "n": 1,
+    "total": 3
+   },
+   "out": "Question 1 of 3"
+  },
+  {
+   "in": {
+    "line": "what_for",
+    "server": "Night Owls"
+   },
+   "out": "Answers give you roles and channels in Night Owls. Change them any time from the server menu: Channels & Roles."
+  },
+  {
+   "in": {
+    "line": "welcome",
+    "server": "Night Owls"
+   },
+   "out": "Welcome to Night Owls"
+  },
+  {
+   "in": {
+    "line": "onboarding_bar",
+    "server": "Night Owls"
+   },
+   "out": "Night Owls asks a few questions before you post."
+  },
+  {
+   "in": {
+    "line": "follow_title",
+    "channel": "news"
+   },
+   "out": "Follow #news"
+  },
+  {
+   "in": {
+    "line": "follow_about",
+    "channel": "news"
+   },
+   "out": "New posts in #news show up in the channel you pick, headed by where they're from. Your app passes them on, so it does that while it's running. Only posts from now on."
+  },
+  {
+   "in": {
+    "line": "follow_into",
+    "target": "news",
+    "mine": true,
+    "by": "Ada"
+   },
+   "out": "into #news · passed on by your app"
+  },
+  {
+   "in": {
+    "line": "follow_into",
+    "target": "news",
+    "mine": false,
+    "by": "Ada"
+   },
+   "out": "into #news · passed on by Ada's app"
+  },
+  {
+   "in": {
+    "line": "report_what",
+    "name": "Ada",
+    "channel": "#general"
+   },
+   "out": "Message by Ada in #general"
+  },
+  {
+   "in": {
+    "line": "report_what",
+    "name": "Ada",
+    "channel": null
+   },
+   "out": "About Ada"
+  },
+  {
+   "in": {
+    "line": "reported_by",
+    "name": "Linus"
+   },
+   "out": "Reported by Linus"
+  },
+  {
+   "in": {
+    "line": "reported_files",
+    "n": 1
+   },
+   "out": "1 file (not sent with the report)"
+  },
+  {
+   "in": {
+    "line": "reported_files",
+    "n": 2
+   },
+   "out": "2 files (not sent with the report)"
+  },
+  {
+   "in": {
+    "line": "report_note",
+    "text": "again"
+   },
+   "out": "“again”"
+  },
+  {
+   "in": {
+    "line": "time_out_title",
+    "name": "Ada"
+   },
+   "out": "Time out Ada"
+  }
+ ]
+}

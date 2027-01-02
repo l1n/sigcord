@@ -97,7 +97,7 @@ void main() {
   testWidgets('Copy puts the header and the newest lines on the clipboard', (tester) async {
     final log = FakeLog();
     await open(tester, DebugLogScreen(backend: 'Signal', source: log));
-    await tester.tap(find.text('Copy'));
+    await tester.tap(find.text('Copy Log'));
     await tester.pumpAndSettle();
     expect(log.reported, [('Signal', copyBytes)]);
     expect(clipboard, startsWith('sigcord debug log\nBackend: Signal\n'));

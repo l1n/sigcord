@@ -148,20 +148,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reply'));
     await tester.pumpAndSettle();
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
     guild.refuse = () => NativeError('slowmode', code: 'slowmode', wait: 0, text: 'Slowmode is on. Wait a moment.');
     final finger = await hold(tester);
     await finger.up();
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Slowmode is on. Wait a moment.'), findsOneWidget, reason: 'on the composer’s own line');
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
     expect(find.byType(WaitingFiles), findsOneWidget);
     guild.refuse = null;
     await tester.tap(find.byTooltip('Send'));
     await tester.pump(const Duration(seconds: 1));
     expect(guild.sent.single.$1, 'send_voice');
     expect(guild.sent.single.$2, voice({'reply_to': {'author': 'ada', 'sent_at': 1}}));
-    expect(find.text('Replying to '), findsNothing);
+    expect(find.textContaining('Replying to '), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

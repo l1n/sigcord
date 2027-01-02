@@ -10,6 +10,7 @@ use crate::backend::{Attachment, LinkPreview};
 use crate::control::Button;
 use crate::emoji::Segment;
 use crate::rich::Span;
+use crate::{tr, tr_n};
 use serde::{Deserialize, Serialize, Serializer};
 
 /// What we may do to a message where it is, as core allows it: the apps
@@ -146,10 +147,10 @@ pub fn typing_line(names: &[String]) -> String {
     let names: Vec<String> = names.iter().map(|n| crate::bidi::apart(n)).collect();
     match &names[..] {
         [] => String::new(),
-        [a] => format!("{a} is typing…"),
-        [a, b] => format!("{a} and {b} are typing…"),
-        [a, b, c] => format!("{a}, {b} and {c} are typing…"),
-        _ => "Several people are typing…".into(),
+        [name] => tr!("{name} is typing…"),
+        [first, second] => tr!("{first} and {second} are typing…", in "two people"),
+        [first, second, third] => tr!("{first}, {second} and {third} are typing…", in "three people"),
+        _ => tr!("Several people are typing…").into(),
     }
 }
 
@@ -186,9 +187,9 @@ pub fn select_rule(menu: &Button) -> String {
     let (min, max) = (menu.min as usize, menu.max_picks());
     match () {
         _ if max <= 1 => String::new(),
-        _ if min >= max => format!("Pick {max}"),
-        _ if min == 0 => format!("Pick up to {max}"),
-        _ => format!("Pick {min} to {max}"),
+        _ if min >= max => tr_n!(max, "Pick {max}", in "a menu a bot sent: how many of its choices to take"),
+        _ if min == 0 => tr_n!(max, "Pick up to {max}", in "a menu a bot sent: how many of its choices to take"),
+        _ => tr_n!(max, "Pick {min} to {max}", in "a menu a bot sent: how many of its choices to take"),
     }
 }
 

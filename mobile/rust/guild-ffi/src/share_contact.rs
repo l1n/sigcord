@@ -16,6 +16,7 @@
 //! share_contact_picked {card}    → a Draft of what the phone's own picker gave
 //! ```
 
+use crate::refusal::bad_request;
 use super::{group_id, parse_aci, refusal, replied, RefJson, Session};
 use guild_core::ids::ServerId;
 use guild_core::share_contact::{self, Draft};
@@ -55,7 +56,7 @@ pub(crate) fn session_route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !SESSION.contains(&head.get("method")?.as_str()?) {
         return None;
     }
-    let out = serde_json::from_value::<ShareReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<ShareReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
         Err(e) => refusal::err_json(&e),

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'emoji.dart' show EmojiText;
 import 'messages.dart' show PackImage;
+import 'panel_dock.dart' show StickersOpen;
 import 'pure.dart';
 import 'sticker_maker.dart' show showStickerMaker;
 import 'sticker_pack.dart' show showStickerPack;
@@ -26,8 +27,9 @@ Json _seg(Json pack, int id, String? emoji) =>
 /// From `recent_stickers` / `search_stickers` / a message's `sticker`.
 Json stickerSeg(Json s) => _seg(s['pack'] as Json, s['sticker_id'] as int, s['emoji'] as String?);
 
-/// A sticker in the chat: no bubble, [chatStickerSize], playing; a tap
-/// opens its pack with it marked (sticker_pack.dart), as Signal's does. A
+/// A sticker in the chat: no bubble, [chatStickerSize], playing (but while
+/// the panel under the chat shows stickers, so what moves is what's being
+/// chosen from); a tap opens its pack with it marked (sticker_pack.dart), as Signal's does. A
 /// long press is the message's menu, as on any message.
 class ChatSticker extends StatelessWidget {
   const ChatSticker({super.key, required this.store, required this.sticker});
@@ -44,14 +46,17 @@ class ChatSticker extends StatelessWidget {
       onTap: () => showStickerPack(context, store, pack, marked: sticker['sticker_id'] as int?),
       child: Semantics(
         image: true,
-        label: 'Sticker ${sticker['emoji'] ?? ''}',
-        child: PackImage(
-          store: store,
-          packId: pack['pack_id'] as String,
-          packKey: pack['pack_key'] as String,
-          stickerId: sticker['sticker_id'] as int,
-          size: chatStickerSize,
-          fallback: sticker['emoji'] as String?,
+        label: Pure.chatLine('sticker', {'emoji': sticker['emoji'] ?? ''}),
+        child: TickerMode(
+          enabled: !StickersOpen.of(context),
+          child: PackImage(
+            store: store,
+            packId: pack['pack_id'] as String,
+            packKey: pack['pack_key'] as String,
+            stickerId: sticker['sticker_id'] as int,
+            size: chatStickerSize,
+            fallback: sticker['emoji'] as String?,
+          ),
         ),
       ),
     ));
@@ -159,14 +164,14 @@ class _StickerManagePageState extends State<StickerManagePage> {
       return ListTile(
         key: ValueKey('manage ${ref['pack_id']}'),
         leading: PackImage(store: store, packId: ref['pack_id'] as String, packKey: ref['pack_key'] as String, stickerId: (p['cover'] as int?) ?? 0, size: 36),
-        title: EmojiText(p['title'] as String? ?? 'Stickers', store: store, maxLines: 1),
+        title: EmojiText(p['title'] as String? ?? Pure.chat('stickers', 'untitled'), store: store, maxLines: 1),
         subtitle: Text(subtitle),
         trailing: editable
             ? Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(tooltip: 'Move up', icon: const Icon(Icons.arrow_upward_rounded), onPressed: i > 0 ? () => _move(p, -1) : null),
+                IconButton(tooltip: Pure.chat('stickers', 'move_up'), icon: const Icon(Icons.arrow_upward_rounded), onPressed: i > 0 ? () => _move(p, -1) : null),
                 IconButton(
-                    tooltip: 'Move down', icon: const Icon(Icons.arrow_downward_rounded), onPressed: i < list.length - 1 ? () => _move(p, 1) : null),
-                IconButton(tooltip: 'Remove', icon: Icon(Icons.delete_outline_rounded, color: Palette.danger), onPressed: () => _remove(p)),
+                    tooltip: Pure.chat('stickers', 'move_down'), icon: const Icon(Icons.arrow_downward_rounded), onPressed: i < list.length - 1 ? () => _move(p, 1) : null),
+                IconButton(tooltip: Pure.chat('stickers', 'remove'), icon: Icon(Icons.delete_outline_rounded, color: Palette.danger), onPressed: () => _remove(p)),
               ])
             : null,
       );
@@ -174,30 +179,30 @@ class _StickerManagePageState extends State<StickerManagePage> {
 
     return Scaffold(
       backgroundColor: Palette.chat,
-      appBar: AppBar(title: const Text('Sticker packs'), backgroundColor: Palette.sidebar),
+      appBar: AppBar(title: Text(Pure.chat('stickers', 'title')), backgroundColor: Palette.sidebar),
       body: ListView(children: [
         // Making our own (sticker_maker.dart).
         ListTile(
           key: const ValueKey('create sticker pack'),
           leading: Icon(Icons.add_photo_alternate_outlined, color: Palette.accent),
-          title: const Text('Create sticker pack'),
+          title: Text(Pure.chat('stickers', 'create')),
           onTap: () => showStickerMaker(context, store),
         ),
         if (!store.isHome && server.isNotEmpty) ...[
-          head('THIS SERVER’S'),
+          head(Pure.chat('stickers', 'this_servers')),
           for (final p in server)
             _holdsEmoji(p)
-                ? row(p, server, editable: false, subtitle: 'Holds this server’s emoji')
-                : row(p, added, editable: admin, subtitle: 'Added for everyone here'),
+                ? row(p, server, editable: false, subtitle: Pure.chat('stickers', 'holds_emoji'))
+                : row(p, added, editable: admin, subtitle: Pure.chat('stickers', 'for_everyone')),
         ],
-        head('YOURS, IN EVERY CHAT'),
+        head(Pure.chat('stickers', 'yours')),
         if (mine.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Text('No sticker packs yet.', style: TextStyle(color: Palette.muted)),
+            child: Text(Pure.chat('stickers', 'none'), style: TextStyle(color: Palette.muted)),
           ),
-        for (final p in mine) row(p, mine, editable: true, subtitle: 'Installed in your Signal'),
-        head('ADD A PACK BY ITS LINK'),
+        for (final p in mine) row(p, mine, editable: true, subtitle: Pure.chat('stickers', 'installed')),
+        head(Pure.chat('stickers', 'by_link')),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
@@ -210,12 +215,12 @@ class _StickerManagePageState extends State<StickerManagePage> {
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton(onPressed: _openLink, child: const Text('Open')),
+            FilledButton(onPressed: _openLink, child: Text(Pure.chat('stickers', 'open'))),
           ]),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
-          child: Text('Opens the pack. Add puts it in your Signal’s stickers, on all your devices.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          child: Text(Pure.chat('stickers', 'by_link_note'), style: TextStyle(fontSize: 12.5, color: Palette.muted)),
         ),
       ]),
     );

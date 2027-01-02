@@ -80,6 +80,7 @@ void main() {
       'folder': '',
       'chats': [chat('Bo')],
       'archived': [chat('Old'), chat('Older')],
+      'archived_label': 'Archived chats (2)',
       'archived_unread': 4,
       'hide_plain': false,
       'hidden': false,

@@ -12,6 +12,8 @@
 
 use crate::backend::Attachment;
 use crate::ids::Aci;
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// Kept with the message ([`crate::backend::MessageMeta::special`]).
@@ -91,11 +93,11 @@ impl ContactCard {
     /// we know it.
     pub fn view(&self, owner: &dyn Fn(&str) -> Option<Aci>) -> ContactView {
         ContactView {
-            name: if self.name.is_empty() { UNKNOWN_CONTACT.into() } else { self.name.clone() },
+            name: if self.name.is_empty() { UNKNOWN_CONTACT.text().into() } else { self.name.clone() },
             organization: if self.organization == self.name { String::new() } else { self.organization.clone() },
-            numbers: self.numbers.clone(),
-            emails: self.emails.clone(),
-            addresses: self.addresses.clone(),
+            numbers: self.numbers.iter().map(ContactField::shown).collect(),
+            emails: self.emails.iter().map(ContactField::shown).collect(),
+            addresses: self.addresses.iter().map(ContactField::shown).collect(),
             avatar: self.avatar.clone(),
             aci: self.aci.clone().or_else(|| self.numbers.iter().find_map(|f| owner(&f.value))).map(|a| a.0),
         }
@@ -109,6 +111,23 @@ pub struct ContactField {
     pub value: String,
     #[serde(default)]
     pub label: String,
+}
+
+impl ContactField {
+    fn shown(&self) -> ContactField {
+        ContactField { value: self.value.clone(), label: label_shown(&self.label).into() }
+    }
+}
+
+/// A `ContactField`'s label as it's shown. Kept and sent, one of Signal's
+/// own is in English: guild-presage reads it back (contacts.rs).
+pub(crate) fn label_shown(label: &str) -> &str {
+    match label {
+        "Home" => tr!("Home", in "beside a contact's number, email or address"),
+        "Mobile" => tr!("Mobile", in "beside a contact's number or email"),
+        "Work" => tr!("Work", in "beside a contact's number, email or address"),
+        own => own,
+    }
 }
 
 /// What the apps show, every line worked out here.
@@ -195,7 +214,15 @@ pub struct Names<'a> {
     pub number_owner: &'a dyn Fn(&str) -> Option<Aci>,
 }
 
-pub const UNKNOWN_CONTACT: &str = "Unknown contact";
+pub const UNKNOWN_CONTACT: Word = word!("Unknown contact", in "a shared contact without a name");
+
+/// Whose story a reply or a reaction is to.
+enum Whose {
+    Mine,
+    Theirs(String),
+    /// Its author isn't known here.
+    Someones,
+}
 
 impl Special {
     pub fn kind(&self) -> &'static str {
@@ -232,109 +259,129 @@ impl Special {
 
     pub fn view(&self, n: &Names) -> SpecialView {
         let peer = n.peer_name.clone().filter(|p| !p.is_empty());
-        let whose_story = |author: &Option<Aci>| match author {
-            Some(a) if (n.is_me)(a) => "your story".to_string(),
-            Some(a) => format!("a story from {}", (n.name_of)(a)),
-            None => "a story".to_string(),
+        let whose = |author: &Option<Aci>| match author {
+            Some(a) if (n.is_me)(a) => Whose::Mine,
+            Some(a) => Whose::Theirs((n.name_of)(a)),
+            None => Whose::Someones,
         };
         let mut v = SpecialView { kind: self.kind().into(), ..Default::default() };
         match self {
             Special::Contact { cards } => {
                 let first = cards.first().map(|c| c.name.as_str()).filter(|s| !s.is_empty());
                 v.icon = "👤".into();
-                v.title = "Contact".into();
-                v.text = first.unwrap_or(UNKNOWN_CONTACT).into();
+                v.title = tr!("Contact", in "over a contact that somebody shared").into();
+                v.text = first.unwrap_or(UNKNOWN_CONTACT.text()).into();
                 v.summary = match first {
-                    Some(name) => format!("👤 Contact: {name}"),
-                    None => "👤 Contact".into(),
+                    Some(name) => tr!("👤 Contact: {name}", in "a shared contact in a list of messages"),
+                    None => tr!("👤 Contact", in "a shared contact in a list of messages").into(),
                 };
                 v.contacts = cards.iter().map(|c| c.view(n.number_owner)).collect();
             }
             Special::Payment { what, amount, note } => {
                 v.icon = "💳".into();
-                let of = if amount.is_empty() { String::new() } else { format!(" of {amount} MOB") };
+                let said = (*what == PaymentKind::Payment && !note.is_empty()).then_some(note);
                 let (title, text, detail, summary) = match (what, n.mine) {
                     (PaymentKind::Payment, false) => (
-                        "Payment received",
-                        format!("{} sent you a payment{of}", n.author_name),
-                        "Payments need Signal on your phone: check it there for this payment's status.".to_string(),
-                        "💳 Payment received".to_string(),
+                        tr!("Payment received", in "over a payment in a chat"),
+                        if amount.is_empty() {
+                            tr!("{name} sent you a payment", name = n.author_name)
+                        } else {
+                            tr!("{name} sent you a payment of {amount} MOB", name = n.author_name)
+                        },
+                        tr!("Payments need Signal on your phone: check it there for this payment's status.").to_string(),
+                        match said {
+                            Some(note) => tr!("💳 Payment received: {note}", in "a payment in a list of messages, and what was written with it"),
+                            None => tr!("💳 Payment received").to_string(),
+                        },
                     ),
                     (PaymentKind::Payment, true) => (
-                        "Payment sent",
+                        tr!("Payment sent", in "over a payment in a chat"),
                         match &peer {
-                            Some(p) => format!("You sent {p} a payment{of}"),
-                            None => format!("You sent a payment{of}"),
+                            Some(p) if amount.is_empty() => tr!("You sent {name} a payment", name = p),
+                            Some(p) => tr!("You sent {name} a payment of {amount} MOB", name = p),
+                            None if amount.is_empty() => tr!("You sent a payment").into(),
+                            None => tr!("You sent a payment of {amount} MOB"),
                         },
-                        "Payments need Signal on your phone: check it there for this payment's status.".to_string(),
-                        "💳 Payment sent".to_string(),
+                        tr!("Payments need Signal on your phone: check it there for this payment's status.").to_string(),
+                        match said {
+                            Some(note) => tr!("💳 Payment sent: {note}", in "a payment in a list of messages, and what was written with it"),
+                            None => tr!("💳 Payment sent").to_string(),
+                        },
                     ),
                     (PaymentKind::ActivationRequest, false) => (
-                        "Activate payments",
-                        format!("{} wants you to activate Payments. Only send payments to people you trust.", n.author_name),
-                        "Payments can be activated in Signal on your phone, in Settings › Payments.".to_string(),
-                        "💳 Asked you to activate Payments".to_string(),
+                        tr!("Activate payments", in "over a request in a chat"),
+                        tr!("{name} wants you to activate Payments. Only send payments to people you trust.", name = n.author_name),
+                        tr!("Payments can be activated in Signal on your phone, in Settings › Payments.", in "Settings and Payments as Signal's app has them in your language").to_string(),
+                        tr!("💳 Asked you to activate Payments", in "in a list of messages, after who").to_string(),
                     ),
                     (PaymentKind::ActivationRequest, true) => (
-                        "Activate payments",
+                        tr!("Activate payments", in "over a request in a chat"),
                         match &peer {
-                            Some(p) => format!("You asked {p} to activate Payments."),
-                            None => "You sent a request to activate Payments.".into(),
+                            Some(p) => tr!("You asked {name} to activate Payments.", name = p),
+                            None => tr!("You sent a request to activate Payments.").into(),
                         },
                         String::new(),
-                        "💳 Asked to activate Payments".to_string(),
+                        tr!("💳 Asked to activate Payments", in "in a list of messages, after who").to_string(),
                     ),
                     (PaymentKind::Activated, false) => (
-                        "Payments",
-                        format!("{} can now accept Payments.", n.author_name),
+                        tr!("Payments", in "over a line in a chat: what Signal calls sending money"),
+                        tr!("{name} can now accept Payments.", name = n.author_name),
                         String::new(),
-                        "💳 Can now accept Payments".to_string(),
+                        tr!("💳 Can now accept Payments", in "in a list of messages, after who").to_string(),
                     ),
-                    (PaymentKind::Activated, true) => ("Payments", "You activated Payments.".to_string(), String::new(), "💳 Activated Payments".to_string()),
+                    (PaymentKind::Activated, true) => (tr!("Payments", in "over a line in a chat: what Signal calls sending money"), tr!("You activated Payments.").to_string(), String::new(), tr!("💳 Activated Payments", in "in a list of messages, after who").to_string()),
                 };
                 v.title = title.into();
                 v.text = text;
                 v.note = note.clone();
                 v.detail = detail;
-                v.summary = if note.is_empty() || *what != PaymentKind::Payment { summary } else { format!("{summary}: {note}") };
+                v.summary = summary;
             }
             Special::GiftBadge => {
                 v.icon = "🎁".into();
-                v.title = "Gift badge".into();
+                v.title = tr!("Gift badge", in "over one that was sent in a chat").into();
                 if n.mine {
                     v.text = match &peer {
-                        Some(p) => format!("You sent {p} a gift badge"),
-                        None => "You sent a gift badge".into(),
+                        Some(p) => tr!("You sent {name} a gift badge", name = p),
+                        None => tr!("You sent a gift badge").into(),
                     };
-                    v.detail = "Open Signal on your phone to see it.".into();
+                    v.detail = tr!("Open Signal on your phone to see it.", in "a gift badge you sent").into();
                 } else {
-                    v.text = format!("{} sent you a gift badge", n.author_name);
-                    v.detail = "Open Signal on your phone to redeem it.".into();
+                    v.text = tr!("{name} sent you a gift badge", name = n.author_name);
+                    v.detail = tr!("Open Signal on your phone to redeem it.", in "a gift badge").into();
                 }
-                v.summary = "🎁 Gift badge".into();
+                v.summary = tr!("🎁 Gift badge", in "in a list of messages").into();
             }
             Special::StoryReply { author, .. } => {
                 v.icon = "↩️".into();
-                v.title = "Story".into();
-                v.text = format!("Replied to {}", whose_story(author));
+                v.title = tr!("Story", in "over a reply or a reaction to one, in a chat").into();
+                v.text = match whose(author) {
+                    Whose::Mine => tr!("Replied to your story").into(),
+                    Whose::Theirs(name) => tr!("Replied to a story from {name}"),
+                    Whose::Someones => tr!("Replied to a story").into(),
+                };
                 v.summary = v.text.clone();
             }
             Special::StoryReaction { author, emoji, .. } => {
                 v.icon = emoji.clone();
-                v.title = "Story".into();
-                v.text = format!("Reacted {emoji} to {}", whose_story(author));
+                v.title = tr!("Story", in "over a reply or a reaction to one, in a chat").into();
+                v.text = match whose(author) {
+                    Whose::Mine => tr!("Reacted {emoji} to your story"),
+                    Whose::Theirs(name) => tr!("Reacted {emoji} to a story from {name}"),
+                    Whose::Someones => tr!("Reacted {emoji} to a story"),
+                };
                 v.summary = v.text.clone();
             }
             Special::Unsupported => {
                 v.icon = "ℹ️".into();
-                v.title = "Unsupported message".into();
-                v.text = "This message can't be shown in sigcord yet.".into();
+                v.title = tr!("Unsupported message", in "what sigcord can't show").into();
+                v.text = tr!("This message can't be shown in sigcord yet.").into();
                 v.detail = if n.mine {
-                    "One of your devices sent it with a newer Signal feature. Your phone can show it.".into()
+                    tr!("One of your devices sent it with a newer Signal feature. Your phone can show it.", in "a message sigcord can't show").into()
                 } else {
-                    format!("{} sent it with a newer Signal feature. Signal on your phone can show it.", n.author_name)
+                    tr!("{name} sent it with a newer Signal feature. Signal on your phone can show it.", in "a message sigcord can't show", name = n.author_name)
                 };
-                v.summary = "Unsupported message".into();
+                v.summary = tr!("Unsupported message", in "what sigcord can't show").into();
             }
         }
         v
@@ -406,7 +453,7 @@ mod tests {
         assert_eq!(v.contacts[0].aci.as_deref(), Some("ada"), "Message: the number is Ada's account");
         assert!(card.search_text().contains("Ada Lovelace"));
         let nameless = Special::Contact { cards: vec![ContactCard::default()] }.view(&theirs);
-        assert_eq!((nameless.summary.as_str(), nameless.contacts[0].name.as_str(), nameless.contacts[0].aci.as_deref()), ("👤 Contact", UNKNOWN_CONTACT, None));
+        assert_eq!((nameless.summary.as_str(), nameless.contacts[0].name.as_str(), nameless.contacts[0].aci.as_deref()), ("👤 Contact", UNKNOWN_CONTACT.text(), None));
 
         let paid = Special::Payment { what: PaymentKind::Payment, amount: String::new(), note: "pizza".into() };
         assert_eq!(paid.view(&theirs).title, "Payment received");

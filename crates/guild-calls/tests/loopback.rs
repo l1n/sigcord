@@ -571,7 +571,7 @@ async fn call_links() {
     ada.shutdown();
     let (url, heard) = fake_server("200 OK", "{}");
     let calls = Calls::start(ada.clone(), CallOptions { sfu_url: url, ..opts() }).unwrap();
-    assert_eq!(calls.create_call_link("").await.unwrap_err(), guild_core::calls::words::LINK_NOT_KEPT);
+    assert_eq!(calls.create_call_link("").await.unwrap_err(), guild_core::calls::words::LINK_NOT_KEPT.text());
     assert!(heard.try_recv().is_err(), "the call server wasn't asked");
     let _ = std::fs::remove_dir_all(&dir);
 }

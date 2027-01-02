@@ -6,10 +6,10 @@ use super::*;
 use gpui_kit::component::input::{Input, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::button::*;
 use gpui_kit::component::WindowExt as _;
-use guild_core::lang::sentence;
 use guild_core::modal::ModalField;
 use guild_core::views::ModalView;
 use std::collections::BTreeMap;
+use guild_core::chat_pages::bots;
 
 /// A box's longest answer when the bot sets none: core's, which it checks.
 const MAX_VALUE: u32 = guild_core::modal::MAX_VALUE as u32;
@@ -88,14 +88,12 @@ impl BotForm {
             let r = h.await;
             let _ = this.update_in(cx, |f, window, cx| {
                 f.sending = false;
-                match r {
-                    Ok(Ok(())) => {
+                match crate::outcome::of(r) {
+                    Ok(()) => {
                         f.answered = true;
                         window.close_dialog(cx);
                     }
-                    Ok(Err(guild_core::ClientError::Invalid(why))) => f.error = Some(sentence(&why)),
-                    Ok(Err(e)) => f.error = Some(sentence(&e.to_string())),
-                    Err(e) => f.error = Some(sentence(&e.to_string())),
+                    Err(why) => f.error = Some(why),
                 }
                 cx.notify()
             });
@@ -146,10 +144,7 @@ impl Render for BotForm {
                 .rounded(px(6.))
                 .bg(t::sidebar())
                 .child(div().pt(px(2.)).child(tw::icon("shield-alert", px(16.)).text_color(t::warning())))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text()).words(format!(
-                    "From {}, a bot in {}. Never give a form your Signal PIN or a password.",
-                    self.view.bot_name, self.view.server_name
-                ))),
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text()).words(bots::form_from(&self.view.bot_name, &self.view.server_name))),
         );
         for (i, (f, b)) in self.view.fields.iter().zip(&self.fields).enumerate() {
             let len = b.text(cx).chars().count();
@@ -242,14 +237,14 @@ impl GuildApp {
                     .justify_end()
                     .gap_2()
                     .pt_3()
-                    .child(Button::new("form-cancel").ghost().label("Cancel").on_click(move |_, w, cx| {
+                    .child(Button::new("form-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(move |_, w, cx| {
                         // Put away now; the dialog closing would too.
                         f2.update(cx, |f, _| f.answered = true);
                         let (c, id, rt) = { let f = f2.read(cx); (f.client.clone(), f.view.id.clone(), f.rt.clone()) };
                         rt.spawn(async move { c.submit_modal(&id, None).await });
                         w.close_dialog(cx)
                     }))
-                    .child(submit.on(Button::new("form-submit").primary().label(if sending { "Sending…" } else { "Submit" }), cx)),
+                    .child(submit.on(Button::new("form-submit").primary().label(if sending { bots::WORDS.sending } else { bots::WORDS.submit }.text()), cx)),
             )
         });
         form

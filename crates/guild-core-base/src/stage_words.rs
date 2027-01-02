@@ -9,42 +9,43 @@
 //! call" or "Join call" on the computer and "Join call · 3" or "Open call"
 //! on the phone, with tips of their own. Discord's words and casing.
 
+use crate::lang::{self, Word};
+use crate::{tr, word};
 use serde::Serialize;
 
-pub const END_STAGE: &str = "End Stage";
-pub const MOVE_TO_AUDIENCE: &str = "Move to Audience";
-pub const INVITE_TO_SPEAK: &str = "Invite to Speak";
+pub const END_STAGE: Word = word!("End Stage", in "a button: it's over for everyone");
+pub const MOVE_TO_AUDIENCE: Word = word!("Move to Audience", in "a button: somebody down from the stage");
+pub const INVITE_TO_SPEAK: Word = word!("Invite to Speak", in "a button: somebody in a stage's audience");
 /// A moderator in the audience, bringing themselves up.
-pub const MOVE_TO_STAGE: &str = "Move to Stage";
+pub const MOVE_TO_STAGE: Word = word!("Move to Stage", in "a button: yourself, up from the audience");
 /// A listener asking to speak: Discord's stage button (its hand, up).
-pub const RAISE_HAND: &str = "Request to Speak";
-pub const LOWER_HAND: &str = "Lower Hand";
+pub const RAISE_HAND: Word = word!("Request to Speak", in "a button, in a stage's audience");
+pub const LOWER_HAND: Word = word!("Lower Hand", in "a button: you don't want to speak any more");
 /// The listener's mic, which only speakers have: the computer's tip on it,
 /// the phone's line under the stage's title.
-pub const AUDIENCE_NOTE: &str = "Only speakers can talk. Raise your hand to ask.";
+pub const AUDIENCE_NOTE: Word = word!("Only speakers can talk. Raise your hand to ask.", in "in a stage's audience");
 /// Leaving a stage, as Discord's button says.
-pub const LEAVE: &str = "Leave Quietly";
-pub const OPTIONS: &str = "Stage Options";
+pub const LEAVE: Word = word!("Leave Quietly", in "a button: a stage, without anybody hearing of it");
+pub const OPTIONS: Word = word!("Stage Options", in "a button: opens a menu");
 
 /// "SPEAKERS — 2".
 pub fn speakers_heading(n: usize) -> String {
-    format!("SPEAKERS — {n}")
+    lang::headed(tr!("SPEAKERS", in "a heading: who's on a stage"), n)
 }
 
 /// "AUDIENCE — 5", and how many hands are up ("AUDIENCE — 5 · 2 ✋").
 pub fn audience_heading(n: usize, hands: usize) -> String {
-    match hands {
-        0 => format!("AUDIENCE — {n}"),
-        h => format!("AUDIENCE — {n} · {h} ✋"),
-    }
+    let audience = lang::headed(tr!("AUDIENCE", in "a heading: who listens to a stage"), n);
+    // Not translated: a number and a hand.
+    lang::facts([audience, if hands == 0 { String::new() } else { format!("{hands} ✋") }])
 }
 
 /// An empty stage, for a moderator (who can bring someone up) or not.
 pub fn empty_stage(moderator: bool) -> &'static str {
     if moderator {
-        "Nobody's on stage. Invite someone up from the audience."
+        tr!("Nobody's on stage. Invite someone up from the audience.")
     } else {
-        "Nobody's on stage yet."
+        tr!("Nobody's on stage yet.")
     }
 }
 
@@ -52,18 +53,18 @@ pub fn empty_stage(moderator: bool) -> &'static str {
 /// raised", "In the audience".
 pub fn person_line(speaking: bool, hand: bool) -> &'static str {
     match (speaking, hand) {
-        (true, _) => "Speaker",
-        (false, true) => "Hand raised",
-        _ => "In the audience",
+        (true, _) => tr!("Speaker", in "where somebody is in a stage: one who speaks"),
+        (false, true) => tr!("Hand raised", in "where somebody is in a stage: in the audience, and asks to speak"),
+        _ => tr!("In the audience", in "where somebody is in a stage"),
     }
 }
 
 /// A moderator's choice for someone on a stage (`me`: ourselves).
 pub fn move_label(speaking: bool, me: bool) -> &'static str {
     match (speaking, me) {
-        (true, _) => MOVE_TO_AUDIENCE,
-        (false, true) => MOVE_TO_STAGE,
-        (false, false) => INVITE_TO_SPEAK,
+        (true, _) => MOVE_TO_AUDIENCE.text(),
+        (false, true) => MOVE_TO_STAGE.text(),
+        (false, false) => INVITE_TO_SPEAK.text(),
     }
 }
 
@@ -80,7 +81,7 @@ pub struct Words {
 }
 
 pub fn words() -> Words {
-    Words { end_stage: END_STAGE, raise_hand: RAISE_HAND, lower_hand: LOWER_HAND, audience_note: AUDIENCE_NOTE, leave: LEAVE, options: OPTIONS }
+    Words { end_stage: END_STAGE.text(), raise_hand: RAISE_HAND.text(), lower_hand: LOWER_HAND.text(), audience_note: AUDIENCE_NOTE.text(), leave: LEAVE.text(), options: OPTIONS.text() }
 }
 
 /// A stage's headings and what an empty one says, together (`sg_pure`'s
@@ -127,20 +128,20 @@ pub struct CallButton {
 pub fn call_button(kind: &str, name: &str, here: bool, people: usize, busy: bool) -> CallButton {
     let call = matches!(kind, "voice" | "stage");
     let label = match (here, kind) {
-        (true, _) => "Open Call".to_string(),
-        (false, "voice") => "Join Voice".into(),
-        (false, "stage") => "Join Stage".into(),
-        (false, _) if people > 0 => format!("Join Call · {people}"),
-        _ => "Start Call".into(),
+        (true, _) => tr!("Open Call", in "a button: shows the call you're in").to_string(),
+        (false, "voice") => tr!("Join Voice", in "a button: a voice channel's call").into(),
+        (false, "stage") => tr!("Join Stage", in "a button").into(),
+        (false, _) if people > 0 => lang::facts([tr!("Join Call", in "a button, and after it how many are in the call").to_string(), people.to_string()]),
+        _ => tr!("Start Call", in "a button: a group's call, which nobody is in yet").into(),
     };
     let tip = if here {
-        "You're in this call".to_string()
+        tr!("You're in this call").to_string()
     } else if busy {
-        "You're in a call".to_string()
+        tr!("You're in a call", in "another than this chat's: why its button does nothing").to_string()
     } else if people > 0 || call {
-        format!("Join the call in {name}")
+        tr!("Join the call in {name}", in "a chat or a channel, by its name")
     } else {
-        format!("Start a call in {name}")
+        tr!("Start a call in {name}", in "a chat or a channel, by its name")
     };
     let action = if here {
         "open"

@@ -14,6 +14,7 @@ import 'plain_group.dart' show showAddPeople;
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart' show openThread;
+import 'pure.dart';
 
 /// The newest of [shown] (oldest first), for run_command's `seen`: what a
 /// typed shortcut acts on. Read as Send is pressed, before anything waits.
@@ -94,6 +95,6 @@ class BuiltinBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         decoration: BoxDecoration(color: Palette.divider, borderRadius: BorderRadius.circular(3)),
-        child: Text('BUILT-IN', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Palette.muted)),
+        child: Text(Pure.chat('bots', 'built_in'), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Palette.muted)),
       );
 }

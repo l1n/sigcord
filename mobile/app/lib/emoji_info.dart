@@ -12,13 +12,14 @@ import 'messages.dart' show PackImage;
 import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'pure.dart';
 
 /// Where a custom emoji ([seg]: pack_id, sticker_id) is from: this server's
 /// name when it's one of its emoji, else null.
 String? emojiServer(GuildStore store, Json seg) {
   final ours = store.emoji.any((e) => e['pack_id'] == seg['pack_id'] && e['sticker_id'] == seg['sticker_id']);
   if (!ours) return null;
-  return store.servers.where((s) => s['id'] == store.serverId).firstOrNull?['name'] as String? ?? 'this server';
+  return store.servers.where((s) => s['id'] == store.serverId).firstOrNull?['name'] as String? ?? '';
 }
 
 /// A custom emoji in a message ([seg]: a "custom" segment).
@@ -32,8 +33,8 @@ Future<void> showEmojiInfo(BuildContext context, GuildStore store, Json seg) {
     picture: PackImage.segment(store, seg, 96),
     title: ':$name:',
     lines: [
-      server == null ? 'A custom emoji from another server' : 'A custom emoji from $server',
-      if (animated) 'Animated',
+      Pure.chatLine('custom_emoji', {'server': server}),
+      if (animated) Pure.chat('emoji', 'animated'),
     ],
     // Developer Mode's ids (copy_ids.dart).
     footer: CopyTiles(

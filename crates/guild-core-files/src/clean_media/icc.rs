@@ -5,6 +5,8 @@
 //! the serial number and the day in its name and in a list of its own. The
 //! colours stay to the byte; what says whose they are is blanked, in the
 //! same length, so it goes back into any file where the old one was.
+//!
+//! Not translated: profiles' own names.
 
 use super::be32;
 

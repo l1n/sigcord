@@ -50,6 +50,8 @@ tracing-core = "0.1"
 guild-core-all = { package = "guild-core", path = "../../../crates/guild-core" }
 # The friend map's tiles from the live service, by hand (src/live_map.rs).
 guild-map = { path = "../../../crates/guild-map" }
+# What the bridge uploads, opened with our own download code (src/download.rs).
+guild-signalcli = { path = "../../../crates/guild-signalcli" }
 proptest = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 qrcode = { version = "0.14", default-features = false }

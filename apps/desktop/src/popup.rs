@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The key context of one, which `keys.rs` asks after.
+// Not translated: a name for the program.
 pub const CONTEXT: &str = "Popup";
 
 actions!(popup, [ClosePopup]);
@@ -52,7 +53,7 @@ impl Closes for Stateful<Div> {
     fn over(self) -> Self {
         // Its stops are together, whatever's drawn between them. And a press
         // is its own, not what's under it too.
-        self.occlude().role(Role::Group).aria_label("Menu").key_context(CONTEXT).tab_group().child(Start { of: "popup-start".into(), stays: true })
+        self.occlude().role(Role::Group).aria_label(guild_core::tr!("Menu", in "what a screen reader calls a menu or a panel that opened")).key_context(CONTEXT).tab_group().child(Start { of: "popup-start".into(), stays: true })
     }
 }
 

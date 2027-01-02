@@ -6,6 +6,7 @@ use super::*;
 use guild_core::LinkPreview;
 use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
+use guild_core::chat_pages::bots::{self, WORDS as W};
 
 const EMBED_IMAGE_MAX: (f32, f32) = (400., 225.);
 
@@ -31,7 +32,7 @@ impl GuildApp {
                         .child(img(image).w(px(w)).h(px(h)))
                         // The picture opens in the viewer, with Open link
                         // there, as Discord's embeds do (viewer.rs).
-                        .says(guild_core::spoken::words().show_picture)
+                        .says(guild_core::spoken::words().show_picture.text())
                         .on_click(cx.listener(move |this, _, window, cx| this.view_preview(att.clone(), url.clone(), window, cx)))
                         .into_any_element()
                 }
@@ -111,9 +112,9 @@ impl GuildApp {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("Link code"))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(W.link_code.text()))
                         .child(div().text_sm().text_color(t::muted()).child(
-                            "On your phone open Signal → Settings → Linked devices → Link new device, and scan this. It works for a minute or two after it was sent.",
+                            W.link_code_note.text(),
                         )),
                 )
                 .into_any_element(),
@@ -143,9 +144,9 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&a.name, px(16.))))
-                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("An activity by {} · {}", a.app, a.host), px(14.)))),
+                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&bots::activity(&a.app, &a.host), px(14.)))),
             )
-            .child(Button::new(("activity-join", id)).small().primary().label("Join").tooltip(a.url.clone()).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
+            .child(Button::new(("activity-join", id)).small().primary().label(W.join.text()).tooltip(a.url.clone()).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
             .into_any_element()
     }
 }

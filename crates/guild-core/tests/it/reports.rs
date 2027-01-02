@@ -211,7 +211,7 @@ async fn moderators_act_and_the_others_hear() {
     w.ada.act_on_report_with_reason(&w.sid, &v.id, Action::TimedOut, Some(600), " keeps\nDMing ").await.unwrap();
     until("Bo is timed out", || w.you.manifest(&w.sid).unwrap().members.get(&w.bo.me()).and_then(|m| m.timeout_until).is_some()).await;
     // The reason went with it, as the member menu's does.
-    until("the reason in You's audit log", || w.you.audit_log(w.sid.as_str()).iter().any(|r| r.kind == "member_timeout" && r.reason_label == ": keeps DMing")).await;
+    until("the reason in You's audit log", || w.you.audit_log(w.sid.as_str()).iter().any(|r| r.kind == "member_timeout" && r.line.plain().ends_with(": keeps DMing"))).await;
     until("You hear it", || w.you.open_reports(&w.sid) == 0).await;
 
     // Dismiss.
@@ -240,7 +240,7 @@ async fn a_ban_from_a_report() {
     let id = w.ada.reports(&w.sid)[0].id.clone();
     w.ada.act_on_report_with_reason(&w.sid, &id, Action::Banned, None, "threats").await.unwrap();
     until("Bo is banned", || w.you.manifest(&w.sid).unwrap().bans.contains(&w.bo.me())).await;
-    until("the reason in You's audit log", || w.you.audit_log(w.sid.as_str()).iter().any(|r| r.kind == "member_ban" && r.reason_label == ": threats")).await;
+    until("the reason in You's audit log", || w.you.audit_log(w.sid.as_str()).iter().any(|r| r.kind == "member_ban" && r.line.plain().ends_with(": threats"))).await;
     until("You hear it", || w.you.reports(&w.sid).first().is_some_and(|v| v.status.as_deref().is_some_and(|s| s.starts_with("Banned by")))).await;
     // Only moderators act.
     assert!(w.cy.act_on_report(&w.sid, &id, Action::Dismissed, None).await.is_err());

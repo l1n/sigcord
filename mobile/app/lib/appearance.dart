@@ -92,6 +92,7 @@ class Appearance with WidgetsBindingObserver {
 Future<void> showAppearanceSettings(BuildContext context) => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       builder: (_) => const SafeArea(child: SingleChildScrollView(child: AppearancePicker())),
     );
 

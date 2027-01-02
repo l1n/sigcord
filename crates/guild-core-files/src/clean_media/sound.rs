@@ -2,6 +2,8 @@
 //! more after), FLAC, Ogg (Opus, Vorbis) and Apple's CAF. A song keeps its
 //! names and cover ([`super::song`]); a recording's title, dates, places
 //! and the recorder's name go, and the sound goes as it is.
+//!
+//! Not translated: what files have in them.
 
 use super::boxes::Edits;
 use super::riff::le32;

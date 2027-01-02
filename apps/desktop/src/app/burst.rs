@@ -2,6 +2,7 @@
 //! reaction picker, the glowing pill, and a short burst when one lands.
 
 use super::*;
+use guild_core::chat_pages::message::WORDS as W;
 
 /// The system's Reduce Motion, read once: macOS's (Accessibility →
 /// Display), GNOME's Animations off on Linux, Windows' Animation effects
@@ -122,8 +123,8 @@ impl GuildApp {
             .when(on, |d| d.bg(ring()))
             .when(!on, |d| d.hover(|s| s.bg(t::hover_strong())))
             .child(tw::emoji("✨", px(16.)))
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if on { t::text_strong() } else { t::muted() }).child("Super"))
-            .says_tip(if on { "Super reaction: on. Pick an emoji to send one." } else { "Super reaction" })
+            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if on { t::text_strong() } else { t::muted() }).child(W.super_short.text()))
+            .says_tip(if on { W.super_on } else { W.super_reaction }.text())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.super_mode = !this.super_mode;
                 cx.notify();

@@ -15,7 +15,7 @@ use super::*;
 use crate::clean_media::Trouble;
 use crate::engine::StoredMessage;
 use crate::photo_quality::Quality;
-use crate::outbox::{image_size, files_size, remove_files, Halt, NewPost, Pending, Report, Saved, SendProgress, SendStage, SendingView, Was, FILE_GONE, NO_THREAD};
+use crate::outbox::{image_size, files_size, remove_files, Halt, NewPost, Pending, Report, Saved, SendProgress, SendStage, SendingView, Was, FILE_GONE, no_thread, no_thread_nor_deleted};
 use std::time::Instant;
 
 /// Progress goes to the apps at most this often (stages at once).
@@ -85,9 +85,10 @@ impl Client {
     fn post_tags_ok(&self, group: &GroupId, tags: &[String]) -> CResult<()> {
         let e = self.inner.engine.lock().unwrap();
         let (_, ch) = e.locate(group).ok_or(ClientError::NoServer)?;
+        // Not translated: a caller's mistake.
         let ch = ch.ok_or_else(|| ClientError::Invalid("threads are for server channels".into()))?;
         if !tags.iter().all(|t| ch.tags.contains(t)) {
-            return Err(ClientError::Invalid("a post's tags come from its forum".into()));
+            return Err(ClientError::Invalid(word!("a post's tags come from its forum").into()));
         }
         Ok(())
     }
@@ -119,6 +120,7 @@ impl Client {
             }
             // Any change may be its end; look again.
             if let Err(broadcast::error::RecvError::Closed) = changes.recv().await {
+                // Not translated: said as the app closes.
                 return Err(ClientError::Invalid("the client has stopped".into()));
             }
         }
@@ -256,7 +258,7 @@ impl Client {
         let p = ob.get(group, sent_at).ok_or_else(not_sending)?;
         match &p.progress {
             Some(pr) if pr.cancel() => Ok(()),
-            Some(_) => Err(ClientError::Invalid("it's already on its way, too late to cancel".into())),
+            Some(_) => Err(ClientError::Invalid(word!("it's already on its way, too late to cancel").into())),
             None => Err(not_sending()),
         }
     }
@@ -282,11 +284,11 @@ impl Client {
             let mut ob = self.inner.outbox.lock().unwrap();
             let p = ob.get(group, sent_at).ok_or_else(not_sending)?;
             if p.progress.is_some() {
-                return Err(ClientError::Invalid("it's still sending".into()));
+                return Err(ClientError::Invalid(word!("it's still sending", in "a message of yours, asked to be sent again").into()));
             }
             if p.view.file_gone {
                 // Gone, or damaged: what it said.
-                return Err(ClientError::Invalid(p.view.error.clone().unwrap_or_else(|| FILE_GONE.into())));
+                return Err(ClientError::Invalid(p.view.error.clone().map_or_else(|| FILE_GONE.into(), Into::into)));
             }
             // A text goes to the end of its chat's line.
             let text = !posted && p.msg.attachments.is_empty();
@@ -330,7 +332,7 @@ impl Client {
             if let Some(pr) = under_way {
                 drop(ob);
                 // Its attempt takes it out when it stops.
-                return if pr.cancel() { Ok(()) } else { Err(ClientError::Invalid("it's already on its way: delete it once it's sent".into())) };
+                return if pr.cancel() { Ok(()) } else { Err(ClientError::Invalid(word!("it's already on its way: delete it once it's sent").into())) };
             }
             ob.remove(group, sent_at)
         };
@@ -359,7 +361,7 @@ impl Client {
                 Ok(()) => remove_files(&p.temp),
                 Err(e) => {
                     tracing::warn!("deleting a post without its thread failed: {e}");
-                    p.view.error = Some(format!("{NO_THREAD}, and deleting it failed: {e}"));
+                    p.view.error = Some(no_thread_nor_deleted(&e.user_text(crate::now_ms())));
                     let sending = p.view.clone();
                     c.inner.outbox.lock().unwrap().items.push(p);
                     c.emit(vec![Change::Upload { group: g, sent_at: at, sending }]);
@@ -389,7 +391,7 @@ impl Client {
     pub(super) fn not_yet_sent(&self, r: &MessageRef) -> CResult<()> {
         // A post that went without its thread: everyone has it.
         if r.author == self.me() && self.inner.outbox.lock().unwrap().get(&r.group, r.sent_at).is_some_and(|p| !p.view.posted) {
-            return Err(ClientError::Invalid("that message hasn't been sent yet".into()));
+            return Err(ClientError::Invalid(word!("that message hasn't been sent yet").into()));
         }
         Ok(())
     }
@@ -430,14 +432,14 @@ impl Client {
     pub(super) fn view_once_message(&self, group: &GroupId, path: &str) -> CResult<OutgoingMessage> {
         // The path's own extension: what the backend sends it as.
         if crate::outbox::view_once_ext(path, "", "").is_none() {
-            return Err(ClientError::Invalid("view-once is for photos and videos".into()));
+            return Err(ClientError::Invalid(word!("view-once is for photos and videos").into()));
         }
         self.may_post(group)?;
         Ok(self.with_timer(group, OutgoingMessage { attachments: vec![path.into()], view_once: true, ..Default::default() }))
     }
 
     pub(super) fn saved_gif_path(&self, id: &str) -> CResult<String> {
-        self.with_gifs(|l| l.iter().find(|g| g.id == id).map(|g| g.path.clone())).ok_or_else(|| ClientError::Invalid("no such GIF".into()))
+        self.with_gifs(|l| l.iter().find(|g| g.id == id).map(|g| g.path.clone())).ok_or_else(|| ClientError::Invalid(word!("no such GIF").into()))
     }
 
     /// A searched GIF fetched into a file of its own (removed once it's
@@ -449,6 +451,7 @@ impl Client {
         std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
         let name: String = gif.id.chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
         // (Not by the time: with no data folder, clients share this one.)
+        // Not translated: a file's name.
         let path = dir.join(format!("giphy-{}-{}.gif", if name.is_empty() { "gif" } else { &name }, uuid::Uuid::new_v4().simple()));
         self.vault().write(&path, &bytes).map_err(|e| ClientError::Io(e.to_string()))?;
         match self.file_message(group, &path.to_string_lossy(), "", OutgoingMessage { gif: true, ..Default::default() }) {
@@ -595,8 +598,9 @@ impl Client {
             match self.copy_files(group, sent_at, &progress).await {
                 Ok(()) => {}
                 Err(Halt::Cancelled) => return self.dropped(group, sent_at),
-                Err(Halt::Gone) => return self.failed(group, sent_at, BackendError::Other(FILE_GONE.into()), true),
+                Err(Halt::Gone) => return self.failed(group, sent_at, BackendError::Other(FILE_GONE.text().into()), true),
                 // Left for the next start, which finds it in the store.
+                // Not translated: said as the app closes.
                 Err(Halt::Stopped) => return Err(ClientError::Invalid("the client has stopped".into())),
             }
         }
@@ -606,7 +610,7 @@ impl Client {
         let ready = match self.ready_files(&msg.attachments, msg.photos, &progress).await {
             Ok(r) => r,
             Err(Trouble::Stopped) => return self.dropped(group, sent_at),
-            Err(Trouble::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return self.failed(group, sent_at, BackendError::Other(FILE_GONE.into()), true),
+            Err(Trouble::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return self.failed(group, sent_at, BackendError::Other(FILE_GONE.text().into()), true),
             // Only deleting is left to do about one that never can.
             Err(e) => return self.failed(group, sent_at, BackendError::Other(e.to_string()), matches!(e, Trouble::Damaged | Trouble::Raw)),
         };
@@ -694,7 +698,7 @@ impl Client {
     async fn finish_post(&self, group: &GroupId, sent_at: u64, at: u64, post: &NewPost) -> CResult<u64> {
         if let Err(e) = self.post_thread(group, at, post).await {
             tracing::warn!("a post went, but its thread couldn't be made: {e}");
-            let why = format!("{NO_THREAD}: {e}");
+            let why = no_thread(&e.user_text(crate::now_ms()));
             let view = self.inner.outbox.lock().unwrap().get_mut(group, sent_at).map(|p| {
                 p.progress = None;
                 p.view = SendingView { stage: SendStage::Failed, total: p.view.total, done: p.view.total, error: Some(why.clone()), posted: true, ..Default::default() };
@@ -704,7 +708,7 @@ impl Client {
             if let Some(sending) = view {
                 self.emit(vec![Change::Upload { group: *group, sent_at, sending }, Change::Messages { group: *group }]);
             }
-            return Err(ClientError::Invalid(why));
+            return Err(ClientError::Invalid(why.into()));
         }
         if let Some(p) = self.inner.outbox.lock().unwrap().remove(group, sent_at) {
             remove_files(&p.temp);
@@ -753,7 +757,7 @@ impl Client {
             self.emit(vec![Change::Upload { group: *group, sent_at, sending }, Change::Messages { group: *group }]);
         }
         if alone {
-            self.tell_not_sent(group, crate::scheduled::FAILED);
+            self.tell_not_sent(group, crate::scheduled::FAILED.text());
         }
         Err(err)
     }
@@ -827,6 +831,7 @@ impl Client {
             if s.manifest.threads.contains_key(&post.id) {
                 return Ok(());
             }
+            // Not translated: a caller's mistake.
             let ch = ch.ok_or_else(|| ClientError::Invalid("threads are for server channels".into()))?;
             post.tags.iter().filter(|t| ch.tags.contains(t)).cloned().collect()
         };
@@ -979,9 +984,9 @@ impl Client {
         let e = self.inner.engine.lock().unwrap();
         let (g, root) = e.thread_place(server, id).ok_or_else(|| {
             if self.inner.outbox.lock().unwrap().post(id).is_some() {
-                ClientError::Invalid("the post hasn't been sent yet: replies open once it has".into())
+                ClientError::Invalid(word!("the post hasn't been sent yet: replies open once it has").into())
             } else {
-                ClientError::Invalid("no such thread".into())
+                ClientError::Invalid(word!("no such thread").into())
             }
         })?;
         let target = match reply_to {
@@ -1056,7 +1061,7 @@ impl Client {
             self.inner.outbox.lock().unwrap().restore(saved);
             for (g, at) in alone {
                 self.save_send(&g, at);
-                self.tell_not_sent(&g, crate::scheduled::MAYBE);
+                self.tell_not_sent(&g, crate::scheduled::MAYBE.text());
             }
         }
     }
@@ -1155,7 +1160,7 @@ impl Client {
 }
 
 fn not_sending() -> ClientError {
-    ClientError::Invalid("that message isn't sending".into())
+    ClientError::Invalid(word!("that message isn't sending").into())
 }
 
 /// A message on its way out as the engine stores ours.

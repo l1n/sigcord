@@ -143,7 +143,7 @@ fn caches_on_disk_under_a_cap() {
 
 /// A tile recorded for a test only (tests/fixtures/README.md).
 fn recorded(name: &str) -> mvt::Tile {
-    mvt::decode(&std::fs::read(format!("{}/tests/fixtures/{name}.pbf.gz", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()
+    mvt::decode(&std::fs::read(format!("{}/tests/fixtures/{name}.pbf.gz", std::env::var("CARGO_MANIFEST_DIR").unwrap())).unwrap()).unwrap()
 }
 
 const BORDER: u32 = 0xA99C92FF;

@@ -13,8 +13,13 @@
 //! the folder stays: only the files its package listed move, since the
 //! person's own may be in it ([`Swap::Entries`]). Nothing here runs
 //! unless the app is inside a .app bundle or a packaged folder.
+//!
+//! Not translated: what's wrong with an update that was fetched, and with
+//! going back, is for the log. What the card says is [`InstallError`]'s.
 
 use super::Build;
+use guild_core::lang::{Why, Word};
+use guild_core::{tr, word};
 pub use crate::installed::{read_info, relaunch_after_exit, BundleInfo};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -144,12 +149,22 @@ impl Swap {
     }
 }
 
+/// An app that isn't in one, so there's nowhere to swap it.
+pub(super) const NO_FOLDER: Word = word!("the app has no folder", in "why an update didn't install");
+
 /// Why an install didn't happen.
 #[derive(Debug, PartialEq, Eq)]
 pub enum InstallError {
     /// The bundle's folder can't be written: show the zip instead.
     NotWritable(PathBuf),
-    Failed(String),
+    Failed(Why),
+}
+
+impl InstallError {
+    /// It failed: in words for the card, and in English for the log.
+    pub fn failed(words: impl Fn() -> String) -> Self {
+        InstallError::Failed(Why::said(words))
+    }
 }
 
 /// Put `staged` (an unpacked, checked app) in place of `bundle`, keeping
@@ -166,7 +181,7 @@ pub fn install_with(staged: &Path, bundle: &Path, rename: &mut dyn FnMut(&Path, 
 
 /// [`install_with`], swapping as `how` says.
 pub fn install_as(how: Swap, staged: &Path, bundle: &Path, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<(), InstallError> {
-    let dir = bundle.parent().ok_or_else(|| InstallError::Failed("the app has no folder".into()))?;
+    let dir = bundle.parent().ok_or_else(|| InstallError::Failed(NO_FOLDER.into()))?;
     if translocated(bundle) || !writable(dir) {
         return Err(InstallError::NotWritable(dir.to_path_buf()));
     }
@@ -177,7 +192,7 @@ pub fn install_as(how: Swap, staged: &Path, bundle: &Path, rename: &mut dyn FnMu
     let backup = backup_of(bundle);
     for p in [&incoming, &backup] {
         if std::fs::symlink_metadata(p).is_ok() {
-            std::fs::remove_dir_all(p).map_err(|e| InstallError::Failed(format!("{}: {e}", p.display())))?;
+            std::fs::remove_dir_all(p).map_err(|e| InstallError::Failed(format!("{}: {e}", p.display()).into()))?;
         }
     }
     // Next to the old app first, so the swap is two renames on one volume.
@@ -185,7 +200,7 @@ pub fn install_as(how: Swap, staged: &Path, bundle: &Path, rename: &mut dyn FnMu
         let copied = Command::new("/usr/bin/ditto").arg(staged).arg(&incoming).stderr(Stdio::null()).status();
         if !copied.is_ok_and(|s| s.success()) {
             let _ = std::fs::remove_dir_all(&incoming);
-            return Err(InstallError::Failed(format!("couldn't copy the update to {}", dir.display())));
+            return Err(InstallError::failed(|| tr!("couldn't copy the update to {folder}", in "why an update didn't install", folder = dir.display())));
         }
     }
     // On failure the update goes back where it was, for another try.
@@ -198,16 +213,16 @@ pub fn install_as(how: Swap, staged: &Path, bundle: &Path, rename: &mut dyn FnMu
         unstage();
         return Err(match e.kind() {
             std::io::ErrorKind::PermissionDenied => InstallError::NotWritable(dir.to_path_buf()),
-            _ => InstallError::Failed(format!("couldn't move the old app aside: {e}")),
+            _ => InstallError::failed(|| tr!("couldn't move the old app aside: {why}", in "why an update didn't install", why = e)),
         });
     }
     if let Err(e) = rename(&incoming, bundle) {
         // Put the old one back, as if nothing happened.
         let back = rename(&backup, bundle);
         unstage();
-        return Err(InstallError::Failed(match back {
-            Ok(()) => format!("couldn't move the new app into place: {e}"),
-            Err(e2) => format!("couldn't move the new app into place ({e}), nor the old one back ({e2}): it's at {}", backup.display()),
+        return Err(InstallError::failed(|| match &back {
+            Ok(()) => tr!("couldn't move the new app into place: {why}", in "why an update didn't install", why = e),
+            Err(e2) => tr!("couldn't move the new app into place ({why}), nor the old one back ({why2}): it's at {place}", in "why an update didn't install", why = e, why2 = e2, place = backup.display()),
         }));
     }
     // Launch Services should know the new copy now, not whenever it looks.

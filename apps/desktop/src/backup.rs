@@ -13,14 +13,15 @@ use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::at_rest::Vault;
+use guild_core::backup_words::WORDS as W;
+use guild_core::button_words::DONE;
+use guild_core::lang::capitals;
 use guild_core::{Aci, Client};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-/// The one thing to say about the key.
-pub const KEY_WARNING: &str = "This key is the only way to open the backup. It isn't stored anywhere.";
-
 /// "sigcord-2026-12-14.sgbackup".
+// Not translated: a file's name.
 pub fn default_name(date: &str) -> String {
     format!("sigcord-{date}.sgbackup")
 }
@@ -83,13 +84,12 @@ pub fn start(app: Entity<GuildApp>, path: PathBuf, window: &mut Window, cx: &mut
         .spawn(cx, async move |cx| {
             let r = h.await;
             let _ = v.update(cx, |v, cx| {
-                v.step = match r {
-                    Ok(Ok(key)) => {
+                v.step = match crate::outcome::of(r) {
+                    Ok(key) => {
                         crate::dialogs::saved(&path);
                         Step::Key { key, path, copied: false }
                     }
-                    Ok(Err(e)) => Step::Failed(format!("Couldn't write the backup: {e}")),
-                    Err(e) => Step::Failed(format!("Couldn't write the backup: {e}")),
+                    Err(why) => Step::Failed(guild_core::tr!("Couldn't write the backup: {why}")),
                 };
                 cx.notify()
             });
@@ -97,9 +97,14 @@ pub fn start(app: Entity<GuildApp>, path: PathBuf, window: &mut Window, cx: &mut
         .detach();
     let v = view.clone();
     window.open_dialog(cx, move |d, _, cx| {
-        let done = !matches!(v.read(cx).step, Step::Working);
-        d.title("Encrypted Backup").w(px(520.)).child(v.clone()).footer(
-            div().flex().justify_end().pt_3().child(Button::new("backup-done").primary().label("Done").disabled(!done).on_click(|_, w, cx| w.close_dialog(cx))),
+        let (done, label) = match v.read(cx).step {
+            Step::Working => (false, DONE),
+            Step::Failed(_) => (true, DONE),
+            // Closing it takes the key away for good.
+            Step::Key { .. } => (true, W.key_saved),
+        };
+        d.title(guild_core::tr!("Encrypted Backup", in "a window's title: a backup is being made")).w(px(520.)).child(v.clone()).footer(
+            div().flex().justify_end().pt_3().child(Button::new("backup-done").primary().label(label.text()).disabled(!done).on_click(|_, w, cx| w.close_dialog(cx))),
         )
     });
     view
@@ -117,7 +122,7 @@ fn key_grid(key: &str) -> Div {
 impl Render for BackupView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.step {
-            Step::Working => div().py_4().flex().items_center().gap_2().text_color(t::muted()).child(tw::icon("loader", px(16.))).words("Encrypting your servers and messages…").into_any_element(),
+            Step::Working => div().py_4().flex().items_center().gap_2().text_color(t::muted()).child(tw::icon("loader", px(16.))).words(W.making.text()).into_any_element(),
             Step::Failed(e) => div().py_2().text_color(t::danger()).words(e.clone()).into_any_element(),
             Step::Key { key, path, copied } => {
                 let (k, copied) = (key.clone(), *copied);
@@ -133,9 +138,9 @@ impl Render for BackupView {
                             .text_sm()
                             .text_color(t::text())
                             .child(tw::icon("circle-check", px(16.)).text_color(t::green()))
-                            .child(div().min_w(px(0.)).words(format!("Saved to {}", path.display()))),
+                            .child(div().min_w(px(0.)).words(guild_core::tr!("Saved to {file}", in "a backup", file = path.display()))),
                     )
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("RECOVERY KEY"))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(capitals(W.key.text())))
                     .child(key_grid(key))
                     .child(
                         div()
@@ -150,11 +155,9 @@ impl Render for BackupView {
                             .text_sm()
                             .text_color(t::text_strong())
                             .child(tw::icon("triangle-alert", px(16.)).text_color(t::warning()))
-                            .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_0p5().child(div().font_weight(FontWeight::SEMIBOLD).child(KEY_WARNING)).child(
-                                div().text_xs().text_color(t::muted()).words("Write it down or keep it in a password manager. Without it nobody, including you, can open this backup."),
-                            )),
+                            .child(div().flex_1().min_w(px(0.)).words(W.key_warning.text())),
                     )
-                    .child(div().flex().child(Button::new("backup-copy").label(if copied { "Copied" } else { "Copy Key" }).on_click(cx.listener(move |v, _, _, cx| {
+                    .child(div().flex().child(Button::new("backup-copy").label(if copied { crate::copied::COPIED } else { W.copy_key }.text()).on_click(cx.listener(move |v, _, _, cx| {
                         crate::copied::copy(k.clone(), crate::copied::What::RecoveryKey, cx);
                         if let Step::Key { copied, .. } = &mut v.step {
                             *copied = true;
@@ -172,7 +175,7 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("BACKUPS"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(capitals(guild_core::tr!("Backups", in "a heading in Settings"))))
         .child(
             div()
                 .pt_1()
@@ -187,12 +190,10 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).words("Encrypted backup"))
-                        .child(div().text_sm().text_color(t::muted()).child(
-                            "Your servers, messages and settings on this computer, in one encrypted file. Restore it when you link a new install. Your Signal chats and contacts come back from your phone.",
-                        )),
+                        .child(div().text_color(t::text_strong()).words(guild_core::tr!("Encrypted backup")))
+                        .child(div().text_sm().text_color(t::muted()).words(W.about.text())),
                 )
-                .child(div().flex_none().child(Button::new("backup-create").label("Create backup…").on_click({
+                .child(div().flex_none().child(Button::new("backup-create").label(guild_core::tr!("Create backup…", in "a button: asks where to save it")).on_click({
                     let app = app.clone();
                     move |_, w, cx| create(app.clone(), w, cx)
                 }))),
@@ -202,7 +203,7 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
 
 // ------------------------------------------------------------- restoring
 
-/// First run, after linking: "Restore from a backup?" Restores into the
+/// First run, after linking: "Restore a backup?" Restores into the
 /// fresh data dir before the client starts there, or skips.
 pub struct RestoreForm {
     me: Aci,
@@ -218,7 +219,7 @@ pub struct RestoreForm {
 
 impl RestoreForm {
     pub fn new(me: Aci, dir: PathBuf, vault: Vault, on_done: Rc<dyn Fn(&mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let key = cx.new(|cx| InputState::new(window, cx).placeholder("Recovery key (13 groups of 4)"));
+        let key = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::tr!("Recovery key (13 groups of 4)", in "in the empty box for a backup's")));
         let sub = cx.subscribe_in(&key, window, |f: &mut Self, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => f.restore(window, cx),
             InputEvent::Change => {
@@ -231,7 +232,7 @@ impl RestoreForm {
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Restore".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(guild_core::tr!("Restore", in "a button of the system's file picker: takes the backup chosen").into()) }, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = rx.await {
                 if let Some(p) = paths.pop() {
@@ -256,7 +257,7 @@ impl RestoreForm {
 
     pub fn restore(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.file.clone() else {
-            self.error = Some("Choose the backup file first.".into());
+            self.error = Some(guild_core::tr!("Choose the backup file first.").into());
             cx.notify();
             return;
         };
@@ -297,10 +298,8 @@ impl Render for RestoreForm {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("Restore from a backup?"))
-            .child(div().text_sm().text_color(t::muted()).child(
-                "If you made an encrypted backup on another install, your servers and messages can come back now. Your Signal chats sync from your phone either way.",
-            ))
+            .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(W.restore_title.text()))
+            .child(div().text_sm().text_color(t::muted()).words(W.about_restoring.text()))
             .child(
                 div()
                     .flex()
@@ -319,19 +318,19 @@ impl Render for RestoreForm {
                             .bg(t::input_bg())
                             .text_sm()
                             .child(tw::icon("file-archive", px(16.)).text_color(t::muted()))
-                            .child(div().min_w(px(0.)).truncate().text_color(if file.is_some() { t::text_strong() } else { t::faint() }).words(file.unwrap_or_else(|| "No file chosen (.sgbackup)".into()))),
+                            .child(div().min_w(px(0.)).truncate().text_color(if file.is_some() { t::text_strong() } else { t::faint() }).words(file.unwrap_or_else(|| guild_core::tr!("No file chosen (.sgbackup)", in "in place of the backup's name").into()))),
                     )
-                    .child(Button::new("restore-pick").label("Choose File…").on_click(cx.listener(|f, _, _, cx| f.pick(cx)))),
+                    .child(Button::new("restore-pick").label(guild_core::tr!("Choose File…", in "a button: a backup")).on_click(cx.listener(|f, _, _, cx| f.pick(cx)))),
             )
-            .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().font_family(crate::theme::MONO).child(Input::new(&self.key).appearance(false)))
+            .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().font_family(crate::theme::MONO).child(crate::copied::field(&self.key, crate::copied::What::RecoveryKey).child(Input::new(&self.key).appearance(false))))
             .children(self.error.clone().map(|e| div().text_sm().text_color(t::danger()).words(e)))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(Button::new("restore-skip").ghost().label("Skip").disabled(self.busy).on_click(cx.listener(|f, _, _, cx| f.skip(cx))))
-                    .child(Button::new("restore-go").primary().label(if self.busy { "Restoring…" } else { "Restore" }).disabled(!ready).on_click(cx.listener(|f, _, w, cx| f.restore(w, cx)))),
+                    .child(Button::new("restore-skip").ghost().label(W.fresh.text()).disabled(self.busy).on_click(cx.listener(|f, _, _, cx| f.skip(cx))))
+                    .child(Button::new("restore-go").primary().label(if self.busy { guild_core::tr!("Restoring…", in "on a button, while the backup is put back") } else { W.restore.text() }).disabled(!ready).on_click(cx.listener(|f, _, w, cx| f.restore(w, cx)))),
             )
     }
 }
@@ -347,6 +346,39 @@ mod tests {
     #[test]
     fn names_backups_by_date() {
         assert_eq!(default_name("2026-12-14"), "sigcord-2026-12-14.sgbackup");
+    }
+
+    /// A key typed or pasted into the form, then copied or cut from it again,
+    /// goes on the clipboard as the key's own Copy puts it there.
+    #[gpui_kit::test]
+    fn a_key_copied_from_the_form_is_a_secret(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::{Copy, Cut, SelectAll};
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::appearance::init(None, cx));
+        let mut form = None;
+        let window = cx.open_window(size(px(600.), px(500.)), |window, cx| {
+            let view = cx.new(|cx| RestoreForm::new(Aci::new("me"), PathBuf::new(), Vault::plain(), Rc::new(|_| {}), window, cx));
+            form = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let form = form.unwrap();
+        let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.update(|window, cx| {
+            let key = form.read(cx).key.clone();
+            key.update(cx, |s, cx| {
+                s.set_value("abcd efgh", window, cx);
+                s.focus(window, cx);
+            });
+        });
+        for cut in [false, true] {
+            cx.run_until_parked();
+            cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("before".into())));
+            cx.dispatch_action(SelectAll);
+            if cut { cx.dispatch_action(Cut) } else { cx.dispatch_action(Copy) }
+            let on = cx.update(|_, cx| cx.read_from_clipboard()).unwrap();
+            assert_eq!((on.text().as_deref(), on.metadata().map(String::as_str)), (Some("abcd efgh"), Some(crate::copied::SECRET_METADATA)), "cut: {cut}");
+            assert_eq!(cx.update(|_, cx| form.read(cx).key.read(cx).value()).is_empty(), cut);
+        }
     }
 
     /// Back up a mock account, then restore it into a fresh dir the way

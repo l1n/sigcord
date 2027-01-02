@@ -1,0 +1,10 @@
+{
+ "about": "How long a member was timed out for, under that line in the audit log.",
+ "core": "guild_core::admin_view::audit_until",
+ "pure": "audit_until",
+ "dart": null,
+ "cases": [
+  {"in": {"until": {"ms": 1765814400000, "offset": 0}, "now": {"ms": 1765810800000, "offset": 0}, "clock24": false}, "out": "Until Today at 4:00 PM"},
+  {"in": {"until": {"ms": 1765854000000, "offset": 0}, "now": {"ms": 1765810800000, "offset": 0}, "clock24": true}, "out": "Until Tomorrow at 03:00"}
+ ]
+}

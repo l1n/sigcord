@@ -85,9 +85,9 @@ impl MapScreen {
     pub(super) fn render_gates(&mut self, cx: &mut Context<Self>) -> Div {
         let v = self.view.gates.clone();
         let mut col = div().debug_selector(|| "map-gates".into()).flex().flex_col().gap_1().child(note(v.intro)).children(v.note.map(|n| note(n).text_color(t::text_strong())));
-        col = col.child(section(v.close_title.to_uppercase())).child(note(v.close_note));
+        col = col.child(heading(v.close_title)).child(note(v.close_note));
         if self.close_pick.is_some() {
-            col = col.child(self.render_ticks(cx)).child(div().flex().child(Button::new("map-close-done").small().primary().label(WORDS.close).on_click(cx.listener(|s, _, _, cx| {
+            col = col.child(self.render_ticks(cx)).child(div().flex().child(Button::new("map-close-done").small().primary().label(WORDS.close.text()).on_click(cx.listener(|s, _, _, cx| {
                 s.close_pick = None;
                 cx.notify();
             }))));
@@ -106,14 +106,14 @@ impl MapScreen {
                 cx.notify();
             })))));
         }
-        col = col.child(section(v.areas_title.to_uppercase())).child(note(v.areas_note));
+        col = col.child(heading(v.areas_title)).child(note(v.areas_note));
         if v.areas.is_empty() {
             col = col.child(note(v.areas_empty));
         }
         for (i, a) in v.areas.into_iter().enumerate() {
             col = col.child(self.render_area(i, a, v.size_label, cx));
         }
-        col.child(section(v.city.label.to_uppercase()))
+        col.child(heading(v.city.label))
             .child(note(v.city_for))
             .child(self.render_choices("map-city".into(), v.city.choices, cx, |s, id, cx| {
                 let c = s.client.clone();

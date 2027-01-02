@@ -130,6 +130,7 @@ pub fn is_control_body(body: &str) -> bool {
     body.starts_with(PREFIX)
 }
 
+// Not translated: for our log.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum DecodeError {
     #[error("not a control message")]
@@ -195,6 +196,7 @@ pub const SNAPSHOT_MAX_JSON: u64 = 512 * 1024 * 1024;
 
 /// Inflate and parse a control event, refusing to expand past `max` bytes
 /// (a deflate bomb can't take the client down).
+// Not translated: for our log.
 pub fn inflate_event(raw: &[u8], max: u64) -> Result<ControlEvent, DecodeError> {
     let mut json = Vec::new();
     DeflateDecoder::new(raw)

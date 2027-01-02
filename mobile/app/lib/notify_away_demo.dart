@@ -7,6 +7,8 @@
 // Club as the app's last run would have left it, which only the system
 // knows of; the phone reads that chat too. See docs/design/notifications.md,
 // Read somewhere else.
+//
+// Not translated: the demo's own chats and messages, and a test's.
 
 import 'package:flutter/widgets.dart';
 

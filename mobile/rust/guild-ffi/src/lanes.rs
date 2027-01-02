@@ -374,6 +374,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
 
 /// The demo on a messaging-only network: Signal's file servers `hang`,
 /// `fail` after a few seconds (as timeouts do), or are `open` again.
+// Not translated: the demo.
 fn block_files(s: &Arc<Session>, mode: &str) -> anyhow::Result<Value> {
     let d = s.demo.lock().unwrap();
     let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo can block its file servers"))?;

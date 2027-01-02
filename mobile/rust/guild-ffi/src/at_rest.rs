@@ -28,6 +28,7 @@ pub(crate) fn status(s: &Session) -> Option<String> {
     words::status(&s.kept.lock().unwrap().as_ref()?.state, Os::here())
 }
 
+// Not translated: the app's own mistake.
 pub(crate) fn press(s: &Session, what: Do) -> anyhow::Result<Value> {
     let o = s.opening.lock().unwrap();
     let o = o.as_ref().ok_or_else(|| anyhow::anyhow!("the account is open"))?;
@@ -95,7 +96,7 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
                 let s = Stopped { trouble: e.into(), ..stopped };
                 show(json!({"screen": words::stopped(&s, Os::here())}));
             } else {
-                show(json!({"busy": "Opening your messages…"}));
+                show(json!({"busy": guild_core::tr!("Opening your messages…")}));
             }
         };
         tracing::info!("the account's files: {:?}", opened.state);
@@ -106,7 +107,7 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
         s.push(json!({"type": "opening"}));
         if let Err(Some(Err(e))) = tell.send(Some(r)).map_err(|e| e.0) {
             // `sg_start` had answered already.
-            s.push(json!({"type": "error", "text": format!("{e:#}")}));
+            s.push(json!({"type": "error", "text": crate::refusal::words(&e)}));
         }
         drop(s);
         // This build works, and so does the key (core::after). With
@@ -132,7 +133,7 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
             // Encrypting under way: show that. Else it's only slow.
             Err(mpsc::RecvTimeoutError::Timeout) if s.opening.lock().unwrap().is_some() => return Ok(()),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("opening the account's files failed; the debug log says why"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!(crate::refusal::no(guild_core::word!("opening the account's files failed; the debug log says why"))),
         }
     }
 }
@@ -145,6 +146,7 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
 /// # Safety
 /// `dir` is a NUL-terminated string.
 #[no_mangle]
+// Not translated: ours, for the log.
 pub unsafe extern "C" fn sg_at_rest_selftest(dir: *const c_char) -> *mut c_char {
     let dir = CStr::from_ptr(dir).to_string_lossy().into_owned();
     let r = std::panic::catch_unwind(|| selftest(&Path::new(&dir).join("sg-at-rest-selftest")));
@@ -157,6 +159,7 @@ pub unsafe extern "C" fn sg_at_rest_selftest(dir: *const c_char) -> *mut c_char 
     crate::into_c(r)
 }
 
+// Not translated: ours, for the log.
 fn selftest(dir: &Path) -> anyhow::Result<String> {
     use guild_core::at_rest::{after_with, open_as, Place, Ran, Start, State, Trouble};
     use guild_core::mock::MockNetwork;

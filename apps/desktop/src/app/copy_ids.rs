@@ -183,10 +183,11 @@ impl GuildApp {
 
 /// User Settings → Advanced: Developer Mode.
 pub fn settings_section(app: Entity<GuildApp>, on: bool) -> Div {
+    let w = guild_core::server_words::people::WORDS;
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ADVANCED"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(w.advanced_heading.text()))
         .child(
             div()
                 .pt_1()
@@ -201,12 +202,10 @@ pub fn settings_section(app: Entity<GuildApp>, on: bool) -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).child("Developer Mode"))
-                        .child(div().text_sm().text_color(t::muted()).child(
-                            "Adds Copy ID items to right-click menus: servers, categories, channels, threads, messages, people, emoji and sticker packs. IDs only go to your clipboard. Only on this computer.",
-                        )),
+                        .child(div().text_color(t::text_strong()).child(w.developer_mode.text()))
+                        .child(div().text_sm().text_color(t::muted()).child(w.developer_note.text())),
                 )
-                .child(div().flex_none().debug_selector(|| "developer-mode".into()).child(Switch::new("developer-mode").accessibility_label("Developer Mode").checked(on).on_click(move |on: &bool, _, cx| {
+                .child(div().flex_none().debug_selector(|| "developer-mode".into()).child(Switch::new("developer-mode").accessibility_label(w.developer_mode.text()).checked(on).on_click(move |on: &bool, _, cx| {
                     let on = *on;
                     app.update(cx, |a, cx| a.set_developer_mode(on, cx));
                 }))),

@@ -242,7 +242,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
     _events = src.events.listen((e) {
       // Bursts, asks and shaken meetings show as themselves (map_play).
       final itself = const {'burst', 'ask'}.contains(e['event']) || e['shaken'] == true;
-      if (e['title'] != null && !itself) say('${e['title']} · ${e['body']}');
+      if (e['title'] != null && !itself) say(Pure.facts([e['title'] as String?, e['body'] as String?]));
       _reload();
     });
     _tick = Timer.periodic(const Duration(seconds: 2), (_) => _reload());
@@ -1112,7 +1112,11 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                               if (line != null) Text(line as String, style: TextStyle(color: Palette.muted, fontSize: 12)),
                           ]),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text(_sharing(p), style: TextStyle(color: Palette.green, fontSize: 12)),
+                      // Longer words wrap, and leave the name its room.
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(ctx).width * 0.4),
+                        child: Text(_sharing(p), textAlign: TextAlign.end, style: TextStyle(color: Palette.green, fontSize: 12)),
+                      ),
                       if (_buzzBeside(ctx, p) case final buzz?) buzz,
                     ]),
                     onTap: () {
@@ -1249,7 +1253,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                                 ? Icons.work_outline
                                 : Icons.place_outlined,
                         color: Palette.muted),
-                    title: Text(p['name'] as String, style: TextStyle(color: Palette.header)),
+                    title: Text(p['said'] as String, style: TextStyle(color: Palette.header)),
                     onTap: () {
                       Navigator.pop(ctx);
                       stage.go((p['lat'] as num).toDouble(), (p['lon'] as num).toDouble());
@@ -1258,7 +1262,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                       TextButton(
                         onPressed: () {
                           Navigator.pop(ctx);
-                          trip({'kind': 'place', 'name': p['name'], 'lat': p['lat'], 'lon': p['lon']}, p['name'] as String, {});
+                          trip({'kind': 'place', 'name': p['name'], 'lat': p['lat'], 'lon': p['lon']}, p['said'] as String, {});
                         },
                         child: const Text('On my way'),
                       ),

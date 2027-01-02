@@ -10,12 +10,15 @@
 //! * [`LinkSession::start`], [`LinkSession::url`], [`LinkSession::finish`]
 //! * [`SignalCliBackend::call`], [`SignalCliBackend::envelopes`]: signal-cli
 //!   as is, for guild-admind's dev bot (its `devbot` module)
+//! * [`uploads`]: files on Signal's servers without a message, for the
+//!   bridge's copied history
 
 use anyhow::{anyhow, bail, Context};
 use async_trait::async_trait;
 use base64::Engine as _;
 use guild_core_signal::backend::*;
 use guild_core_signal::ids::*;
+use guild_core_signal::outbox::files_size;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -29,6 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub mod parse;
 mod revisions;
+pub mod uploads;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -46,6 +50,12 @@ pub struct SignalCliOptions {
     pub account: Option<String>,
     /// Per-request timeout.
     pub timeout: Duration,
+    /// Give 1:1 messages too (their words), as messages of `dm_group`. Off
+    /// at first: a daemon has no business keeping what people write to it.
+    pub direct: bool,
+    /// How long Signal is thought to take to give one file's place back, to
+    /// begin with (`uploads/room.rs`).
+    pub files_each: Duration,
 }
 
 impl Default for SignalCliOptions {
@@ -56,6 +66,8 @@ impl Default for SignalCliOptions {
             config_dir: None,
             account: None,
             timeout: Duration::from_secs(90),
+            direct: false,
+            files_each: uploads::EACH,
         }
     }
 }
@@ -168,8 +180,30 @@ impl Rpc {
     }
 }
 
+/// How long a message with so many bytes of files has to go: at 100 KB a
+/// second, a slow line. One that's given up on may still arrive.
+fn time_to_send(answer: Duration, files: u64) -> Duration {
+    answer + Duration::from_secs(files / 100_000)
+}
+
+/// The most bytes of words in a message itself (signal-cli's
+/// `ServiceConfig.MAX_MESSAGE_SIZE_BYTES`).
+pub const LONGEST: usize = 2000;
+
 fn map_error(msg: &str) -> BackendError {
     let l = msg.to_lowercase();
+    // signal-cli uploads a message's files, and words too long for one,
+    // before it sends any of it (AttachmentHelper.uploadAttachments: "so
+    // callers know that nothing has been sent yet"). So with either of
+    // these, none of it has arrived: "Failed to send message: PATH:
+    // org.signal.libsignal.net.RetryLaterException: Retry after 4 seconds
+    // (AttachmentInvalidException) (UnexpectedErrorException)".
+    if l.contains("attachmentinvalidexception") {
+        // Without the path, which has the file's name.
+        tracing::info!("signal-cli couldn't upload a file: {}", msg.rsplit(": ").next().unwrap_or_default());
+        let wait = l.rsplit_once("retry after ").and_then(|(_, r)| r.split(' ').next()?.parse().ok());
+        return wait.map_or(BackendError::Unreachable, |s| BackendError::RateLimited { retry_after: Some(Duration::from_secs(s)) });
+    }
     // signal-cli's words for the group server's 409 (another change took
     // the revision first), once its own one retry is spent: "Failed to
     // send message: [409] Conflict (ConflictException)".
@@ -243,6 +277,7 @@ pub struct SignalCliBackend {
     attachment_groups: Arc<Mutex<HashMap<String, GroupId>>>,
     /// Every envelope as signal-cli gave it, for whoever subscribed.
     envelopes: tokio::sync::broadcast::Sender<Value>,
+    room: Arc<uploads::Room>,
 }
 
 impl SignalCliBackend {
@@ -270,6 +305,7 @@ impl SignalCliBackend {
         let ag = attachment_groups.clone();
         let (envelopes, _) = tokio::sync::broadcast::channel(256);
         let raw_out = envelopes.clone();
+        let direct = opts.direct;
         tokio::spawn(async move {
             let mut seen = revisions::Revisions::default();
             let _ = tx.send(BackendEvent::Connection { connected: true });
@@ -304,7 +340,7 @@ impl SignalCliBackend {
                         Err(e) => tracing::warn!("could not refresh group: {e}"),
                     }
                 }
-                for ev in mapped.events {
+                for ev in mapped.events.into_iter().chain(mapped.direct.into_iter().filter(|_| direct)) {
                     if let BackendEvent::Message { group, attachments, .. } = &ev {
                         let mut m = ag.lock().unwrap();
                         for a in attachments {
@@ -324,7 +360,13 @@ impl SignalCliBackend {
             installed_packs: Mutex::new(BTreeSet::new()),
             attachment_groups,
             envelopes,
+            room: Arc::new(uploads::Room::new(opts.files_each)),
         })
+    }
+
+    /// What signal-cli's uploads share with any others of the account's.
+    pub fn room(&self) -> Arc<uploads::Room> {
+        self.room.clone()
     }
 
     pub fn number(&self) -> &str {
@@ -332,8 +374,8 @@ impl SignalCliBackend {
     }
 
     /// One JSON-RPC request, answered with signal-cli's own result. The
-    /// backend's events leave out what sigcord has no use for (1:1 messages
-    /// among them), and some answers (listDevices, a send's per-recipient
+    /// backend's events leave out what sigcord has no use for (a 1:1
+    /// message's files, say), and some answers (listDevices, a send's per-recipient
     /// results) have no place in [`Backend`]; guild-admind's dev bot needs
     /// both, through the one signal-cli that holds the account.
     pub async fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, BackendError> {
@@ -540,7 +582,7 @@ impl Backend for SignalCliBackend {
         if !msg.contacts.is_empty() {
             return Err(BackendError::Unsupported("shared contacts"));
         }
-        let mut p = json!({"groupId": group.to_base64()});
+        let mut p = chat(group);
         if !msg.body.is_empty() || (msg.sticker.is_none() && msg.attachments.is_empty()) {
             p["message"] = json!(msg.body);
         }
@@ -580,7 +622,14 @@ impl Backend for SignalCliBackend {
         if let Some(e) = msg.edit_of {
             p["editTimestamp"] = json!(e);
         }
-        let v = self.rpc.call("send", p).await?;
+        // signal-cli uploads the files before it answers, and words that are
+        // too long for a message as one more.
+        let time = time_to_send(self.rpc.timeout, files_size(&msg.attachments));
+        let files = msg.attachments.len() + usize::from(msg.body.len() > LONGEST);
+        let v = match files {
+            0 => self.rpc.call_for("send", p, time).await?,
+            n => self.room.send(msg.turn, n as u32, || self.rpc.call_for("send", p.clone(), time)).await?,
+        };
         timestamp_of(&v)
     }
 
@@ -589,25 +638,19 @@ impl Backend for SignalCliBackend {
             .rpc
             .call(
                 "sendReaction",
-                json!({
-                    "groupId": group.to_base64(),
-                    "emoji": emoji,
-                    "targetAuthor": target.author.0,
-                    "targetTimestamp": target.sent_at,
-                    "remove": remove,
-                }),
+                in_chat(group, json!({"emoji": emoji, "targetAuthor": target.author.0, "targetTimestamp": target.sent_at, "remove": remove})),
             )
             .await?;
         timestamp_of(&v)
     }
 
     async fn delete(&self, group: &GroupId, target_sent_at: u64) -> BResult<()> {
-        self.rpc.call("remoteDelete", json!({"groupId": group.to_base64(), "targetTimestamp": target_sent_at})).await?;
+        self.rpc.call("remoteDelete", in_chat(group, json!({"targetTimestamp": target_sent_at}))).await?;
         Ok(())
     }
 
     async fn typing(&self, group: &GroupId, started: bool) -> BResult<()> {
-        self.rpc.call("sendTyping", json!({"groupId": group.to_base64(), "stop": !started})).await?;
+        self.rpc.call("sendTyping", in_chat(group, json!({"stop": !started}))).await?;
         Ok(())
     }
 
@@ -732,9 +775,43 @@ fn sniff_image(b: &[u8]) -> (&'static str, &'static str) {
     }
 }
 
+/// Where a call goes, as signal-cli takes it: a group by its id, a 1:1
+/// chat (`dm_group`) by the person.
+fn chat(group: &GroupId) -> Value {
+    match dm_peer(group) {
+        Some(peer) => json!({"recipient": [peer.0]}),
+        None => json!({"groupId": group.to_base64()}),
+    }
+}
+
+/// `p`, in that chat.
+fn in_chat(group: &GroupId, mut p: Value) -> Value {
+    if let (Value::Object(p), Value::Object(to)) = (&mut p, chat(group)) {
+        p.extend(to);
+    }
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The biggest file Signal takes gets a quarter of an hour; words get
+    /// what anything does.
+    #[test]
+    fn big_files_get_time_to_go() {
+        let answer = Duration::from_secs(90);
+        assert_eq!(time_to_send(answer, 0), answer);
+        assert!(time_to_send(answer, uploads::seal::max_len()) > Duration::from_secs(900));
+    }
+
+    #[test]
+    fn a_direct_chat_is_named_by_its_person() {
+        let ann = Aci("00000000-0000-4000-8000-00000000000a".into());
+        assert_eq!(in_chat(&dm_group(&ann).unwrap(), json!({"stop": true})), json!({"recipient": [ann.0], "stop": true}));
+        let g = GroupId([7; 32]);
+        assert_eq!(in_chat(&g, json!({"stop": true})), json!({"groupId": g.to_base64(), "stop": true}));
+    }
 
     #[test]
     fn signal_clis_409_is_a_conflict() {
@@ -742,6 +819,12 @@ mod tests {
         // group server's 409 outlasts its own retry.
         assert!(matches!(map_error("Failed to send message: [409] Conflict (ConflictException)"), BackendError::Conflict));
         assert!(matches!(map_error("User is not a member in group"), BackendError::Forbidden(_)));
+        // None of these was sent, in the words of two versions of it.
+        for why in ["org.signal.libsignal.net.RetryLaterException: Retry after 4 seconds (AttachmentInvalidException) (UnexpectedErrorException)", "Retry after 4 seconds (AttachmentInvalidException)"] {
+            let e = map_error(&format!("Failed to send message: /x/retry after 9 s not found.png: {why}"));
+            assert!(matches!(e, BackendError::RateLimited { retry_after: Some(d) } if d.as_secs() == 4), "{e:?}");
+        }
+        assert!(matches!(map_error("Failed to send message: /x/a.png: Connection reset (AttachmentInvalidException)"), BackendError::Unreachable));
         assert!(matches!(map_error("Failed to send message: [500] (NonSuccessfulResponseCodeException)"), BackendError::Other(_)));
     }
 }

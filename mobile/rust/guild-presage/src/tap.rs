@@ -406,6 +406,7 @@ fn parse_not_found(s: &str) -> Option<(String, u32)> {
 /// libsignal's "Message from <who>.<device> failed to decrypt; sender
 /// ratchet public key <hex> message counter <n>". The key comes back
 /// serialized (its 0x05 type byte first), as a retry receipt carries it.
+// Not translated: read in a log line, not said.
 fn parse_failure(s: &str) -> Option<(String, u32, Vec<u8>)> {
     const FROM: &str = "Message from ";
     const KEY: &str = "sender ratchet public key ";

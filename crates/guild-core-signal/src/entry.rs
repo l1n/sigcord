@@ -5,7 +5,9 @@
 
 use crate::independence::INDEPENDENT;
 use crate::linking::Trouble;
-use crate::tr;
+use crate::{tr, tr_n, word};
+use crate::lang::Word;
+pub use crate::lang::{Line, Span};
 use serde::{Deserialize, Serialize};
 
 pub mod countdown;
@@ -36,13 +38,13 @@ pub const GET_SIGNAL: &str = "https://signal.org/install";
 /// they asked for, one from Signal that takes its time), before what
 /// stopped a button, and what a screen reader calls the picture of a code
 /// and the place for it.
-pub const MOMENT: &str = "Just a moment…";
-pub const GETTING_CODE: &str = "Getting a new code…";
-pub const ASKING: &str = "Asking Signal for a code…";
-pub const NOT_SHARED: &str = "It couldn’t be shared.";
-pub const NOT_OPENED: &str = "Signal didn’t open.";
-pub const CODE: &str = "The code, for the other phone’s camera";
-pub const CODE_COMING: &str = "The code is on its way";
+pub const MOMENT: Word = word!("Just a moment…");
+pub const GETTING_CODE: Word = word!("Getting a new code…");
+pub const ASKING: Word = word!("Asking Signal for a code…");
+pub const NOT_SHARED: Word = word!("It couldn’t be shared.", in "the code that links a phone");
+pub const NOT_OPENED: Word = word!("Signal didn’t open.");
+pub const CODE: Word = word!("The code, for the other phone’s camera", in "what a screen reader calls the picture of the code that links a phone");
+pub const CODE_COMING: Word = word!("The code is on its way", in "what a screen reader says where the code will be");
 
 /// Where in the way in someone is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -168,27 +170,6 @@ pub enum Go {
     StandIn,
 }
 
-/// Words, with some of them bold.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Line(pub Vec<Span>);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Span {
-    pub text: String,
-    pub bold: bool,
-}
-
-impl Line {
-    /// `**bold**`, and nothing else.
-    fn of(s: &str) -> Line {
-        Line(s.split("**").enumerate().filter(|(_, t)| !t.is_empty()).map(|(i, t)| Span { text: t.into(), bold: i % 2 == 1 }).collect())
-    }
-
-    pub fn plain(&self) -> String {
-        self.0.iter().map(|s| s.text.as_str()).collect()
-    }
-}
-
 /// One of the little line drawings, by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -285,15 +266,15 @@ pub struct Screen {
     pub fine: Option<String>,
 }
 
-const TITLE: &str = "A home for your group";
-const WHAT: &str = "Channels, calls and events with your friends, over the Signal account you already have.";
-const LOOK_AROUND: &str = "Just look around, no account needed";
-const SOMETHING_ELSE: &str = "Something else happened";
-const FRESH: &str = "Start fresh instead";
+const TITLE: Word = word!("A home for your group");
+const WHAT: Word = word!("Channels, calls and events with your friends, over the Signal account you already have.");
+const LOOK_AROUND: Word = word!("Just look around, no account needed");
+const SOMETHING_ELSE: Word = word!("Something else happened", in "a button: what Signal said wasn't what we expect");
+const FRESH: Word = word!("Start fresh instead", in "a button: to set sigcord up without the old app's servers and history");
 /// Both of Signal's apps warn about codes that "don't come directly from
 /// Signal" before going on. Better that people hear it from us first.
-const WARNS: &str = "Signal opens, and warns about codes that don’t come from Signal. This one is sigcord’s, from the phone in your hand:";
-const CHANGES: &str = "It changes by itself now and then. That’s fine.";
+const WARNS: Word = word!("Signal opens, and warns about codes that don’t come from Signal. This one is sigcord’s, from the phone in your hand:");
+const CHANGES: Word = word!("It changes by itself now and then. That’s fine.", in "the code to scan");
 
 fn button(label: &str, go: Go) -> Option<Button> {
     Some(Button { label: label.into(), go })
@@ -321,20 +302,21 @@ fn steps(l: Vec<(Option<Tap>, String)>) -> Vec<Step> {
 }
 
 /// In Signal, from `start`, as the phone's own Signal names things (`on`:
-/// Signal's phone; a computer: we can't know).
+/// Signal's phone; a computer: we can't know). `point_at`: the step that
+/// says where the camera goes.
 fn taps(on: On, here: bool, point_at: &str) -> Vec<Step> {
-    let link_new = if on == On::Ios { "Link a New Device" } else { "Link a new device" };
     let start = match (here, on) {
-        (true, On::Ios) => (Some(Tap::Continue), "Signal asks first: tap **Linked Devices**".to_string()),
-        (true, _) => (Some(Tap::Continue), "Signal asks first: tap **Continue**".to_string()),
-        (false, _) => (Some(Tap::Settings), "**Settings**, then **Linked devices**".to_string()),
+        (true, On::Ios) => (Some(Tap::Continue), tr!("Signal asks first: tap **Linked Devices**", in "a step in Signal's own app; in bold, its button as it has it in your language")),
+        (true, _) => (Some(Tap::Continue), tr!("Signal asks first: tap **Continue**", in "a step in Signal's own app; in bold, its button as it has it in your language")),
+        (false, _) => (Some(Tap::Settings), tr!("**Settings**, then **Linked devices**", in "a step in Signal's own app; in bold, its button as it has it in your language")),
     };
-    steps(vec![
-        start,
-        (Some(Tap::LinkNew), format!("Tap **{link_new}**, then unlock")),
-        (Some(Tap::Point), format!("Point it at {point_at}")),
-        (Some(Tap::History), "**Transfer** brings your old messages too".into()),
-    ])
+    // Its iPhone app writes English's capitals, and its Android app doesn't.
+    let link_new = match on {
+        On::Ios => tr!("Tap **Link a New Device**, then unlock", in "a step in Signal's own app; in bold, its button as it has it in your language"),
+        _ => tr!("Tap **Link a new device**, then unlock", in "a step in Signal's own app; in bold, its button as it has it in your language"),
+    };
+    let history = tr!("**Transfer** brings your old messages too", in "a step in Signal's own app; in bold, its button as it has it in your language");
+    steps(vec![(start.0, start.1.into()), (Some(Tap::LinkNew), link_new.into()), (Some(Tap::Point), point_at.into()), (Some(Tap::History), history.into())])
 }
 
 /// What to draw at `at`.
@@ -365,11 +347,11 @@ pub fn screen(at: At, f: &Facts) -> Screen {
     match at {
         At::Welcome => {
             s.people = Some(People::Friends);
-            title(&mut s, TITLE);
-            says(&mut s, &[WHAT]);
-            s.main = button("Start with Signal", to(At::Which));
-            s.link = if f.demo { button(LOOK_AROUND, Go::Demo) } else { None };
-            s.fine = Some(INDEPENDENT.into());
+            title(&mut s, TITLE.text());
+            says(&mut s, &[WHAT.text()]);
+            s.main = button(tr!("Start with Signal", in "a button: to link sigcord to a Signal account"), to(At::Which));
+            s.link = if f.demo { button(LOOK_AROUND.text(), Go::Demo) } else { None };
+            s.fine = Some(INDEPENDENT.text().into());
             if let Some(old) = f.old {
                 moving_in(&mut s, old, f.stand_in);
             }
@@ -377,195 +359,211 @@ pub fn screen(at: At, f: &Facts) -> Screen {
         At::Window => {
             s.people = Some(People::Friends);
             s.moving = Some(Moving { scene: moving::Name::Desktop, from: 0 });
-            title(&mut s, TITLE);
-            says(&mut s, &[WHAT, "On your phone, open **Signal**:"]);
+            title(&mut s, TITLE.text());
+            says(&mut s, &[WHAT.text(), tr!("On your phone, open **Signal**:", in "over the steps to take")]);
             s.code = true;
-            s.steps = taps(On::Computer, false, "the code");
-            s.small = Some(CHANGES.into());
-            s.other = if f.demo { button(LOOK_AROUND, Go::Demo) } else { None };
-            s.link = button(SOMETHING_ELSE, to(At::Help));
-            s.fine = Some(INDEPENDENT.into());
+            s.steps = taps(On::Computer, false, tr!("Point it at the code", in "a step: where Signal's camera goes"));
+            s.small = Some(CHANGES.text().into());
+            s.other = if f.demo { button(LOOK_AROUND.text(), Go::Demo) } else { None };
+            s.link = button(SOMETHING_ELSE.text(), to(At::Help));
+            s.fine = Some(INDEPENDENT.text().into());
         }
         At::Which => {
             s.back = Some(At::Welcome);
-            title(&mut s, "Which other screen do you have here?");
-            says(&mut s, &["Signal adds an app by pointing its camera at a code. Your phone can’t look at its own screen, so the code goes on another one for a minute."]);
+            title(&mut s, tr!("Which other screen do you have here?"));
+            says(&mut s, &[tr!("Signal adds an app by pointing its camera at a code. Your phone can’t look at its own screen, so the code goes on another one for a minute.")]);
             s.choices = choices(f);
         }
         At::ComputerSend => {
             s.back = Some(At::Which);
             s.moving = Some(Moving { scene: moving::Name::Computer, from: 0 });
-            title(&mut s, "Send yourself the code");
+            title(&mut s, tr!("Send yourself the code"));
             s.steps = steps(vec![
-                (None, "Tap the button: Signal opens. Pick **Note to Self** and send.".into()),
-                (None, "sigcord on your computer shows the code, nice and big.".into()),
-                (None, "Come back here for the last step.".into()),
+                (None, tr!("Tap the button: Signal opens. Pick **Note to Self** and send.", in "a step; Note to Self is what Signal calls your chat with yourself").into()),
+                (None, tr!("sigcord on your computer shows the code, nice and big.").into()),
+                (None, tr!("Come back here for the last step.").into()),
             ]);
-            s.small = Some("No sigcord there? Signal on the computer shows it as a picture.".into());
-            s.main = button("Send it to Note to Self", Go::SendCode { at: At::ComputerPoint });
+            s.small = Some(tr!("No sigcord there? Signal on the computer shows it as a picture.").into());
+            s.main = button(tr!("Send it to Note to Self", in "a button: sends the code; Note to Self is what Signal calls your chat with yourself"), Go::SendCode { at: At::ComputerPoint });
         }
         At::ComputerPoint => {
             s.back = Some(At::ComputerSend);
             s.moving = Some(Moving { scene: moving::Name::Computer, from: 1 });
-            title(&mut s, "Now show it to Signal");
-            says(&mut s, &[WARNS]);
-            s.steps = taps(f.on, true, "your computer");
+            title(&mut s, tr!("Now show it to Signal", in "a heading: the code, to Signal's camera"));
+            says(&mut s, &[WARNS.text()]);
+            s.steps = taps(f.on, true, tr!("Point it at your computer", in "a step: where Signal's camera goes"));
             s.left = true;
-            s.main = button("Open Signal", Go::OpenSignal);
-            s.link = button(SOMETHING_ELSE, to(At::Help));
+            s.main = button(tr!("Open Signal", in "a button: opens Signal's app"), Go::OpenSignal);
+            s.link = button(SOMETHING_ELSE.text(), to(At::Help));
         }
         At::PhotoTake => {
             s.back = Some(At::Which);
-            title(&mut s, "Take a photo of this code");
+            title(&mut s, tr!("Take a photo of this code"));
             // Scanned with a friend's Signal, it would link their account.
-            says(&mut s, &["Use the other phone’s or tablet’s **camera app**, not its Signal, and get all of the code in the picture."]);
+            says(&mut s, &[tr!("Use the other phone’s or tablet’s **camera app**, not its Signal, and get all of the code in the picture.")]);
             s.code = true;
             s.moving = Some(Moving { scene: moving::Name::Photo, from: 0 });
-            s.main = button("I have the photo", to(At::PhotoPoint));
-            s.link = button("Send it as a picture instead", Go::SharePicture { at: At::PhotoPoint });
+            s.main = button(tr!("I have the photo", in "a button: of the code"), to(At::PhotoPoint));
+            s.link = button(tr!("Send it as a picture instead"), Go::SharePicture { at: At::PhotoPoint });
         }
         At::PhotoPoint => {
             s.back = Some(At::PhotoTake);
             s.moving = Some(Moving { scene: moving::Name::Photo, from: 1 });
-            title(&mut s, "Now show Signal the picture");
-            says(&mut s, &[WARNS]);
-            s.steps = taps(f.on, true, "the picture");
+            title(&mut s, tr!("Now show Signal the picture"));
+            says(&mut s, &[WARNS.text()]);
+            s.steps = taps(f.on, true, tr!("Point it at the picture", in "a step: where Signal's camera goes"));
             s.left = true;
-            s.main = button("Open Signal", Go::OpenSignal);
-            s.link = button(SOMETHING_ELSE, to(At::Help));
+            s.main = button(tr!("Open Signal", in "a button: opens Signal's app"), Go::OpenSignal);
+            s.link = button(SOMETHING_ELSE.text(), to(At::Help));
         }
         At::OtherPhone => {
             s.back = Some(At::Which);
-            title(&mut s, "Point the other phone here");
+            title(&mut s, tr!("Point the other phone here"));
             s.code = true;
             s.moving = Some(Moving { scene: moving::Name::OtherPhone, from: 0 });
-            s.small = Some(CHANGES.into());
-            says(&mut s, &["There, open **Signal**:"]);
-            s.steps = taps(On::Computer, false, "this code");
-            s.link = button(SOMETHING_ELSE, to(At::Help));
+            s.small = Some(CHANGES.text().into());
+            says(&mut s, &[tr!("There, open **Signal**:", in "on the other phone: over the steps to take")]);
+            s.steps = taps(On::Computer, false, tr!("Point it at this code", in "a step: where Signal's camera goes"));
+            s.link = button(SOMETHING_ELSE.text(), to(At::Help));
         }
         At::Only => {
             s.back = Some(At::Which);
             s.icon = Some(Icon::Phone);
-            title(&mut s, "You’ll need a second screen, just for a minute");
+            title(&mut s, tr!("You’ll need a second screen, just for a minute"));
             says(
                 &mut s,
                 &[
-                    "Signal only adds an app when its own camera sees the code, and a camera can’t see the phone it’s in.",
-                    "That rule is there for you: nobody can add their app to your account with a link you tap.",
+                    tr!("Signal only adds an app when its own camera sees the code, and a camera can’t see the phone it’s in."),
+                    tr!("That rule is there for you: nobody can add their app to your account with a link you tap."),
                 ],
             );
             s.note = Some(Line::of(
-                "**Good helpers:** a friend’s phone or a tablet takes a photo of the code. A computer can show it too, if you send it the picture. The code stops working by itself after a minute and a half.",
+                tr!("**Good helpers:** a friend’s phone or a tablet takes a photo of the code. A computer can show it too, if you send it the picture. The code stops working by itself after a minute and a half."),
             ));
-            s.main = button("Somebody’s here to help", to(At::PhotoTake));
-            s.link = if f.demo { button("Look around until then", Go::Demo) } else { None };
+            s.main = button(tr!("Somebody’s here to help"), to(At::PhotoTake));
+            s.link = if f.demo { button(tr!("Look around until then"), Go::Demo) } else { None };
         }
         At::NoSignal => {
             s.back = Some(way);
             s.icon = Some(Icon::Phones);
-            title(&mut s, "Signal isn’t on this phone");
-            says(&mut s, &["sigcord joins the Signal account you have. If Signal is on another phone, that one can scan the code from this screen.", "New to Signal? Get its app and set it up first, then come back."]);
-            s.main = button("It’s on another phone", to(At::OtherPhone));
-            s.link = button("Get Signal", Go::GetSignal { url: GET_SIGNAL.into() });
+            title(&mut s, tr!("Signal isn’t on this phone"));
+            says(&mut s, &[tr!("sigcord joins the Signal account you have. If Signal is on another phone, that one can scan the code from this screen."), tr!("New to Signal? Get its app and set it up first, then come back.")]);
+            s.main = button(tr!("It’s on another phone", in "a button: Signal is"), to(At::OtherPhone));
+            s.link = button(tr!("Get Signal", in "a button: where to get Signal's app"), Go::GetSignal { url: GET_SIGNAL.into() });
         }
         At::Hello => {
             s.title = match f.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-                Some(n) => format!("Hello, {n}!"),
-                None => "You’re in!".into(),
+                Some(n) => tr!("Hello, {name}!", name = n),
+                None => tr!("You’re in!", in "a heading: sigcord is linked to their account").into(),
             };
-            says(&mut s, &[if f.history { "Your chats and old messages are on their way. Leave Signal open on your phone until they’ve come." } else { "Your chats are on their way. New messages come to Signal and to sigcord." }]);
-            s.main = button("Take me in", Go::Enter);
+            says(&mut s, &[if f.history { tr!("Your chats and old messages are on their way. Leave Signal open on your phone until they’ve come.") } else { tr!("Your chats are on their way. New messages come to Signal and to sigcord.") }]);
+            s.main = button(tr!("Take me in", in "a button: opens the app"), Go::Enter);
         }
         At::Full => {
             s.back = Some(way);
             s.icon = Some(Icon::Phone);
-            title(&mut s, if f.on == On::Computer { "This computer is full" } else { "This phone is full" });
-            says(&mut s, &["sigcord had no room to save its files here. Make some, then try again."]);
-            s.main = button("Try again", Go::NewCode { at: again(way) });
+            title(&mut s, if f.on == On::Computer { tr!("This computer is full") } else { tr!("This phone is full") });
+            says(&mut s, &[tr!("sigcord had no room to save its files here. Make some, then try again.")]);
+            s.main = button(tr!("Try again", in "a button"), Go::NewCode { at: again(way) });
         }
         At::NotOpen => {
             s.icon = Some(Icon::Clock);
-            title(&mut s, "Almost there");
-            let (this, end) = if f.on == On::Computer { ("computer", "quit sigcord and open it again") } else { ("phone", "close sigcord and open it again") };
-            says(&mut s, &[&format!("Signal has added this {this}, but sigcord couldn’t open your account here. There’s no need to link it again.")]);
-            s.note = Some(Line::of(&format!("**If it stays like this:** {end}. The debug log knows what went wrong.")));
-            s.main = button("Try again", Go::Reopen);
+            title(&mut s, tr!("Almost there", in "a heading: linked, but not open yet"));
+            let (what, again) = if f.on == On::Computer {
+                (
+                    tr!("Signal has added this computer, but sigcord couldn’t open your account here. There’s no need to link it again."),
+                    tr!("**If it stays like this:** quit sigcord and open it again. The debug log knows what went wrong."),
+                )
+            } else {
+                (
+                    tr!("Signal has added this phone, but sigcord couldn’t open your account here. There’s no need to link it again."),
+                    tr!("**If it stays like this:** close sigcord and open it again. The debug log knows what went wrong."),
+                )
+            };
+            says(&mut s, &[what]);
+            s.note = Some(Line::of(again));
+            s.main = button(tr!("Try again", in "a button"), Go::Reopen);
         }
         At::Help => {
             s.back = Some(way);
-            title(&mut s, "What did Signal say?");
+            title(&mut s, tr!("What did Signal say?"));
             s.choices = vec![
-                choice(None, "“Network error”, or “Couldn’t link device”", "Usually the code had run out: get a new one", to(At::RanOut)),
-                choice(None, "“Too many devices”, or “You can only have…”", "Make room for one more", to(At::NoRoom)),
-                choice(None, "“This QR code is not valid”", "It saw another code, or not all of it", to(At::NotValid)),
-                choice(None, "Only a warning, no camera", "The camera is two taps further", to(At::Lost)),
-                choice(None, "Nothing: I’m lost in Signal", "Where to tap, with pictures", to(At::Lost)),
+                choice(None, tr!("“Network error”, or “Couldn’t link device”", in "what Signal's app says, in quotes: as it says it in your language"), tr!("Usually the code had run out: get a new one"), to(At::RanOut)),
+                choice(None, tr!("“Too many devices”, or “You can only have…”", in "what Signal's app says, in quotes: as it says it in your language"), tr!("Make room for one more", in "linked devices"), to(At::NoRoom)),
+                choice(None, tr!("“This QR code is not valid”", in "what Signal's app says, in quotes: as it says it in your language"), tr!("It saw another code, or not all of it"), to(At::NotValid)),
+                choice(None, tr!("Only a warning, no camera", in "what Signal showed"), tr!("The camera is two taps further"), to(At::Lost)),
+                choice(None, tr!("Nothing: I’m lost in Signal"), tr!("Where to tap, with pictures"), to(At::Lost)),
             ];
         }
         At::NotValid => {
             s.back = Some(At::Help);
             s.icon = Some(Icon::Screens);
-            title(&mut s, "Signal saw something else");
-            says(&mut s, &["It wants the whole code, sharp and flat: the three big corners all in the picture, nothing shining on it, and no other code beside it."]);
-            s.main = button("Show me the code again", Go::NewCode { at: again(way) });
+            title(&mut s, tr!("Signal saw something else"));
+            says(&mut s, &[tr!("It wants the whole code, sharp and flat: the three big corners all in the picture, nothing shining on it, and no other code beside it.")]);
+            s.main = button(tr!("Show me the code again", in "a button"), Go::NewCode { at: again(way) });
             s.link = another_way(f);
         }
         At::Lost => {
             s.back = Some(At::Help);
-            title(&mut s, "Where to tap in Signal");
+            title(&mut s, tr!("Where to tap in Signal"));
             let here = matches!(way, At::ComputerPoint | At::PhotoPoint);
-            s.steps = taps(if here { f.on } else { On::Computer }, here, "the code");
-            s.note = Some(Line::of("It asks for your phone’s own lock, not a Signal PIN."));
-            s.main = if here { button("Open Signal", Go::OpenSignal) } else { button("Back to the code", to(way)) };
+            s.steps = taps(if here { f.on } else { On::Computer }, here, tr!("Point it at the code", in "a step: where Signal's camera goes"));
+            s.note = Some(Line::of(tr!("It asks for your phone’s own lock, not a Signal PIN.")));
+            s.main = if here { button(tr!("Open Signal", in "a button: opens Signal's app"), Go::OpenSignal) } else { button(tr!("Back to the code", in "a button"), to(way)) };
         }
         At::RanOut => {
             s.back = Some(way);
             s.icon = Some(Icon::Clock);
-            title(&mut s, "That code ran out");
-            says(&mut s, &["No harm done. Signal gives each one a minute and a half, and nobody can use it after that. (Signal may call it a “network error”.)"]);
+            title(&mut s, tr!("That code ran out"));
+            says(&mut s, &[tr!("No harm done. Signal gives each one a minute and a half, and nobody can use it after that. (Signal may call it a “network error”.)")]);
             if way == At::PhotoPoint || way == At::ComputerPoint {
-                s.note = Some(Line::of("**To be quicker:** keep the other screen lit and near you, then tap Open Signal as soon as the code is on it."));
+                s.note = Some(Line::of(tr!("**To be quicker:** keep the other screen lit and near you, then tap Open Signal as soon as the code is on it.")));
             }
-            s.main = button("Show me a new one", Go::NewCode { at: again(way) });
+            s.main = button(tr!("Show me a new one", in "a button: a new code"), Go::NewCode { at: again(way) });
             s.link = another_way(f);
         }
         At::NoRoom => {
             s.back = Some(At::Help);
             s.icon = Some(Icon::Screens);
-            title(&mut s, "Signal has no room left");
-            says(&mut s, &[&format!("An account can have {MAX_LINKED} linked devices, and yours has them all.")]);
+            title(&mut s, tr!("Signal has no room left"));
+            says(&mut s, &[&tr_n!(most = MAX_LINKED, "An account can have {most} linked devices, and yours has them all.")]);
             let here = f.on != On::Computer && f.signal && way != At::OtherPhone;
             let first = match (here, f.on) {
-                (true, On::Ios) => "Open Signal and tap **Linked Devices**: there they are.",
-                (true, _) => "Open Signal and tap **Continue**: there they are.",
-                (false, _) => "In Signal on your phone, open **Settings**, then **Linked devices**.",
+                (true, On::Ios) => tr!("Open Signal and tap **Linked Devices**: there they are.", in "a step in Signal's own app; in bold, its button as it has it in your language"),
+                (true, _) => tr!("Open Signal and tap **Continue**: there they are.", in "a step in Signal's own app; in bold, its button as it has it in your language"),
+                (false, _) => tr!("In Signal on your phone, open **Settings**, then **Linked devices**.", in "a step in Signal's own app; in bold, its button as it has it in your language"),
             };
-            s.steps = steps(vec![(None, first.into()), (None, "Remove one you don’t use any more.".into()), (None, "Come back for a new code.".into())]);
-            s.main = if here { button("Open Signal", Go::OpenSignal) } else { button("Done, show me a new code", Go::NewCode { at: again(way) }) };
-            s.link = if here { button("Done, show me a new code", Go::NewCode { at: again(way) }) } else { None };
+            s.steps = steps(vec![(None, first.into()), (None, tr!("Remove one you don’t use any more.", in "a step: a linked device").into()), (None, tr!("Come back for a new code.").into())]);
+            s.main = if here { button(tr!("Open Signal", in "a button: opens Signal's app"), Go::OpenSignal) } else { button(tr!("Done, show me a new code", in "a button"), Go::NewCode { at: again(way) }) };
+            s.link = if here { button(tr!("Done, show me a new code", in "a button"), Go::NewCode { at: again(way) }) } else { None };
         }
         At::Offline => {
             s.back = Some(if way == At::Window { At::Window } else { At::Which });
             s.then = Some(again(way));
             s.icon = Some(Icon::NoConnection);
-            title(&mut s, "Can’t reach Signal");
-            let this = if f.on == On::Computer { "computer" } else { "phone" };
-            says(&mut s, &[&format!("The code comes from Signal, so this {this} has to be online. sigcord keeps trying and goes on by itself.")]);
+            title(&mut s, tr!("Can’t reach Signal"));
+            says(
+                &mut s,
+                &[if f.on == On::Computer {
+                    tr!("The code comes from Signal, so this computer has to be online. sigcord keeps trying and goes on by itself.")
+                } else {
+                    tr!("The code comes from Signal, so this phone has to be online. sigcord keeps trying and goes on by itself.")
+                }],
+            );
             s.note = Some(Line::of(if f.on == On::Computer {
-                "Is this computer online? Some work and school networks don’t let Signal through: try another one there."
+                tr!("Is this computer online? Some work and school networks don’t let Signal through: try another one there.")
             } else {
-                "Is Wi-Fi or mobile data on? Some work and school networks don’t let Signal through: try mobile data there."
+                tr!("Is Wi-Fi or mobile data on? Some work and school networks don’t let Signal through: try mobile data there.")
             }));
-            s.other = button("Try now", Go::TryNow);
+            s.other = button(tr!("Try now", in "a button: to reach Signal"), Go::TryNow);
         }
         At::Failed => {
             s.back = Some(way);
             s.icon = Some(Icon::Screens);
-            title(&mut s, "That didn’t work");
-            says(&mut s, &["Nothing was lost. Try once more with a new code."]);
-            s.note = Some(Line::of("**If it stays like this:** the debug log knows what went wrong."));
-            s.main = button("Show me a new one", Go::NewCode { at: again(way) });
+            title(&mut s, tr!("That didn’t work"));
+            says(&mut s, &[tr!("Nothing was lost. Try once more with a new code.")]);
+            s.note = Some(Line::of(tr!("**If it stays like this:** the debug log knows what went wrong.")));
+            s.main = button(tr!("Show me a new one", in "a button: a new code"), Go::NewCode { at: again(way) });
             s.link = another_way(f);
         }
     }
@@ -578,34 +576,34 @@ pub fn screen(at: At, f: &Facts) -> Screen {
 fn moving_in(s: &mut Screen, old: Old, stand_in: bool) {
     let (title, says, main): (_, &[&str], _) = match old {
         Old::Here => (
-            "Welcome back!",
-            &["Your old sigcord is on this phone. Add this one to your Signal account first, then the old one brings your servers, settings and history over.", "It keeps working until that’s done."],
-            button("Bring everything over", to(At::Which)),
+            tr!("Welcome back!", in "a heading: to somebody who had the old app"),
+            &[tr!("Your old sigcord is on this phone. Add this one to your Signal account first, then the old one brings your servers, settings and history over."), tr!("It keeps working until that’s done.")],
+            button(tr!("Bring everything over", in "a button: from the old app"), to(At::Which)),
         ),
         Old::Stopped => (
-            "Welcome back!",
-            &["Your old sigcord stopped when you moved before, and still has your servers, settings and history. Add this one to your Signal account first, then bring them over."],
-            button("Bring everything over", to(At::Which)),
+            tr!("Welcome back!", in "a heading: to somebody who had the old app"),
+            &[tr!("Your old sigcord stopped when you moved before, and still has your servers, settings and history. Add this one to your Signal account first, then bring them over.")],
+            button(tr!("Bring everything over", in "a button: from the old app"), to(At::Which)),
         ),
         Old::Behind => (
-            "Welcome back!",
-            &["Your old sigcord is on this phone, and can bring your servers, settings and history over once it’s up to date. Open it, let it update, then come back here."],
-            button("Open the old sigcord", Go::OpenOld),
+            tr!("Welcome back!", in "a heading: to somebody who had the old app"),
+            &[tr!("Your old sigcord is on this phone, and can bring your servers, settings and history over once it’s up to date. Open it, let it update, then come back here.")],
+            button(tr!("Open the old sigcord"), Go::OpenOld),
         ),
         Old::Gave => (
-            "Welcome back!",
-            &["Your servers, settings and history from the old sigcord are here. Add this one to your Signal account, and they can go in straight after."],
-            button("Start with Signal", to(At::Which)),
+            tr!("Welcome back!", in "a heading: to somebody who had the old app"),
+            &[tr!("Your servers, settings and history from the old sigcord are here. Add this one to your Signal account, and they can go in straight after.")],
+            button(tr!("Start with Signal", in "a button: to link sigcord to a Signal account"), to(At::Which)),
         ),
-        Old::Empty => ("There’s nothing to move here", &["This is the old sigcord, and it has no account. Set the new one up by itself, then uninstall this one."], None),
+        Old::Empty => (tr!("There’s nothing to move here"), &[tr!("This is the old sigcord, and it has no account. Set the new one up by itself, then uninstall this one.")], None),
     };
     s.people = Some(if old == Old::Empty { People::Friends } else { People::Back });
     s.title = title.into();
     s.says = says.iter().map(|l| Line::of(l)).collect();
     s.main = main;
-    s.link = if old == Old::Empty { button("Use this one after all", Go::WithoutOld) } else { button(FRESH, Go::WithoutOld) };
+    s.link = if old == Old::Empty { button(tr!("Use this one after all", in "a button: the old app"), Go::WithoutOld) } else { button(FRESH.text(), Go::WithoutOld) };
     if stand_in {
-        s.other = button("Link to its demo account", Go::StandIn);
+        s.other = button(tr!("Link to its demo account"), Go::StandIn);
     }
 }
 
@@ -622,18 +620,18 @@ fn another_way(f: &Facts) -> Option<Button> {
     if f.on == On::Computer {
         return None;
     }
-    button("Try another way", to(At::Which))
+    button(tr!("Try another way", in "a button: to link sigcord"), to(At::Which))
 }
 
 /// Which other screen: what's likeliest to work first. Without Signal on
 /// this phone only one of them can.
 fn choices(f: &Facts) -> Vec<Choice> {
-    let computer = choice(Icon::Computer, "A computer with sigcord", "Easiest: the code pops up there", to(At::ComputerSend));
-    let photo = choice(Icon::Screens, "Any other phone or screen", "Yours or a friend’s: it takes a photo of the code", to(At::PhotoTake));
-    let other = choice(Icon::Phones, "My Signal is on another phone", "Then that one can scan this screen", to(At::OtherPhone));
-    let only = choice(Icon::Phone, "Only this phone", "What you can do", to(At::Only));
+    let computer = choice(Icon::Computer, tr!("A computer with sigcord"), tr!("Easiest: the code pops up there"), to(At::ComputerSend));
+    let photo = choice(Icon::Screens, tr!("Any other phone or screen"), tr!("Yours or a friend’s: it takes a photo of the code"), to(At::PhotoTake));
+    let other = choice(Icon::Phones, tr!("My Signal is on another phone"), tr!("Then that one can scan this screen"), to(At::OtherPhone));
+    let only = choice(Icon::Phone, tr!("Only this phone", in "which other screen they have: none"), tr!("What you can do", in "when this phone is all they have"), to(At::Only));
     let mut l = if !f.signal {
-        vec![other, choice(Icon::Phone, "I don’t have Signal yet", "Where to get it", to(At::NoSignal))]
+        vec![other, choice(Icon::Phone, tr!("I don’t have Signal yet"), tr!("Where to get it", in "Signal's app"), to(At::NoSignal))]
     } else if f.tablet {
         vec![other, computer, photo, only]
     } else {
@@ -671,12 +669,12 @@ pub struct Arrived {
 
 pub fn arrived() -> Arrived {
     Arrived {
-        title: "Here’s your code".into(),
-        says: "You just sent it to yourself, to add sigcord on your phone.".into(),
-        steps: steps(vec![(None, "On the phone, tap **Open Signal** in sigcord, and go on to your linked devices.".into()), (None, "Tap **Link a new device** and point it here.".into())]),
-        careful: "Didn’t just do this? Then don’t scan it: close this.".into(),
-        close: "Close".into(),
-        notice: "Your code is here, ready for Signal’s camera.".into(),
+        title: tr!("Here’s your code", in "a heading").into(),
+        says: tr!("You just sent it to yourself, to add sigcord on your phone.").into(),
+        steps: steps(vec![(None, tr!("On the phone, tap **Open Signal** in sigcord, and go on to your linked devices.").into()), (None, tr!("Tap **Link a new device** and point it here.", in "a step in Signal's own app; in bold, its button as it has it in your language").into())]),
+        careful: tr!("Didn’t just do this? Then don’t scan it: close this.", in "a code that links a phone to the account").into(),
+        close: tr!("Close", in "a button").into(),
+        notice: tr!("Your code is here, ready for Signal’s camera.").into(),
     }
 }
 

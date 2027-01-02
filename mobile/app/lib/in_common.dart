@@ -16,6 +16,7 @@ import 'emoji.dart' show EmojiText;
 import 'people_picker.dart' show PeopleSearch;
 import 'store.dart';
 import 'theme.dart';
+import 'pure.dart';
 
 /// How to ask the core: the store's `guild.call`, or the map's source.
 typedef InCommonCaller = Future<dynamic> Function(String method, Map<String, dynamic> params);
@@ -233,7 +234,7 @@ List<Widget> _places(Json d, {GuildStore? store, required double indent, require
           onOpen(first?['group'] as String?, s['id'] as String?);
         },
         strong: true,
-        sub: s['nickname'] == null ? null : 'as ${s['nickname']}',
+        sub: s['nickname'] == null ? null : Pure.chatLine('named_there', {'name': s['nickname']}),
       ),
       for (final c in few(s, 'channels'))
         row(

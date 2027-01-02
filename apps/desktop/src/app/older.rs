@@ -3,6 +3,7 @@
 //! history someone shared when we joined, asks for the page before it.
 
 use super::*;
+use guild_core::chat_pages::message::WORDS as W;
 
 /// How many messages a page is, here and in what members share (core's,
 /// the phone's too).
@@ -107,9 +108,9 @@ impl GuildApp {
         let o = self.older.as_ref().filter(|o| self.selected_group.as_deref() == Some(o.group.as_str()))?;
         let waited = o.at.elapsed();
         let (icon, text) = if waited < WAIT {
-            ("loader", "Asking for earlier messages…")
+            ("loader", W.asking_older)
         } else if waited < WAIT + SHOW_DONE {
-            ("clock", "That's everything shared so far")
+            ("clock", W.all_shared)
         } else {
             return None;
         };
@@ -136,7 +137,7 @@ impl GuildApp {
                         .text_sm()
                         .text_color(t::text())
                         .child(tw::icon(icon, px(14.)).text_color(t::muted()))
-                        .child(text),
+                        .child(text.text()),
                 )
                 .into_any_element(),
         )

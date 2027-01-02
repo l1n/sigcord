@@ -65,7 +65,7 @@ class PollCard extends StatelessWidget {
                   onTap: voters == 0 ? null : () => showVoters(context, store, msg),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text('${words['tally'] ?? ''}${closed == null ? '' : ' · $closed'}',
+                    child: Text(Pure.facts([words['tally'] as String?, closed]),
                         style: TextStyle(fontSize: 12.5, color: voters == 0 ? Palette.muted : Palette.link)),
                   ),
                 )),
@@ -146,6 +146,7 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
   final sent = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
       // Core's words and Signal's lengths (poll_words), the desktop's too.
       final w = Pure.pollForm(options.length, ch: store.channel);
@@ -169,7 +170,7 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
                 controller: question,
                 autofocus: true,
                 maxLength: w['question_max'] as int,
-                decoration: InputDecoration(hintText: w['question_hint'] as String, counterText: ''),
+                decoration: InputDecoration(hintText: w['question_hint'] as String, hintMaxLines: 2, counterText: ''),
                 onChanged: (_) => set(() {}),
               ),
               const SizedBox(height: 12),
@@ -184,7 +185,7 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
                       counterText: '',
                       suffixIcon: options.length > (w['min_options'] as int)
                           ? IconButton(
-                              tooltip: 'Remove answer',
+                              tooltip: Pure.chat('posts', 'remove_answer'),
                               icon: const Icon(Icons.close),
                               onPressed: () => set(() => options.removeAt(i).dispose()),
                             )

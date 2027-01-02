@@ -28,6 +28,9 @@ import 'theme.dart';
 /// Said before the log leaves the phone.
 String get logNote => Pure.debugLogWords['note'] as String;
 
+/// And what else its page says.
+Map<String, dynamic> get _page => (Pure.debugLogWords['page'] as Map).cast<String, dynamic>();
+
 /// The backend before linking, as the log's header says it.
 String get notLinked => Pure.debugLogWords['not_linked'] as String;
 
@@ -103,6 +106,7 @@ class NativeLog implements LogSource {
   Future<Json> info(int lines) async => jsonDecode(_lib.take(_lib.info(lines))) as Json;
 
   // Copying up to 10 MB: off the UI's isolate.
+  // Not translated: the isolate's name.
   @override
   Future<String> export(String dir, String backend) async {
     final req = jsonEncode({'dir': dir, 'backend': backend});
@@ -111,11 +115,13 @@ class NativeLog implements LogSource {
       return l.ask(l.export, req);
     }, debugName: 'debug log export')) as Json;
     final path = r['path'] as String?;
-    if (path == null) throw Exception(r['err'] ?? 'couldn’t save the log');
+    // Core's reason: the system's own words, mostly.
+    if (path == null) throw '${r['err']}';
     return path;
   }
 
   @override
+  // Not translated: the isolate's name.
   Future<String> report(String backend, int maxBytes) {
     final req = jsonEncode({'backend': backend, 'max_bytes': maxBytes});
     return Isolate.run(() {
@@ -182,6 +188,7 @@ Future<String> loadDeveloper() async {
   }
 }
 
+// Not translated: for whoever reads the log.
 String get platformName => Platform.isAndroid
     ? 'Android'
     : Platform.isIOS
@@ -211,6 +218,7 @@ Future<void> showDebugLog(BuildContext context, {required String backend, Future
 /// Settings → Debug log with an account (or the demo) open. The demo sends
 /// nothing: no Send to developer there.
 Future<void> showAccountDebugLog(BuildContext context, GuildStore store, {VoidCallback? shakeOff}) =>
+    // Not translated: the log's own words.
     showDebugLog(context, backend: store.demo ? 'demo' : 'Signal', call: store.demo ? null : store.guild.call, shakeOff: shakeOff);
 
 class DebugLogScreen extends StatefulWidget {
@@ -265,7 +273,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     try {
       await f();
     } catch (e) {
-      _say('Couldn’t do that: $e');
+      _say(Pure.debugLogFailed('$e'));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -281,7 +289,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
             title: Text(q['title'] as String),
             content: Text(q['body'] as String),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
               FilledButton(
                 style: q['danger'] == true ? FilledButton.styleFrom(backgroundColor: Palette.danger) : null,
                 onPressed: () => Navigator.pop(ctx, true),
@@ -338,7 +346,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     final tail = (v?['tail'] as String? ?? '').trimRight();
     final canSend = widget.call != null && widget.developer.isNotEmpty;
     return Scaffold(
-      appBar: AppBar(title: const Text('Debug log')),
+      appBar: AppBar(title: Text(_page['title'] as String)),
       body: v == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(16), children: [
@@ -349,7 +357,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
                   Icon(Icons.vibration_rounded, size: 18, color: Palette.muted),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(shakeOff ? 'Shaking is off. Settings → Shake to open debug log turns it back on.' : 'Opened by shaking the phone.',
+                    child: Text(shakeOff ? Pure.debugLogWords['shake_off'] as String : _page['shaken'] as String,
                         style: TextStyle(color: Palette.muted, fontSize: 13)),
                   ),
                   if (!shakeOff)
@@ -358,14 +366,14 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
                         widget.shakeOff!();
                         setState(() => shakeOff = true);
                       },
-                      child: const Text('Turn off'),
+                      child: Text(_page['turn_off'] as String),
                     ),
                 ]),
                 const SizedBox(height: 8),
               ],
-              Text('What the app did, to help find a problem.', style: TextStyle(color: Palette.text)),
+              Text(_page['about'] as String, style: TextStyle(color: Palette.text)),
               const SizedBox(height: 4),
-              Text(on ? Pure.sizeText((v['bytes'] as num?)?.toInt() ?? 0) : 'Off: the log couldn’t be opened.', style: TextStyle(color: Palette.muted, fontSize: 13)),
+              Text(on ? Pure.sizeText((v['bytes'] as num?)?.toInt() ?? 0) : _page['off'] as String, style: TextStyle(color: Palette.muted, fontSize: 13)),
               const SizedBox(height: 12),
               Container(
                 key: const Key('debug-log-tail'),
@@ -374,17 +382,17 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
                 constraints: const BoxConstraints(maxHeight: 320),
                 child: SingleChildScrollView(
                   reverse: true,
-                  child: SelectableText(tail.isEmpty ? '(empty)' : tail, style: TextStyle(color: Palette.text, fontFamily: 'monospace', fontSize: 11, height: 1.3)),
+                  child: SelectableText(tail.isEmpty ? _page['empty'] as String : tail, style: TextStyle(color: Palette.text, fontFamily: 'monospace', fontSize: 11, height: 1.3)),
                 ),
               ),
               const SizedBox(height: 12),
               Text(logNote, style: TextStyle(color: Palette.muted, fontSize: 13)),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                FilledButton.icon(onPressed: busy || !on ? null : _share, icon: const Icon(Icons.share_outlined), label: const Text('Share')),
+                FilledButton.icon(onPressed: busy || !on ? null : _share, icon: const Icon(Icons.share_outlined), label: Text((Pure.debugLogWords['share'] as Map)['action'] as String)),
                 if (canSend) FilledButton.tonalIcon(onPressed: busy || !on ? null : _send, icon: const Icon(Icons.send_outlined), label: Text((Pure.debugLogWords['send'] as Map)['title'] as String)),
-                OutlinedButton.icon(onPressed: busy || !on ? null : _copy, icon: const Icon(Icons.copy_rounded), label: const Text('Copy')),
-                OutlinedButton.icon(onPressed: busy || !on ? null : _clear, icon: const Icon(Icons.delete_outline_rounded), label: const Text('Clear')),
+                OutlinedButton.icon(onPressed: busy || !on ? null : _copy, icon: const Icon(Icons.copy_rounded), label: Text(_page['copy'] as String)),
+                OutlinedButton.icon(onPressed: busy || !on ? null : _clear, icon: const Icon(Icons.delete_outline_rounded), label: Text((Pure.debugLogWords['clear'] as Map)['action'] as String)),
               ]),
               if (busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
             ]),

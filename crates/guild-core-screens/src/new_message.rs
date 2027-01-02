@@ -5,7 +5,9 @@
 
 use crate::backend::Contact;
 use crate::ids::Aci;
+use crate::lang::Word;
 pub use crate::matching::finds;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// One row of New Message.
@@ -22,7 +24,7 @@ pub struct NewMessagePerson {
 }
 
 /// What Note to Self is called (as Home calls the chat).
-pub const NOTE_TO_SELF: &str = "Note to Self";
+pub const NOTE_TO_SELF: Word = word!("Note to Self", in "the name of your chat with yourself, as Signal calls it");
 
 /// The list from `contacts`: Note to Self first, then everyone else once,
 /// by name, ignoring case. `name_of` names someone whose contact has
@@ -39,7 +41,7 @@ pub fn people(contacts: Vec<Contact>, me: &Aci, name_of: impl Fn(&Aci) -> String
         })
         .collect();
     out.sort_by_cached_key(|p| p.name.to_lowercase());
-    out.insert(0, NewMessagePerson { aci: me.0.clone(), name: NOTE_TO_SELF.into(), number: None, me: true });
+    out.insert(0, NewMessagePerson { aci: me.0.clone(), name: NOTE_TO_SELF.text().into(), number: None, me: true });
     out
 }
 
@@ -77,16 +79,16 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        open: "New Message",
-        title: "Select a Friend",
-        intro: "Start a 1:1 Signal chat. It shows up under Signal, and on their phone as a normal Signal conversation.",
-        search: "Type the name of a friend",
-        empty: "No one by that name in your Signal contacts.",
-        not_in_contacts: "Not in your contacts?",
-        username: "name.42 or a signal.me link",
-        hint: "A username (a name, a dot and digits) or the signal.me link from their QR code. Finding someone doesn't tell them; messaging does.",
-        find: "Find",
-        finding: "Finding…",
+        open: tr!("New Message", in "a button: starts a chat with somebody"),
+        title: tr!("Select a Friend", in "a title: whom to write to"),
+        intro: tr!("Start a 1:1 Signal chat. It shows up under Signal, and on their phone as a normal Signal conversation."),
+        search: tr!("Type the name of a friend"),
+        empty: tr!("No one by that name in your Signal contacts."),
+        not_in_contacts: tr!("Not in your contacts?"),
+        username: tr!("name.42 or a signal.me link", in "an empty box: what a Signal username looks like"),
+        hint: tr!("A username (a name, a dot and digits) or the signal.me link from their QR code. Finding someone doesn't tell them; messaging does."),
+        find: tr!("Find", in "a button: looks up a Signal username"),
+        finding: tr!("Finding…", in "on a button, while a Signal username is looked up"),
     }
 }
 
@@ -118,11 +120,11 @@ pub fn lookup_notice(query: &str, outcome: &Lookup) -> Option<String> {
     let link = crate::own_username::username_link(q).is_some();
     Some(match outcome {
         Lookup::Found => return None,
-        Lookup::NotFound if link => "No one on Signal has that username link. They may have reset it.".into(),
-        Lookup::NotFound => format!("No one on Signal has the username {}.", q.trim_start_matches('@')),
-        Lookup::Invalid if q.contains("signal.me") => "That isn't a whole username link (signal.me/#eu/…). Copy it again from Signal.".into(),
-        Lookup::Invalid => "That isn't a Signal username: a name, a dot and at least two digits, like name.42.".into(),
-        Lookup::Failed { error } => format!("Couldn't look that up: {error}"),
+        Lookup::NotFound if link => tr!("No one on Signal has that username link. They may have reset it.").into(),
+        Lookup::NotFound => tr!("No one on Signal has the username {username}.", username = q.trim_start_matches('@')),
+        Lookup::Invalid if q.contains("signal.me") => tr!("That isn't a whole username link (signal.me/#eu/…). Copy it again from Signal.").into(),
+        Lookup::Invalid => tr!("That isn't a Signal username: a name, a dot and at least two digits, like name.42.").into(),
+        Lookup::Failed { error } => tr!("Couldn't look that up: {why}", in "a Signal username", why = error),
     })
 }
 

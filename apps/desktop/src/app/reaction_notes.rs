@@ -35,7 +35,7 @@ pub fn settings_section(app: Entity<GuildApp>, choices: Vec<guild_core::engine::
         .pb_4()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("NOTIFICATIONS"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::chat_pages::message::WORDS.notifications.text()))
         .child(div().pt_1().text_color(t::text_strong()).child(TITLE.text()))
         .child(div().text_sm().text_color(t::muted()).child(NOTE.text()))
         .child(rows)

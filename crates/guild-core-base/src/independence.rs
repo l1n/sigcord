@@ -4,30 +4,48 @@
 //! up what sigcord is (About & licences: [`full`]). One text, so no app says
 //! more or less than another.
 
+use crate::lang::{self, Word};
+use crate::word;
 use serde::Serialize;
 
 /// The first screen's line.
-pub const INDEPENDENT: &str = "sigcord is an independent project. It isn't made, endorsed or supported by Signal.";
+pub const INDEPENDENT: Word = word!("sigcord is an independent project. It isn't made, endorsed or supported by Signal.");
 
 /// Whose name it is, as the store listings have it
 /// (docs/release/play-listing/full-description.txt).
-pub const TRADEMARK: &str =
-    "\"Signal\" is a trademark of Signal Messenger LLC and the Signal Technology Foundation, used here only to say what sigcord works with.";
+pub const TRADEMARK: Word =
+    word!("\"Signal\" is a trademark of Signal Messenger LLC and the Signal Technology Foundation, used here only to say what sigcord works with.");
+
+/// The licence, as both apps' About says it.
+pub const LICENCE: Word = word!("Free software under the GNU Affero General Public License, version 3.");
+
+/// The way to the source, which every copy we hand out has to offer.
+pub const SOURCE: Word = word!("Source code", in "in About: opens the page that has sigcord's");
 
 /// About's: both.
 pub fn full() -> String {
-    format!("{INDEPENDENT} {TRADEMARK}")
+    lang::sentences([INDEPENDENT.text(), TRADEMARK.text()])
 }
 
-/// Both forms, for the phone (`sg_pure`'s `independence`).
+/// Both forms, and what About says under them, for the phone (`sg_pure`'s `independence`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Independence {
-    pub short: &'static str,
+    pub short: Word,
     pub full: String,
+    pub licence: Word,
+    pub source: Word,
+    pub link_copied: Word,
 }
 
 pub fn words() -> Independence {
-    Independence { short: INDEPENDENT, full: full() }
+    Independence {
+        short: INDEPENDENT,
+        full: full(),
+        licence: LICENCE,
+        source: SOURCE,
+        // Where nothing opens it.
+        link_copied: word!("Link copied", in "the link to sigcord's source code"),
+    }
 }
 
 #[cfg(test)]

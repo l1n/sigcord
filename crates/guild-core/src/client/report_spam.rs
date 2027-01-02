@@ -18,7 +18,7 @@ impl Client {
             Some(peer) => (peer, false),
             None => {
                 if self.inner.engine.lock().unwrap().group(group).is_none() {
-                    return Err(ClientError::Invalid("no such chat".into()));
+                    return Err(ClientError::Invalid(word!("no such chat").into()));
                 }
                 match self.inner.backend.group_inviter(group).await? {
                     Some(a) => (a, true),
@@ -42,7 +42,7 @@ impl Client {
     /// them), Signal's apps send nothing, and nor do we; the block still
     /// happens.
     pub async fn report_spam(&self, group: &GroupId, block: bool) -> CResult<SpamReported> {
-        let target = self.spam_target(group).await?.ok_or_else(|| ClientError::Invalid("there's no one here to report".into()))?;
+        let target = self.spam_target(group).await?.ok_or_else(|| ClientError::Invalid(word!("there's no one here to report").into()))?;
         let who = Aci(target.who.clone());
         let guids = self.inner.engine.lock().unwrap().spam_guids(group, &who);
         if !guids.is_empty() {
@@ -69,10 +69,10 @@ impl Client {
             }
         }
         let text = match (guids.is_empty(), block) {
-            (false, false) => "Reported as spam".to_string(),
-            (false, true) => "Reported as spam and blocked".to_string(),
-            (true, false) => format!("Nothing went to Signal: this device kept no message IDs from {}.", target.name),
-            (true, true) => format!("Blocked. Nothing went to Signal: this device kept no message IDs from {}.", target.name),
+            (false, false) => tr!("Reported as spam").to_string(),
+            (false, true) => tr!("Reported as spam and blocked").to_string(),
+            (true, false) => tr!("Nothing went to Signal: this device kept no message IDs from {name}.", name = target.name),
+            (true, true) => tr!("Blocked. Nothing went to Signal: this device kept no message IDs from {name}.", name = target.name),
         };
         Ok(SpamReported { reported: guids.len(), blocked: block, text })
     }

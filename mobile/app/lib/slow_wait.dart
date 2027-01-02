@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'debug_log.dart' show NativeLog;
+import 'pure.dart';
 import 'theme.dart';
 
 /// [f], or an error for the person when it hasn't come [within] the time.
@@ -29,10 +30,13 @@ class NeverCame implements Exception {
 /// A spinner that after some seconds says what it waits for, and after half
 /// a minute what to do about it.
 class SlowWait extends StatefulWidget {
-  const SlowWait(this.what, {super.key, this.again, this.color, this.beside = false, this.spins = true});
+  const SlowWait(this.what, {super.key, required this.log, this.again, this.color, this.beside = false, this.spins = true});
 
-  /// "Opening sigcord’s files on this phone…"
+  /// "Opening your messages…"
   final String what;
+
+  /// The same for the debug log, whatever language that's in ("opening").
+  final String log;
 
   /// Starts it over, where that's possible.
   final VoidCallback? again;
@@ -62,7 +66,7 @@ class _SlowWaitState extends State<SlowWait> {
     _timers
       ..add(Timer(SlowWait.slow, () => setState(() => slow = true)))
       ..add(Timer(SlowWait.stuck, () {
-        NativeLog.log(2, 'wait', 'after ${SlowWait.stuck.inSeconds}s still: ${widget.what}');
+        NativeLog.log(2, 'wait', 'after ${SlowWait.stuck.inSeconds}s still: ${widget.log}');
         setState(() => stuck = true);
       }));
   }
@@ -75,8 +79,7 @@ class _SlowWaitState extends State<SlowWait> {
     super.dispose();
   }
 
-  String get _words =>
-      stuck ? '${widget.what} This is taking too long. ${widget.again == null ? 'Close sigcord and open it again.' : 'Try again, or close sigcord and open it again.'}' : widget.what;
+  String get _words => stuck ? Pure.sentences([widget.what, Pure.start(widget.again == null ? 'too_long' : 'too_long_or_again')]) : widget.what;
 
   Widget _said() => Semantics(
         liveRegion: true,
@@ -96,6 +99,6 @@ class _SlowWaitState extends State<SlowWait> {
           if (slow) Padding(padding: EdgeInsets.only(top: widget.spins ? 12 : 0), child: _said()),
         ],
         if (stuck && widget.again != null)
-          Padding(padding: const EdgeInsets.only(top: 12), child: FilledButton(onPressed: widget.again, child: const Text('Try again'))),
+          Padding(padding: const EdgeInsets.only(top: 12), child: FilledButton(onPressed: widget.again, child: Text(Pure.start('try_again')))),
       ]);
 }

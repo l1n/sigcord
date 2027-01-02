@@ -1,6 +1,8 @@
 //! Presage's database encrypted (guild_core::at_rest decides when): its
 //! rows copied into a SQLCipher file by SQLCipher's own `sqlcipher_export`,
 //! then every one compared.
+//!
+//! Not translated: for the log; people get guild-core-files' at_rest/words.rs.
 
 use crate::claim;
 use futures::TryStreamExt;

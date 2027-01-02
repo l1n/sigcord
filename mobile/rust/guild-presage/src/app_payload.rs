@@ -41,6 +41,7 @@ fn is_bare(s: &SyncMessage) -> bool {
 /// Send one to every device of `to` (to ourselves: our other devices).
 pub(crate) async fn send(m: &mut Mgr, to: &Aci, bytes: Vec<u8>, carry: Carry) -> BResult<()> {
     if !is_app_payload(&bytes) {
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         return Err(BackendError::Other("not an app payload".into()));
     }
     let u = uuid::Uuid::parse_str(&to.0).map_err(other)?;

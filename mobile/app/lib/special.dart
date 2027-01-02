@@ -19,6 +19,7 @@ import 'stories/story_viewer.dart' show StoryQuote;
 import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'pure.dart';
 
 /// The message's special view, if it has one.
 Json? specialOf(Json msg) => msg['deleted'] == true ? null : (msg['special'] as Map?)?.cast<String, dynamic>();
@@ -56,11 +57,15 @@ class SpecialPart extends StatelessWidget {
         return Padding(
           key: const ValueKey('story-reply'),
           padding: const EdgeInsets.only(bottom: 2),
-          child: Row(children: [
-            Icon(_icon(kind), size: 14, color: Palette.muted),
-            const SizedBox(width: 6),
-            Flexible(child: EmojiText(text, store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: Palette.muted))),
-            if (quote != null) ...[const SizedBox(width: 6), Flexible(child: quote)],
+          // The story goes under the words where a longer language's leave it
+          // no room beside them.
+          child: Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(_icon(kind), size: 14, color: Palette.muted),
+              const SizedBox(width: 6),
+              Flexible(child: EmojiText(text, store: store, ours: true, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: Palette.muted))),
+            ]),
+            if (quote != null) quote,
           ]),
         );
       case 'story_reaction':
@@ -198,18 +203,18 @@ class ContactCard extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () => store.openDm(aci),
                   icon: const Icon(Icons.chat_bubble_rounded, size: 16),
-                  label: const Text('Message'),
+                  label: Text(Pure.chat('message', 'message_them')),
                 ),
               if (numbers.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: () {
                     final messenger = ScaffoldMessenger.maybeOf(context);
-                    copyText('${numbers.first['value']}', 'Number copied',
+                    copyText('${numbers.first['value']}', Pure.chat('message', 'number_copied'),
                         (words) => messenger?.showSnackBar(SnackBar(content: Text(words), backgroundColor: Palette.input)),
                         what: Copying.text);
                   },
                   icon: const Icon(Icons.copy_rounded, size: 16),
-                  label: const Text('Copy number'),
+                  label: Text(Pure.chat('message', 'copy_number')),
                 ),
             ]),
           ),

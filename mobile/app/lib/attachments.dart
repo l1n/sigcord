@@ -438,7 +438,7 @@ class _InlineImage extends StatelessWidget {
             if (done && store.filesUnreachable) return CantLoadHere(store: store, width: box.width, height: box.height);
             if (done) PictureSizes.none(id);
             // One that failed before keeps its note while it's asked for again.
-            if (done || known == Size.zero) return _FileTile(store: store, a: a, note: 'Couldn’t load the image');
+            if (done || known == Size.zero) return _FileTile(store: store, a: a, note: Pure.chat('media', 'not_image'));
             return PictureBox(
               size: box,
               child: DecoratedBox(
@@ -448,7 +448,7 @@ class _InlineImage extends StatelessWidget {
             );
           }
           final px = (maxW * MediaQuery.devicePixelRatioOf(context)).ceil();
-          Widget error(BuildContext _) => _FileTile(store: store, a: a, note: 'Can’t show this image');
+          Widget error(BuildContext _) => _FileTile(store: store, a: a, note: Pure.chat('media', 'cant_show'));
           // A GIF's size is in its header if the sender didn't say.
           final header = known == null && gif ? gifHeaderSize(b) : null;
           final size = known ?? (header == null ? null : PictureSizes.drew(id, header, said, max));
@@ -470,7 +470,7 @@ class _InlineImage extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: Semantics(
-                label: 'Image ${attachmentName(a)}',
+                label: Pure.chatLine('picture', {'name': attachmentName(a)}),
                 image: true,
                 child: gif ? GifImageSlot(child: _GifBadge(size: shown, sending: isSendingFile(a), child: img)) : img,
               ),
@@ -515,7 +515,7 @@ class _FileTile extends StatelessWidget {
       child: Material(
         color: Palette.on(context).sidebar,
         borderRadius: BorderRadius.circular(8),
-        child: Semantics(button: true, child: HeldMenu(open: () => store.openAttachment(a, share: true), name: 'Share', child: InkWell(
+        child: Semantics(button: true, child: HeldMenu(open: () => store.openAttachment(a, share: true), name: Pure.chat('media', 'share'), child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => store.openAttachment(a),
           onLongPress: () => store.openAttachment(a, share: true),
@@ -532,7 +532,7 @@ class _FileTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Palette.link, fontWeight: FontWeight.w600)),
-                  Text(note ?? [if (size.isNotEmpty) size, mime].join(' · '),
+                  Text(note ?? Pure.facts([size, mime]),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
                 ]),
               ),
@@ -540,12 +540,12 @@ class _FileTile extends StatelessWidget {
                 FetchButton(store: store, a: a)
               else ...[
                 IconButton(
-                  tooltip: 'Open',
+                  tooltip: Pure.chat('media', 'open'),
                   icon: Icon(Icons.open_in_new_rounded, size: 20, color: Palette.muted),
                   onPressed: () => store.openAttachment(a),
                 ),
                 IconButton(
-                  tooltip: 'Share',
+                  tooltip: Pure.chatLine('share_file', {'file': attachmentName(a)}),
                   icon: Icon(Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, size: 20, color: Palette.muted),
                   onPressed: () => store.openAttachment(a, share: true),
                 ),
@@ -666,9 +666,9 @@ class PendingAttachment extends StatelessWidget {
         ),
         if (onViewOnce != null)
           Tooltip(
-            message: viewOnce ? 'View once: on' : 'View once: off',
+            message: Pure.chat('media', viewOnce ? 'view_once_on' : 'view_once_off'),
             excludeFromSemantics: true,
-            child: Semantics(label: 'View once', toggled: viewOnce, enabled: true, child: InkWell(
+            child: Semantics(label: Pure.chatWords['view_once'] as String, toggled: viewOnce, enabled: true, child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => onViewOnce!(!viewOnce),
               child: Container(

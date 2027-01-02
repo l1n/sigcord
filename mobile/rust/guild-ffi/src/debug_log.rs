@@ -15,6 +15,7 @@
 //!
 //! Strings come back for `sg_free`.
 
+use crate::refusal::{err_json, panicked};
 use crate::{from_c, into_c, Session};
 use serde_json::{json, Value};
 use std::ffi::c_char;
@@ -68,6 +69,7 @@ pub unsafe extern "C" fn sg_log_export(req: *const c_char) -> *mut c_char {
         let v: Value = from_c(req).and_then(|r| serde_json::from_str(r).ok()).unwrap_or(Value::Null);
         let dir = v["dir"].as_str().unwrap_or("");
         if dir.is_empty() {
+            // Not translated: the app's own mistake.
             return json!({"err": "no folder to save it in"});
         }
         match guild_log::export(Path::new(dir), v["backend"].as_str().unwrap_or("unknown")) {
@@ -75,7 +77,7 @@ pub unsafe extern "C" fn sg_log_export(req: *const c_char) -> *mut c_char {
             Err(e) => json!({"err": e.to_string()}),
         }
     })
-    .unwrap_or_else(|_| json!({"err": "internal error (panic)"}));
+    .unwrap_or_else(|_| json!({"err": panicked().to_string()}));
     into_c(out.to_string())
 }
 
@@ -97,6 +99,7 @@ pub extern "C" fn sg_log_clear() {
 }
 
 /// The one line that goes with a log sent to the developer.
+// Not translated: the developer reads it, with the log.
 fn line(platform: &str) -> String {
     let app = guild_log::app();
     ["sigcord debug log", app.as_str(), platform].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
@@ -108,10 +111,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if head.get("method")?.as_str()? != "debug_log_send" {
         return None;
     }
-    let out = catch_unwind(AssertUnwindSafe(|| send(s, &head))).unwrap_or_else(|_| Err(anyhow::anyhow!("internal error (panic)")));
+    let out = catch_unwind(AssertUnwindSafe(|| send(s, &head))).unwrap_or_else(|_| Err(panicked()));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -119,7 +122,9 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
 /// message (Client::send_debug_log).
 fn send(s: &Arc<Session>, req: &Value) -> anyhow::Result<Value> {
     let developer = crate::parse_aci(req["developer"].as_str().unwrap_or(""))?;
+    // Not translated: the app's own mistake.
     let dir = req["dir"].as_str().filter(|d| !d.is_empty()).ok_or_else(|| anyhow::anyhow!("no folder to save the log in"))?;
+    // Not translated: the log has it.
     let path = guild_log::export(Path::new(dir), req["backend"].as_str().unwrap_or("Signal"))?;
     let c = s.client()?;
     // Core removes the file once it's sent (or dropped).

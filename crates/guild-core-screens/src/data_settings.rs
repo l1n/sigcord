@@ -104,20 +104,20 @@ pub fn page(s: &DataSettings, device: Device) -> Page {
     Page {
         title: TITLE.text(),
         storage: crate::storage_use::TITLE.text(),
-        downloads_title: auto_download::TITLE,
+        downloads_title: auto_download::TITLE.text(),
         downloads,
         downloads_note: auto_download::note(device),
-        photos: Pick { title: photo_quality::TITLE, note: photo_quality::NOTE, value: s.photos.name().into(), choices: qualities(s.photos) },
-        limits_title: keep_messages::TITLE,
+        photos: Pick { title: photo_quality::TITLE.text(), note: photo_quality::NOTE.text(), value: s.photos.name().into(), choices: qualities(s.photos) },
+        limits_title: keep_messages::TITLE.text(),
         keep: Pick {
-            title: keep_messages::KEEP,
-            note: keep_messages::KEEP_NOTE,
+            title: keep_messages::KEEP.text(),
+            note: keep_messages::KEEP_NOTE.text(),
             value: s.limits.keep.label().into(),
             choices: Keep::ALL.into_iter().map(|k| Choice { id: serde_json::json!(k), label: k.label().into(), note: None, on: k == s.limits.keep }).collect(),
         },
         length: Pick {
-            title: keep_messages::LENGTH,
-            note: keep_messages::LENGTH_NOTE,
+            title: keep_messages::LENGTH.text(),
+            note: keep_messages::LENGTH_NOTE.text(),
             value: keep_messages::length_label(s.limits.length),
             choices: LENGTHS.into_iter().map(|n| Choice { id: serde_json::json!(n), label: keep_messages::length_label(n), note: None, on: n == s.limits.length }).collect(),
         },
@@ -134,8 +134,8 @@ pub fn qualities(picked: Quality) -> Vec<Choice> {
 /// setting's. None: nothing among `files` it could change.
 pub fn quality_choice(files: &[crate::staging::File], picked: Quality) -> Option<Pick> {
     files.iter().any(crate::staging::applies_to).then(|| Pick {
-        title: photo_quality::CHOICE,
-        note: photo_quality::NOTE,
+        title: photo_quality::CHOICE.text(),
+        note: photo_quality::NOTE.text(),
         value: picked.name().into(),
         choices: qualities(picked),
     })

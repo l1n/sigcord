@@ -17,17 +17,19 @@
 //! under it. A 1:1 chat has only Mute @name. A plain Signal group keeps its
 //! levels: Signal's groups have mentions, as a server's channels do.
 
-use crate::choices::{self, Choice, LevelChoice};
+use crate::choices::{self, Above, Choice, LevelChoice};
+use crate::lang::Word;
 use crate::views::NotifyLevel;
 use crate::when::Local;
+use crate::word;
 use serde::{Deserialize, Serialize};
 
 /// The row that opens a place's levels.
-pub const NOTIFICATION_SETTINGS: &str = "Notification Settings";
+pub const NOTIFICATION_SETTINGS: Word = word!("Notification Settings", in "a menu, and the title of what it opens");
 
 /// Under the levels: what a mute and Nothing each let through (engine's
 /// maybe_notify).
-pub const LEVELS_NOTE: &str = "A mention still notifies while muted, but not with Nothing.";
+pub const LEVELS_NOTE: Word = word!("A mention still notifies while muted, but not with Nothing.");
 
 /// What a menu's entries are for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,23 +75,20 @@ pub struct Entry {
     pub footnote: Option<String>,
 }
 
-/// What the menus name `place` with after Mute and Unmute: a 1:1 chat by
-/// who it's with ("@Ada", as Discord's), else as `choices::mute_noun`.
-fn noun(place: &Place) -> String {
-    match place.kind.as_str() {
-        "dm" if !place.note_to_self && !place.name.trim().is_empty() => format!("@{}", place.name.trim()),
-        k => choices::mute_noun(k).to_string(),
-    }
+/// Who Mute and Unmute name: whom a 1:1 chat is with ("Mute @Ada", as
+/// Discord's); anything else goes by its kind (`choices::mute_label`).
+fn who(place: &Place) -> Option<&str> {
+    Some(place.name.trim()).filter(|name| place.kind == "dm" && !place.note_to_self && !name.is_empty())
 }
 
 /// What a place's levels follow by default: a channel its category or its
 /// server, a category its server; None where there's nothing above it.
-fn parent(place: &Place) -> Option<&'static str> {
+fn parent(place: &Place) -> Option<Above> {
     match place.kind.as_str() {
         "server" | "dm" | "group" => None,
-        "category" => Some("Server"),
-        _ if place.in_category => Some("Category"),
-        _ => Some("Server"),
+        "category" => Some(Above::Server),
+        _ if place.in_category => Some(Above::Category),
+        _ => Some(Above::Server),
     }
 }
 
@@ -99,21 +98,20 @@ fn parent(place: &Place) -> Option<&'static str> {
 /// Signal's don't, except one set before (on an older build), so it can
 /// be put back.
 pub fn entries(place: &Place, level: NotifyLevel, muted: bool, until: Option<Local>, now: Local, clock24: bool) -> Vec<Entry> {
-    let noun = noun(place);
     let mut out = vec![];
     if muted {
         let note = choices::muted_until(until, now, clock24);
-        out.push(Entry { kind: EntryKind::Unmute, label: format!("Unmute {noun}"), note: Some(note), ..Default::default() });
+        out.push(Entry { kind: EntryKind::Unmute, label: choices::unmute_label(&place.kind, who(place)), note: Some(note), ..Default::default() });
     } else {
-        out.push(Entry { kind: EntryKind::Mute, label: format!("Mute {noun}"), lengths: choices::mute_choices(), ..Default::default() });
+        out.push(Entry { kind: EntryKind::Mute, label: choices::mute_label(&place.kind, who(place)), lengths: choices::mute_choices(), ..Default::default() });
     }
     let leftover = !matches!(level, NotifyLevel::Default | NotifyLevel::All);
     if place.kind != "dm" || leftover {
         out.push(Entry {
             kind: EntryKind::Levels,
-            label: NOTIFICATION_SETTINGS.into(),
+            label: NOTIFICATION_SETTINGS.text().into(),
             levels: choices::levels_under(parent(place), level),
-            footnote: (place.kind != "dm").then(|| LEVELS_NOTE.into()),
+            footnote: (place.kind != "dm").then(|| LEVELS_NOTE.text().into()),
             ..Default::default()
         });
     }
@@ -156,7 +154,7 @@ mod tests {
         assert_eq!(e[1].kind, EntryKind::Levels);
         let lv: Vec<&str> = e[1].levels.iter().map(|l| l.label.as_str()).collect();
         assert_eq!(lv, ["All Messages", "Only @mentions", "Nothing"], "nothing above a server");
-        assert_eq!(e[1].footnote.as_deref(), Some(LEVELS_NOTE));
+        assert_eq!(e[1].footnote.as_deref(), Some(LEVELS_NOTE.text()));
 
         let cat = entries(&place("category"), NotifyLevel::Default, false, None, NOW, false);
         assert_eq!(labels(&cat), ["Mute Category", "Notification Settings"]);

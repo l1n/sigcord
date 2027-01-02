@@ -194,7 +194,7 @@ impl Client {
         }
         let s = self.scheduled_one(id)?;
         if let Some(why) = self.nowhere(&s) {
-            return Err(ClientError::Invalid(why));
+            return Err(ClientError::Invalid(why.into()));
         }
         let asked = self.asked_at(&s.group, now);
         self.change_scheduled(id, |s| (s.due, s.asked, s.missed, s.open) = (due, asked, None, false))
@@ -285,7 +285,7 @@ impl Client {
             }
             match scheduled::step(s.due, now, ready) {
                 Step::Wait(_) => {}
-                Step::Late => self.miss(&s, scheduled::LATE.into(), scheduled::LATE.into()),
+                Step::Late => self.miss(&s, scheduled::LATE.to_string(), scheduled::LATE.to_string()),
                 Step::Go => self.go_alone(&s, now),
             }
         }
@@ -297,7 +297,7 @@ impl Client {
     /// with why not, or it waits for what holds us to end.
     fn go_alone(&self, s: &Scheduled, now: u64) {
         if self.cleared_at(&s.group).is_some_and(|t| t >= s.asked) {
-            return self.miss(s, scheduled::CHAT_DELETED.into(), scheduled::CHAT_DELETED.into());
+            return self.miss(s, scheduled::CHAT_DELETED.to_string(), scheduled::CHAT_DELETED.to_string());
         }
         let msgs = self.scheduled_messages(s);
         let e = match msgs {
@@ -412,10 +412,10 @@ impl Client {
             }
         }
         if d.files.len() > MAX_WAITING {
-            return Err(ClientError::Invalid(format!("up to {MAX_WAITING} files go at once")));
+            return Err(ClientError::said(|| crate::tr_n!(n = MAX_WAITING, "up to {n} files go at once")));
         }
         if d.view_once && d.files.iter().any(|f| crate::outbox::view_once_ext(f, "", "").is_none()) {
-            return Err(ClientError::Invalid("view-once is for photos and videos".into()));
+            return Err(ClientError::Invalid(word!("view-once is for photos and videos").into()));
         }
         self.reachable(s)?;
         match self.may_post(g) {
@@ -431,11 +431,11 @@ impl Client {
     /// There's still a chat to send it to, with someone who'd have it.
     fn reachable(&self, s: &Scheduled) -> CResult<()> {
         if let Some(why) = self.nowhere(s) {
-            return Err(ClientError::Invalid(why));
+            return Err(ClientError::Invalid(why.into()));
         }
         let e = self.inner.engine.lock().unwrap();
         match crate::ids::dm_peer(&s.group) {
-            Some(peer) if e.is_blocked(&peer) => Err(ClientError::Invalid(scheduled::blocked(&e.place_title(&s.group)))),
+            Some(peer) if e.is_blocked(&peer) => Err(ClientError::said(|| scheduled::blocked(&e.place_title(&s.group)))),
             _ => Ok(()),
         }
     }
@@ -448,15 +448,15 @@ impl Client {
             if crate::ids::dm_peer(&s.group).is_some() || e.group(&s.group).is_some_and(|g| g.members.contains(&me)) {
                 return None;
             }
-            return Some(scheduled::GROUP_GONE.into());
+            return Some(scheduled::GROUP_GONE.to_string());
         };
         let there = matches!(e.locate(&s.group), Some((st, Some(_))) if st.manifest.server_id == *sid);
         match (e.manifest(sid), &s.draft.thread) {
             (Some(m), _) if !m.members.contains_key(&me) && m.owner != me => Some(scheduled::left_server(&m.name)),
             // Its name went with the server: kept since.
             (None, _) => Some(scheduled::left_server(s.server_name())),
-            _ if !there => Some(scheduled::CHANNEL_GONE.into()),
-            (Some(_), Some(t)) if e.thread_place(sid, t).is_none_or(|(g, _)| g != s.group) => Some(scheduled::THREAD_GONE.into()),
+            _ if !there => Some(scheduled::CHANNEL_GONE.to_string()),
+            (Some(_), Some(t)) if e.thread_place(sid, t).is_none_or(|(g, _)| g != s.group) => Some(scheduled::THREAD_GONE.to_string()),
             _ => None,
         }
     }
@@ -643,7 +643,7 @@ impl Client {
         };
         tokio::task::spawn_blocking(job).await.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| match e {
             crate::clean_media::Trouble::Io(e) if e.kind() == std::io::ErrorKind::NotFound => ClientError::Invalid(FILE_GONE.into()),
-            e => ClientError::Invalid(e.to_string()),
+            e => ClientError::said(|| e.to_string()),
         })
     }
 
@@ -670,8 +670,8 @@ impl Client {
                     let _ = std::fs::remove_dir_all(dir.join(format!("{}-{i}", s.id)));
                 }
                 s.draft.files.clear();
-                (s.making, s.draft.view_once, s.missed) = (false, false, Some(scheduled::CUT_COPYING.into()));
-                cut.push((s.clone(), scheduled::CUT_COPYING));
+                (s.making, s.draft.view_once, s.missed) = (false, false, Some(scheduled::CUT_COPYING.to_string()));
+                cut.push((s.clone(), scheduled::CUT_COPYING.text()));
                 if s.draft.text.trim().is_empty() {
                     self.forget_scheduled(s.id);
                     continue;
@@ -682,11 +682,11 @@ impl Client {
             }
             crate::outbox::scheduled_follow(&dir, s.id, &mut s.draft.files);
             if std::mem::take(&mut s.open) {
-                s.missed = Some(scheduled::CUT_OFF.into());
+                s.missed = Some(scheduled::CUT_OFF.to_string());
                 if let Err(e) = self.keep_scheduled(&s) {
                     tracing::warn!("{e}");
                 }
-                cut.push((s.clone(), scheduled::CUT_OFF));
+                cut.push((s.clone(), scheduled::CUT_OFF.text()));
             }
             items.push(s);
         }
@@ -804,7 +804,7 @@ impl Client {
             server: s.server.as_ref().map(|s| s.0.clone()),
             title,
             thread: d.thread.clone(),
-            thread_line: thread_name.map(|n| format!("In {n}")),
+            thread_line: thread_name.map(|n| crate::tr!("In {thread}", in "the thread a scheduled message goes to", thread = n)),
             message: e.unsent_view(&s.group, &message),
             source: d.text.clone(),
             due: s.due,
@@ -839,8 +839,8 @@ fn close(s: &mut Scheduled, now: u64) -> Option<&'static str> {
     if !std::mem::take(&mut s.open) || s.due > now || s.missed.is_some() {
         return None;
     }
-    s.missed = Some(scheduled::WHILE_OPEN.into());
-    Some(scheduled::PASSED_MEANWHILE)
+    s.missed = Some(scheduled::WHILE_OPEN.to_string());
+    Some(scheduled::PASSED_MEANWHILE.text())
 }
 
 #[cfg(test)]

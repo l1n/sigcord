@@ -6,6 +6,8 @@
 //! admin's client adds you.", and the two said a follow that's waiting
 //! with "the" and "its".
 
+use crate::tr;
+
 /// Why a channel can't be opened yet, or None when we're in its group:
 /// it's opt-in and we may follow it (`can_follow`), we follow it and wait
 /// for an admin's device (`waiting`), or we wait to be added.
@@ -15,11 +17,11 @@ pub fn join_note(joined: bool, can_follow: bool, waiting: bool) -> Option<String
     }
     Some(
         if can_follow {
-            "Opt-in channel: follow it to be added to its Signal group."
+            tr!("Opt-in channel: follow it to be added to its Signal group.")
         } else if waiting {
-            "Following: waiting for an admin's device to add you to its Signal group."
+            tr!("Following: waiting for an admin's device to add you to its Signal group.")
         } else {
-            "You're not in this channel's Signal group yet; an admin's device adds you."
+            tr!("You're not in this channel's Signal group yet; an admin's device adds you.")
         }
         .into(),
     )

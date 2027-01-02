@@ -114,7 +114,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
         if (!st.playing) _poll?.cancel();
       });
     } catch (e) {
-      widget.store.showNotice('Can’t play this voice message: $e');
+      widget.store.showNotice(Pure.chatLine('voice_not_played', {'why': '$e'}));
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -157,7 +157,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Semantics(
             button: true,
-            label: playing ? 'Pause voice message' : 'Play voice message',
+            label: Pure.chat('voice', playing ? 'pause_message' : 'play_message'),
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: loading ? null : _toggle,
@@ -177,7 +177,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
               container: true,
               excludeSemantics: true,
               slider: duration > 0,
-              label: duration > 0 ? null : 'Voice message, $size',
+              label: duration > 0 ? null : Pure.chatLine('voice_sized_said', {'size': size}),
               value: duration > 0 ? '${Pure.clock(position)} / ${Pure.clock(duration)}' : null,
               increasedValue: duration > 0 ? Pure.clock((position + 5000).clamp(0, duration)) : null,
               decreasedValue: duration > 0 ? Pure.clock((position - 5000).clamp(0, duration)) : null,
@@ -206,7 +206,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
               ),
               const SizedBox(height: 5),
               Text(
-                duration > 0 ? '${Pure.clock(position)} / ${Pure.clock(duration)}' : 'Voice message · $size',
+                duration > 0 ? '${Pure.clock(position)} / ${Pure.clock(duration)}' : Pure.chatLine('voice_sized', {'size': size}),
                 style: TextStyle(fontSize: 12, color: Palette.muted, fontFeatures: const [FontFeature.tabularFigures()]),
               ),
             ])),
@@ -261,7 +261,7 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
       final path = await NativeAudio.record();
       if (path == null) {
         // This press asked for the microphone; the next one records.
-        widget.store.showNotice('Microphone on. Hold the mic button to record.');
+        widget.store.showNotice(Pure.chat('voice', 'mic_on'));
         return;
       }
       if (_gone || !mounted) {
@@ -278,7 +278,7 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
       _report();
     } on PlatformException catch (e) {
       widget.store
-          .showNotice(e.code == 'denied' ? 'Microphone access is off. Turn it on in Settings to record.' : 'Can’t record: ${e.message}');
+          .showNotice(e.code == 'denied' ? Pure.chat('voice', 'mic_off') : Pure.chatLine('voice_not_recorded', {'why': e.message ?? e.code}));
     } finally {
       starting = false;
     }
@@ -304,7 +304,7 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
     }
     final (store, kept, open, send, chat) = (widget.store, widget.onKept, widget.chat, widget.send, _chat);
     final path = await _stop();
-    if (path == null) return store.showNotice('Hold the mic button to record a voice message.');
+    if (path == null) return store.showNotice(Pure.chat('voice', 'hold_again'));
     // Refused (slowmode, a timeout), it has been said why, and it waits as
     // one that was cut short does. So it does if another chat is open by
     // now: it isn't for that one.
@@ -396,17 +396,17 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
       button: true,
       enabled: on,
       liveRegion: recording ? true : null,
-      label: recording ? '${Pure.spoken('recording')}, ${Pure.spoken('record_send')}' : Pure.spoken('record'),
+      label: recording ? Pure.said([Pure.spoken('recording'), Pure.spoken('record_send')]) : Pure.spoken('record'),
       onTap: !on ? null : () => recording ? _end() : _start(),
       customSemanticsActions: {if (recording) CustomSemanticsAction(label: Pure.spoken('record_cancel')): _cancel},
       child: Tooltip(
-      message: 'Hold to record a voice message',
+      message: Pure.chat('voice', 'hold'),
       child: Listener(
         // (onLongPressCancel tells of every tap too.)
         onPointerCancel: (_) => _taken(),
         child: GestureDetector(
           // Spoken: above, where a tap starts and sends it.
-          onTap: on ? () => widget.store.showNotice('Hold the mic button to record, release to send.') : null,
+          onTap: on ? () => widget.store.showNotice(Pure.chat('voice', 'hold_how')) : null,
           onLongPressStart: on ? (_) => _start() : null,
           onLongPressMoveUpdate: on
               ? (d) {
@@ -450,7 +450,7 @@ class RecordingBar extends StatelessWidget {
         Text(Pure.clock(s * 1000),
             style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header, fontFeatures: const [FontFeature.tabularFigures()])),
         const Spacer(),
-        Text(cancelling ? 'Release to cancel' : '‹ Slide left to cancel',
+        Text(Pure.chat('voice', cancelling ? 'release' : 'slide'),
             style: TextStyle(color: cancelling ? Palette.danger : Palette.muted, fontSize: 13)),
       ]),
     );

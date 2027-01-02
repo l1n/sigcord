@@ -434,7 +434,7 @@ mixin _GifSlot<T extends StatefulWidget> on State<T> {
   /// Under Reduce Motion, ▶ over it; a tap starts it.
   Widget slot(Widget child) {
     if (!_still || _started) return child;
-    return Semantics(button: true, label: 'Play', child: GestureDetector(
+    return Semantics(button: true, label: Pure.chat('media', 'play'), child: GestureDetector(
       onTap: () {
         setState(() => _started = true);
         GifHub.instance._plan();
@@ -629,7 +629,7 @@ class _InlineVideoState extends State<InlineVideo> {
             child: Semantics(button: true, child: GestureDetector(
               onTap: () => viewAttachment(context, widget.store, widget.a, msg: widget.msg, thumb: info?.poster),
               child: Semantics(
-                label: 'Video ${attachmentName(widget.a)}${length == null ? '' : ', $length'}',
+                label: Pure.chatLine('video', {'name': attachmentName(widget.a), 'length': length}),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: SizedBox(
@@ -645,7 +645,7 @@ class _InlineVideoState extends State<InlineVideo> {
                               ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70))
                               : const _PlayCircle(),
                         ),
-                        _badge(length ?? 'Video', icon: Icons.movie_outlined),
+                        _badge(length ?? Pure.chat('media', 'video'), icon: Icons.movie_outlined),
                       ]),
                     ),
                   ),
@@ -728,10 +728,10 @@ class _VideoStageState extends State<VideoStage> {
   Widget build(BuildContext context) {
     final poster = _info?.poster ?? widget.thumb;
     if (_failed) {
-      return const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.videocam_off_outlined, size: 56, color: Colors.white54),
-        SizedBox(height: 8),
-        Text('Couldn’t play this video', key: ValueKey('viewer-video-failed'), style: TextStyle(color: Colors.white70)),
+      return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.videocam_off_outlined, size: 56, color: Colors.white54),
+        const SizedBox(height: 8),
+        Text(Pure.chat('media', 'not_played'), key: const ValueKey('viewer-video-failed'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
       ]));
     }
     final size = _info?.size;
@@ -745,7 +745,7 @@ class _VideoStageState extends State<VideoStage> {
           listenable: _ctl!,
           builder: (context, _) => _ctl!.playing || !_ctl!.ready
               ? const SizedBox()
-              : Center(child: Semantics(button: true, label: 'Play', child: GestureDetector(key: const ValueKey('viewer-video-big-play'), onTap: _ctl!.play, child: const _PlayCircle(size: 72)))),
+              : Center(child: Semantics(button: true, label: Pure.chat('media', 'play'), child: GestureDetector(key: const ValueKey('viewer-video-big-play'), onTap: _ctl!.play, child: const _PlayCircle(size: 72)))),
         ),
     ]);
   }
@@ -776,7 +776,7 @@ class _VideoControlsState extends State<VideoControls> {
             child: Row(children: [
               IconButton(
                 key: const ValueKey('viewer-video-play'),
-                tooltip: c.playing ? 'Pause' : 'Play',
+                tooltip: c.playing ? Pure.chat('media', 'pause') : Pure.chat('media', 'play'),
                 icon: Icon(c.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white),
                 onPressed: c.texture == null ? null : c.toggle,
               ),
@@ -812,7 +812,7 @@ class _VideoControlsState extends State<VideoControls> {
               ),
               IconButton(
                 key: const ValueKey('viewer-video-mute'),
-                tooltip: c.muted ? 'Unmute' : 'Mute',
+                tooltip: Pure.chat('media', c.muted ? 'unmute' : 'mute'),
                 icon: Icon(c.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white),
                 onPressed: c.texture == null ? null : () => c.setMuted(!c.muted),
               ),

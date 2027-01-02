@@ -41,6 +41,8 @@ use std::time::Duration;
 use aes::cipher::BlockCipherDecrypt as _;
 use anyhow::{anyhow, bail, ensure, Context as _};
 use flate2::read::GzDecoder;
+use guild_core::lang::{Reason, Word};
+use guild_core::word;
 use guild_core::backend::{Attachment, BackendEvent, CallInfo, LinkPreview, Quote, Sticker, TransferStatus};
 use guild_core::chat_style::FromSignal;
 use guild_core::stored::{Poll, Vote};
@@ -112,6 +114,11 @@ impl ArchiveKeys {
     }
 }
 
+/// A reason people read: its English for the log, their words for them.
+fn no(why: Word) -> Reason {
+    Reason(why.into())
+}
+
 fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.to_string())
 }
@@ -121,8 +128,9 @@ pub fn open(path: &Path, keys: &ArchiveKeys) -> anyhow::Result<Frames<impl Read>
     let len = std::fs::metadata(path)?.len();
     match verify(&mut BufReader::new(File::open(path)?), len, keys, &|| false)? {
         Verdict::Good => {}
+        // Not translated: a broken archive's details, as they come.
         Verdict::ForwardSecret => bail!("the archive uses forward secrecy, which a transfer never does"),
-        Verdict::Bad | Verdict::Stopped => bail!("the archive doesn't match its key (a wrong key, or it's damaged)"),
+        Verdict::Bad | Verdict::Stopped => bail!(no(word!("the archive doesn't match its key (a wrong key, or it's damaged)", in "why your older messages didn't come from your phone"))),
     }
     Ok(frames(BufReader::new(File::open(path)?).take(len - MAC_LEN), len, keys)?)
 }
@@ -136,6 +144,7 @@ enum Verdict {
 }
 
 /// Whether an archive of `len` bytes is whole and under these keys.
+// Not translated: a broken archive's details, as they come.
 fn verify(r: &mut impl Read, len: u64, keys: &ArchiveKeys, stop: &dyn Fn() -> bool) -> io::Result<Verdict> {
     if len < 16 + 16 + MAC_LEN {
         return Err(invalid("the archive is too short"));
@@ -207,6 +216,7 @@ impl<R: Read> CbcReader<R> {
         CbcReader { inner, aes, prev: iv, buf: vec![0u8; 64 << 10], out: vec![], pos: 0, last: None, done: false }
     }
 
+    // Not translated: a broken archive's details, as they come.
     fn fill(&mut self) -> io::Result<()> {
         self.out.clear();
         self.pos = 0;
@@ -278,6 +288,7 @@ impl<R: Read> Frames<R> {
     }
 
     /// The next message's bytes; `None` at the end.
+    // Not translated: a broken archive's details, as they come.
     pub fn next_bytes(&mut self) -> io::Result<Option<Vec<u8>>> {
         let Some(len) = read_varint(&mut self.r)? else { return Ok(None) };
         if len > MAX_FRAME {
@@ -290,6 +301,7 @@ impl<R: Read> Frames<R> {
 }
 
 /// `None` at a clean end.
+// Not translated: a broken archive's details, as they come.
 fn read_varint(r: &mut impl Read) -> io::Result<Option<u64>> {
     let mut v = 0u64;
     for i in 0..10 {
@@ -1359,18 +1371,20 @@ fn attachment(p: Option<&pb::FilePointer>, flag: i32, n: usize) -> Attachment {
 /// presage's).
 pub(crate) async fn attachment_file(m: &Mgr, id: &str) -> Option<anyhow::Result<Vec<u8>>> {
     if id.starts_with(GONE) {
-        return Some(Err(anyhow!("your phone didn't send this file with your history (it's still on your phone)")));
+        return Some(Err(no(word!("your phone didn't send this file with your history (it's still on your phone)")).into()));
     }
     // Core gives those it copied; this one it couldn't.
     if backup::is_local(id) {
-        return Some(Err(anyhow!("this file wasn't in your Signal backup")));
+        return Some(Err(no(word!("this file wasn't in your Signal backup")).into()));
     }
     let rest = id.strip_prefix(TRANSIT)?;
     Some(
         async {
+            // Not translated: a broken file's details, as they come.
             let (hash, ptr) = rest.split_once(':').context("a damaged attachment id")?;
             let hash = hex::decode(hash)?;
             let ptr = mapping::pointer_from_id(ptr)?;
+            // Not translated: a broken file's details, as they come.
             let key: [u8; 64] = ptr.key().try_into().map_err(|_| anyhow!("a damaged attachment key"))?;
             let mut push = PushService::new(m.registration_data().signal_servers, None, crate::admin::USER_AGENT);
             let dl = push.get_attachment(&ptr).await?;
@@ -1387,19 +1401,21 @@ pub(crate) async fn attachment_file(m: &Mgr, id: &str) -> Option<anyhow::Result<
 fn open_file(mut data: Vec<u8>, key: [u8; 64], size: u32, hash: &[u8]) -> anyhow::Result<Vec<u8>> {
     decrypt_in_place(key, &mut data)?;
     data.truncate(size as usize); // Signal pads files
-    ensure!(Sha256::digest(&data).as_slice() == hash, "the file isn't the one your phone had");
+    ensure!(Sha256::digest(&data).as_slice() == hash, no(word!("the file isn't the one your phone had")));
     Ok(data)
 }
 
 /// Read a checked archive's frames, sending what we keep to `ev` in
 /// batches, with how far it is among them. `now`: disappearing messages whose time is up by then are
 /// left out.
+// Not translated: for the log.
 pub fn import(frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSender<BackendEvent>) -> anyhow::Result<Imported> {
     import_as("history transfer", frames, me, now, ev, &|| false, false)
 }
 
 /// The same for what the log calls `what`, until `stop`; with `files`, those
 /// an on-device backup has too.
+// Not translated: a broken archive's details, as they come.
 fn import_as(what: &str, mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSender<BackendEvent>, stop: &dyn Fn() -> bool, files: bool) -> anyhow::Result<Imported> {
     frames.next_bytes()?.context("the archive is empty")?; // BackupInfo
     let mut imp = Importer::new(me, now);

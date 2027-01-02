@@ -199,7 +199,8 @@ class MapSheetState extends State<MapSheet> {
   /// Set close, so "Around here" and "Out of reach" fit whole.
   TextStyle get _small => TextStyle(color: Palette.muted, fontSize: 11, height: 1.15, letterSpacing: 0);
 
-  /// As many whole words as there's room for.
+  /// As many whole words as there's room for; where not one fits, or the
+  /// language puts no spaces between them, as many letters.
   String _cut(String text) {
     final size = MediaQuery.textScalerOf(context), style = DefaultTextStyle.of(context).style.merge(_small);
     bool fits(String t) {
@@ -215,6 +216,11 @@ class MapSheetState extends State<MapSheet> {
       final less = '${words.take(n).join(' ')}…';
       if (fits(less)) return less;
     }
+    final letters = text.characters;
+    for (var n = letters.length - 1; n > 0; n--) {
+      final less = '${letters.take(n).toString().trimRight()}…';
+      if (fits(less)) return less;
+    }
     return '';
   }
 
@@ -222,7 +228,7 @@ class MapSheetState extends State<MapSheet> {
   Widget _head(MapFriend f) {
     return Semantics(
       button: true,
-      label: [f.name, f.line].where((s) => s.isNotEmpty).join(', '),
+      label: Pure.said([f.name, f.line]),
       excludeSemantics: true,
       onTap: () => host.select(f.aci),
       child: InkWell(
@@ -319,7 +325,7 @@ class MapSheetState extends State<MapSheet> {
       rows.addAll(host.friends.map(_friend));
       final places = ((host.view['places'] as List?) ?? const []).cast<Json>();
       if (places.isNotEmpty) rows.add(_heading('your_places'));
-      rows.addAll([for (final p in places) _place(p['name'] as String, p['kind'] as String?, '', n(p, 'lat'), n(p, 'lon'))]);
+      rows.addAll([for (final p in places) _place(p['said'] as String, p['kind'] as String?, '', n(p, 'lat'), n(p, 'lon'))]);
     } else if (_found.isEmpty) {
       rows.add(Padding(padding: const EdgeInsets.all(16), child: Text(Pure.mapWord('none'), style: TextStyle(color: Palette.muted))));
     } else {

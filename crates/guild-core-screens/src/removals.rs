@@ -9,6 +9,7 @@ use crate::backend::{BackendError, GroupChange, GroupInfo};
 use crate::ids::*;
 use crate::manifest::Manifest;
 use crate::planner::{Index, Plan};
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Duration;
@@ -130,7 +131,7 @@ impl Trouble {
             BackendError::RateLimited { retry_after } => Trouble::Limited(*retry_after),
             BackendError::Challenge(c) => Trouble::Check(c.text()),
             BackendError::Forbidden(_) | BackendError::NotFound(_) | BackendError::Unsupported(_) => Trouble::Refused,
-            BackendError::Conflict | BackendError::Unreachable | BackendError::Cancelled | BackendError::Other(_) => Trouble::Later,
+            BackendError::Conflict | BackendError::Unreachable | BackendError::Cancelled | BackendError::Full | BackendError::Other(_) => Trouble::Later,
         }
     }
 
@@ -212,7 +213,7 @@ pub fn view(m: &Manifest, groups: &HashMap<GroupId, GroupInfo>, me: &Aci, name: 
     }
     // In the server's order, the control group first.
     let order: Vec<(GroupId, String)> =
-        std::iter::once((m.control_group.id, "the settings sync group".to_string())).chain(m.channels.iter().map(|c| (c.group.id, format!("#{}", c.name)))).filter(|(g, _)| owed.contains_key(g)).collect();
+        std::iter::once((m.control_group.id, tr!("the settings sync group", in "a Signal group of a server's own, in a list of its channels").to_string())).chain(m.channels.iter().map(|c| (c.group.id, format!("#{}", c.name)))).filter(|(g, _)| owed.contains_key(g)).collect();
     let everyone: BTreeSet<&Aci> = owed.values().flatten().collect();
     let mut people: Vec<RemovingPerson> = everyone
         .iter()
@@ -220,17 +221,17 @@ pub fn view(m: &Manifest, groups: &HashMap<GroupId, GroupInfo>, me: &Aci, name: 
             let places = |f: &dyn Fn(&GroupInfo) -> bool| -> Vec<String> { order.iter().filter(|(g, _)| owed[g].contains(*a) && groups.get(g).is_some_and(f)).map(|(_, n)| n.clone()).collect() };
             let (inside, asked) = (places(&|i| i.members.contains(*a)), places(&|i| i.pending.contains(*a) || i.requesting.contains(*a)));
             let text = if !inside.is_empty() {
-                format!("Still in {}", some(&inside))
+                tr!("Still in {groups}", in "someone who is being taken out of a server's Signal groups", groups = some(&inside))
             } else if !asked.is_empty() {
-                format!("Still invited to {}, or asking to join", some(&asked))
+                tr!("Still invited to {groups}, or asking to join", in "someone who is being taken out of a server's Signal groups", groups = some(&asked))
             } else {
-                "Making sure they're out".into()
+                tr!("Making sure they're out", in "someone who is being taken out of a server's Signal groups").into()
             };
             RemovingPerson { aci: a.0.clone(), name: name(a), text }
         })
         .collect();
     people.sort_by_key(|p| p.name.to_lowercase());
-    let more = (people.len() > LISTED).then(|| format!("and {} more", people.len() - LISTED));
+    let more = (people.len() > LISTED).then(|| tr_n!(n = people.len() - LISTED, "and 1 more", "and {n} more", in "under a list of people: how many it leaves out"));
     people.truncate(LISTED);
 
     let names_of = |pick: &dyn Fn(&GroupId) -> bool| -> (Vec<String>, Vec<String>) {
@@ -257,42 +258,41 @@ pub fn view(m: &Manifest, groups: &HashMap<GroupId, GroupInfo>, me: &Aci, name: 
     let mut note: Vec<String> = vec![];
     let ours = order.len() - not_ours.0.len();
     if ours > 0 && going.busy {
-        note.push("Taking them out now.".into());
+        note.push(tr!("Taking them out now.").into());
     } else if let Some(t) = held.filter(|_| ours > 0) {
         note.push(match t {
-            Trouble::Check(why) => format!("{why}. sigcord tries again after that."),
-            _ => "Signal is limiting how fast this device sends. sigcord will try again by itself.".into(),
+            Trouble::Check(why) => lang::sentences([lang::ended(why), tr!("sigcord tries again after that.").into()]),
+            _ => tr!("Signal is limiting how fast this device sends. sigcord will try again by itself.").into(),
         });
     } else if troubles.contains(&Trouble::Later) {
-        note.push("Signal didn't take the change yet. sigcord keeps trying by itself.".into());
+        note.push(tr!("Signal didn't take the change yet. sigcord keeps trying by itself.").into());
     } else if refused.0.is_empty() && ours > 0 {
-        note.push("Taking them out now.".into());
+        note.push(tr!("Taking them out now.").into());
     }
     if !refused.0.is_empty() && !going.busy {
-        note.push(format!("Signal didn't let this device change {}. {}", some(&refused.0), who_can(&refused.1)));
+        note.push(tr!("Signal didn't let this device change {groups}.", groups = some(&refused.0)));
+        note.push(who_can(&refused.1));
     }
     if !not_ours.0.is_empty() {
-        note.push(format!("You aren't a Signal admin of {}. {}", some(&not_ours.0), who_can(&not_ours.1)));
+        note.push(tr!("You aren't a Signal admin of {groups}.", groups = some(&not_ours.0)));
+        note.push(who_can(&not_ours.1));
     }
-    let retry = (!going.busy && held.is_none() && !troubles.is_empty()).then(|| "Try Again".to_string());
-    Some(RemovingView { title: "Still Being Removed".into(), people, more, note: note.join(" "), retry })
+    let retry = (!going.busy && held.is_none() && !troubles.is_empty()).then(|| tr!("Try Again", in "a button").to_string());
+    Some(RemovingView { title: tr!("Still Being Removed", in "a heading: people who are being taken out of a server's Signal groups").into(), people, more, note: lang::sentences(note), retry })
 }
 
 /// Who can take them out instead: their client does, once it runs.
 fn who_can(names: &[String]) -> String {
     match names {
-        [] => "Nobody else we know of can either.".into(),
-        [one] => format!("{one} can: it happens when they next open sigcord."),
-        many => format!("{} can: it happens when one of them next opens sigcord.", crate::lang::list(&many.iter().take(4).cloned().collect::<Vec<_>>())),
+        [] => tr!("Nobody else we know of can either.", in "after: Signal didn't let this device change #general.").into(),
+        [one] => tr!("{name} can: it happens when they next open sigcord.", name = one),
+        many => tr!("{names} can: it happens when one of them next opens sigcord.", names = lang::list(&many[..many.len().min(4)])),
     }
 }
 
 /// "#a, #b and #c"; past three, "#a, #b and 4 more".
 fn some(places: &[String]) -> String {
-    if places.len() <= 3 {
-        return crate::lang::list(places);
-    }
-    crate::lang::list(&[places[0].clone(), places[1].clone(), format!("{} more", places.len() - 2)])
+    lang::list_some(places, 3, 2)
 }
 
 #[cfg(test)]

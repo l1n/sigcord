@@ -90,6 +90,7 @@ impl Breaker {
     }
 }
 
+// Not translated: for the log.
 pub fn kind(e: &BackendError) -> &'static str {
     match e {
         BackendError::Unreachable => "timed out",
@@ -101,6 +102,7 @@ pub fn kind(e: &BackendError) -> &'static str {
         BackendError::Challenge(_) => "spam check",
         BackendError::RateLimited { .. } => "rate limited",
         BackendError::Conflict => "conflict",
+        BackendError::Full => "storage full",
     }
 }
 

@@ -50,10 +50,10 @@ impl Client {
     /// The messages they go as, all checked, none queued.
     pub(super) fn file_messages(&self, group: &GroupId, paths: &[String], caption: &str, first: Option<Quote>, rest: Option<Quote>, photos: Option<Quality>) -> CResult<Vec<OutgoingMessage>> {
         if paths.is_empty() {
-            return Err(ClientError::Invalid("no files to send".into()));
+            return Err(ClientError::Invalid(word!("no files to send").into()));
         }
         if paths.len() > MAX_WAITING {
-            return Err(ClientError::Invalid(format!("up to {MAX_WAITING} files go at once")));
+            return Err(ClientError::said(|| crate::tr_n!(n = MAX_WAITING, "up to {n} files go at once")));
         }
         let photos = Some(photos.unwrap_or_else(|| self.photo_quality()));
         let mut msgs = Vec::with_capacity(paths.len());

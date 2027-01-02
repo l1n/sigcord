@@ -18,6 +18,7 @@
 
 use super::Session;
 use crate::map_picture::{draw, Shot};
+use crate::refusal::{bad_request, err_json};
 use base64::Engine as _;
 use guild_core::friend_map::listening::Playing;
 use guild_core::{Aci, Client};
@@ -68,10 +69,10 @@ pub(crate) fn route(h: u64, s: &Arc<Session>, request: &str) -> Option<String> {
     if !OURS.contains(&head.get("method")?.as_str()?) {
         return None;
     }
-    let out = serde_json::from_value::<Req>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| s.client().and_then(|c| handle(h, s, &c, r)));
+    let out = serde_json::from_value::<Req>(head).map_err(bad_request).and_then(|r| s.client().and_then(|c| handle(h, s, &c, r)));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -81,6 +82,7 @@ fn handle(h: u64, s: &Arc<Session>, c: &Client, r: Req) -> anyhow::Result<Value>
         Req::MapExplored => json!(c.map_explored()),
         Req::MapExploredCells { z, x0, y0, x1, y1 } => {
             // A few screenfuls.
+            // Not translated: the app's own mistake.
             anyhow::ensure!(z <= 17 && x1 >= x0 && y1 >= y0 && u64::from(x1 - x0) * u64::from(y1 - y0) <= 400_000, "too big an area");
             json!(c.map_explored_cells(z, x0, y0, x1, y1))
         }
@@ -202,7 +204,7 @@ mod tests {
     /// these few words of its own.
     #[test]
     fn the_phones_own_words_are_these() {
-        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+        let app = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../app");
         let read = |p: &str| std::fs::read_to_string(app.join(p)).unwrap();
         let android = read("android/app/src/main/res/values/widgets.xml").replace("\\'", "'");
         let w = guild_core::friend_map::widget::WORDS;

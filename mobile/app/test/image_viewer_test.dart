@@ -191,7 +191,7 @@ void main() {
       await open(tester, [pic('a.png', thumb: thumb, load: () async => null)]);
       final note = tester.getRect(find.byKey(const ValueKey('viewer-fallback')));
       expect(note.left >= 0 && note.right <= 320, isTrue, reason: '$note');
-      for (final words in [find.textContaining('Couldn’t load'), find.text('Retry')]) {
+      for (final words in [find.textContaining('Couldn\'t load'), find.text('Retry')]) {
         final r = tester.getRect(words);
         expect(note.expandToInclude(r), note, reason: '$r in $note');
       }

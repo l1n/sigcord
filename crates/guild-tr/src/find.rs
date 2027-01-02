@@ -159,9 +159,12 @@ fn closing(t: &[Token], open: usize) -> usize {
 
 /// Past the statement, field, arm or whole function that starts at `from`.
 fn end_of_item(t: &[Token], from: usize) -> usize {
-    let mut i = from;
+    let (mut i, mut function) = (from, false);
     while i < t.len() {
         match t[i].kind {
+            // `fn f<A, B>() -> Result<A, B> {`: these commas don't end it.
+            Kind::Name if t[i].named("fn") && t.get(i + 1).is_some_and(|n| n.kind == Kind::Name) => function = true,
+            Kind::Mark(',') if function => {}
             // Its attributes come first.
             Kind::Mark('#') if t.get(i + 1).is_some_and(|n| n.is('[')) => i = closing(t, i + 1),
             Kind::Mark('{') => {
@@ -274,6 +277,8 @@ mod tests {
             fn h(s: &str) { match s { "Not This" => 1, "Or This" | "And This" => 2, _ => 3 }; if s == "Nor This" {} }
             // Not translated: it goes to Signal.
             fn sent() -> String { format!("It stays {x}") }
+            // Not translated: for the log.
+            fn read<A, B>(a: A) -> Result<A, B> { Err("It stays too")? }
             fn j() -> [&str; 2] { [
                 // Not translated: a name.
                 "Stays Too",

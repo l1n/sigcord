@@ -42,6 +42,9 @@ meaning by tab, and GIFs were behind another button.
   emoji, sent big". They stay because a sticker is the only way people on
   Signal's own app see one, and come last because they're small pictures
   with a place of their own under Emoji.
+* **The chat's stickers hold still** while its panel shows stickers, on the
+  desktop too: what moves is what's being picked from, and no more than one
+  screenful is decoded.
 * **A tap sends at once** and the panel stays for the next. Recents move
   when it next opens, not under the finger.
 * **Typing offers stickers** in a row above the box, as Signal does, when

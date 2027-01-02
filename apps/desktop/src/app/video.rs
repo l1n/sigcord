@@ -399,6 +399,7 @@ impl GuildApp {
             // Made up: two screens, and two windows, as X11's and Windows'
             // picker has them.
             Capture::MadeUp => {
+                // Not translated: made up, for the shots and tests.
                 self.call.picker = Some(vec![
                     ShareChoice::screen("Built-in Retina Display", 3024, 1964, true),
                     ShareChoice::screen("Studio Display", 5120, 2880, false),
@@ -468,7 +469,7 @@ impl GuildApp {
     pub(super) fn react_in_video(&mut self, value: &str, cx: &mut Context<Self>) {
         self.call.tray = None;
         if self.call.local.is_some() && !self.call.video.reactions.add(value) {
-            self.notify_error("That reaction couldn't be shown.", cx);
+            self.notify_error(guild_core::chat_pages::message::WORDS.reaction_failed.text(), cx);
         }
         cx.notify();
     }
@@ -524,7 +525,7 @@ impl GuildApp {
         if self.call.capture != Capture::MadeUp {
             return;
         }
-        super::safety::open_user_settings(cx.entity(), window, cx);
+        super::safety::open_user_settings(cx.entity(), window, cx).read(cx).scroll.scroll_to_item(super::safety::VIDEO_CHECK);
         self.camera_test(true, cx);
     }
 }

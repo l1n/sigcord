@@ -12,6 +12,7 @@ use gpui_kit::component::WindowExt as _;
 
 /// The key context of each part of the window, for `keys.rs`: a control in
 /// one has the keyboard, not nothing.
+// Not translated: a name for the program.
 pub const CONTEXT: &str = "Part";
 
 /// The parts F6 goes through, in its order. One that isn't drawn is skipped.

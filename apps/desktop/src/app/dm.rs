@@ -6,6 +6,8 @@ use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use guild_core::new_message::{matching, NewMessagePerson};
+use guild_core::chat_pages::home;
+use crate::outcome;
 
 /// The other person in a 1:1 chat (us, for Note to Self).
 pub(super) fn dm_peer(group_b64: &str) -> Option<Aci> {
@@ -84,7 +86,7 @@ impl GuildApp {
     pub(super) fn open_dm(&mut self, peer: Aci, cx: &mut Context<Self>) {
         match self.client.open_dm(&peer) {
             Ok(g) => self.open_home_chat(g.to_base64(), cx),
-            Err(e) => self.notify_error(e.to_string(), cx),
+            Err(e) => self.notify_error(moderation::error_text(&e), cx),
         }
     }
 
@@ -167,10 +169,7 @@ impl GuildApp {
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("timer", px(18.)).text_color(if on.is_some() || open { t::text_strong() } else { t::muted() }))
             .children(on.map(|s| div().text_sm().text_color(t::text()).child(SharedString::from(guild_core::fmt::short_duration(s as u64)))))
-            .says_tip(match on {
-                Some(s) => format!("Disappearing messages: {}", guild_core::fmt::long_duration(s as u64)),
-                None => "Disappearing messages".into(),
-            })
+            .says_tip(home::disappearing_tip(on))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.timer_menu = !this.timer_menu;
                 cx.notify();
@@ -210,7 +209,7 @@ impl GuildApp {
                 this.timer_menu = false;
                 cx.notify();
             }))
-            .child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("DISAPPEARING MESSAGES"));
+            .child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(home::WORDS.disappearing_heading.text()));
         // Signal's timers, from core (the phone's too), with one set on
         // another device kept among them.
         for (i, c) in guild_core::choices::disappearing_choices(current.map(u64::from)).into_iter().enumerate() {
@@ -239,7 +238,7 @@ impl GuildApp {
                     })),
             );
         }
-        menu = menu.child(div().px_2().pt_1p5().pb_1().text_xs().text_color(t::faint()).words("Applies to new messages in this chat, for both of you."));
+        menu = menu.child(div().px_2().pt_1p5().pb_1().text_xs().text_color(t::faint()).words(home::WORDS.disappearing_note.text()));
         Some(menu.into_any_element())
     }
 }
@@ -276,14 +275,14 @@ impl NewMessage {
         cx.spawn_in(window, async move |this, cx| {
             let r = h.await;
             let _ = this.update_in(cx, |f, window, cx| {
-                match r {
+                match outcome::of(r.map(Ok)) {
                     Ok(guild_core::new_message::FoundPerson { aci: Some(aci), .. }) => {
                         f.lookup = None;
                         window.close_dialog(cx);
                         let _ = f.app.update(cx, |a, cx| a.open_dm(Aci(aci), cx));
                     }
                     Ok(found) => f.lookup = Some(found.notice),
-                    Err(e) => f.lookup = Some(Some(format!("Couldn't look that up: {e}"))),
+                    Err(why) => f.lookup = Some(Some(why)),
                 }
                 cx.notify()
             });
@@ -361,7 +360,7 @@ impl Render for NewMessage {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(words.not_in_contacts.to_uppercase()))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(guild_core::lang::capitals(words.not_in_contacts).to_string()))
                     .child(
                         div()
                             .flex()

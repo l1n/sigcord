@@ -1,4 +1,4 @@
-//! "sigcord 0.1.1 is available — Restart to update": a card above the
+//! "Update available: 0.1.1 — Restart to update": a card above the
 //! sidebar's bottom, as Signal Desktop shows its updates, plus one system
 //! notification per build. With "Install updates automatically" on (the
 //! default), the update also installs as the app quits, and restarts the
@@ -18,14 +18,17 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::desktop_os::DesktopOs;
+use guild_core::lang::{Why, Word};
 use guild_core::presence::PresenceState;
-use guild_core::Client;
+use guild_core::{tr, update_words as words, word, Client};
 use std::path::PathBuf;
+
+pub(super) const RESTART: Word = word!("Restart to update", in "a button: sigcord closes, and opens as the new version");
 
 enum Phase {
     Ready,
     Installing,
-    Failed(String),
+    Failed(Why),
     /// This build was installed, didn't start, and the old one came back.
     DidntStart,
     /// Installed, but it didn't reopen by itself: say what to do.
@@ -214,7 +217,7 @@ fn notify_once(r: &Ready) -> Option<(String, String)> {
         return None;
     }
     let _ = std::fs::write(&mark, &build);
-    Some((format!("sigcord {} is available", r.name), "Restart sigcord to update.".into()))
+    Some((words::available(&r.name), tr!("Restart sigcord to update.").into()))
 }
 
 /// What the app is doing, and where to come back to, from the main window.
@@ -226,9 +229,9 @@ impl Banner {
     fn label(&self, r: &Ready) -> String {
         // bundle.sh keeps one version name across builds: then say which.
         if r.name == self.ours {
-            format!("sigcord {} ({}) is available", r.name, r.build_text)
+            words::available(&format!("{} ({})", r.name, r.build_text))
         } else {
-            format!("sigcord {} is available", r.name)
+            words::available(&r.name)
         }
     }
 
@@ -312,7 +315,10 @@ impl Banner {
             Ok::<_, super::bundle::InstallError>(super::bundle::relaunch_watched(&bundle, &dir, &flags))
         });
         cx.spawn(async move |this, cx| {
-            let res = job.await.unwrap_or_else(|e| Err(super::bundle::InstallError::Failed(e.to_string())));
+            let res = job.await.unwrap_or_else(|e| {
+                tracing::error!("updates: the install broke off: {e}");
+                Err(super::bundle::InstallError::Failed(guild_core::client_error::BROKE_OFF.into()))
+            });
             if let Ok(Ok(())) = res {
                 cx.update(|cx| cx.quit());
                 return;
@@ -322,7 +328,7 @@ impl Banner {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => {
                         tracing::warn!("updates: installed, but couldn't reopen: {e}");
-                        b.phase = Phase::Done(format!("It's installed. Quit sigcord ({}) and open it again to finish.", if cfg!(target_os = "macos") { "⌘Q" } else { "Ctrl+Q" }));
+                        b.phase = Phase::Done(tr!("It's installed. Quit sigcord ({keys}) and open it again to finish.", in "an update", keys = if cfg!(target_os = "macos") { "⌘Q" } else { "Ctrl+Q" }));
                     }
                     Err(super::bundle::InstallError::NotWritable(dir)) => {
                         if let Some(r) = b.ready.as_mut() {
@@ -331,7 +337,7 @@ impl Banner {
                         b.phase = Phase::Ready;
                     }
                     Err(super::bundle::InstallError::Failed(why)) => {
-                        tracing::warn!("updates: {why}");
+                        tracing::warn!("updates: {}", why.log());
                         b.phase = Phase::Failed(why);
                     }
                 }
@@ -350,38 +356,38 @@ impl Banner {
             return Some(self.ready_card(&r, cx));
         }
         let name = self.updated.clone()?;
-        let buttons = div().flex().gap_2().pt_1().child(Button::new("update-ok").small().primary().label("OK").on_click(cx.listener(|b, _, _, cx| {
+        let buttons = div().flex().flex_wrap().gap_2().pt_1().child(Button::new("update-ok").small().primary().label(tr!("OK", in "a button: takes the notice away that sigcord was updated")).on_click(cx.listener(|b, _, _, cx| {
             b.updated = None;
             cx.notify();
         })));
-        Some((format!("sigcord updated to {name}"), "circle-check", "You're on the new version.".into(), buttons))
+        Some((tr!("sigcord updated to {version}", version = name), "circle-check", tr!("You're on the new version.").into(), buttons))
     }
 
     fn ready_card(&self, r: &Ready, cx: &mut Context<Self>) -> (String, &'static str, String, Div) {
         let title = self.label(r);
         let auto_on = settings::auto_install(cx) && auto::tried(&self.dir) != Some(r.build);
         let (icon, line): (&str, String) = match (&self.phase, &r.blocked) {
-            (Phase::Installing, _) => ("loader", "Installing…".into()),
-            (Phase::DidntStart, _) => ("triangle-alert", format!("It was installed but didn't start, so this is sigcord {} again.", self.ours)),
-            (Phase::Failed(why), _) => ("triangle-alert", format!("The update didn't install: {why}")),
+            (Phase::Installing, _) => ("loader", tr!("Installing…", in "an update").into()),
+            (Phase::DidntStart, _) => ("triangle-alert", tr!("It was installed but didn't start, so this is sigcord {version} again.", in "an update", version = self.ours)),
+            (Phase::Failed(why), _) => ("triangle-alert", tr!("The update didn't install: {why}", why = &**why)),
             (Phase::Done(what), _) => ("circle-check", what.clone()),
             (Phase::Ready, Some(_)) if super::bundle::translocated(&self.bundle) => (
                 "triangle-alert",
-                "sigcord can't update itself: macOS runs it from a temporary copy. Move sigcord to Applications and open it from there.".into(),
+                tr!("sigcord can't update itself: macOS runs it from a temporary copy. Move sigcord to Applications and open it from there.").into(),
             ),
-            (Phase::Ready, Some(dir)) => ("triangle-alert", format!("sigcord can't update itself: it can't write to {}. Move the new copy there yourself.", dir.display())),
-            (Phase::Ready, None) if auto_on => ("download", "It installs when you quit, or while you're away.".into()),
-            (Phase::Ready, None) => ("download", "Restart to update.".into()),
+            (Phase::Ready, Some(dir)) => ("triangle-alert", tr!("sigcord can't update itself: it can't write to {folder}. Move the new copy there yourself.", folder = dir.display())),
+            (Phase::Ready, None) if auto_on => ("download", tr!("It installs when you quit, or while you're away.", in "an update").into()),
+            (Phase::Ready, None) => ("download", tr!("Restart to update.", in "under: Update available").into()),
         };
-        let mut buttons = div().flex().gap_2().pt_1();
+        let mut buttons = div().flex().flex_wrap().gap_2().pt_1();
         match (&self.phase, &r.blocked) {
             (Phase::Installing | Phase::Done(_), _) => {}
             (Phase::Ready, Some(_)) => {
                 let zip = r.zip.clone();
                 let label = match DesktopOs::current() {
-                    DesktopOs::Mac => "Show in Finder",
-                    DesktopOs::Linux | DesktopOs::Web => "Show in Files",
-                    DesktopOs::Windows => "Show in Explorer",
+                    DesktopOs::Mac => tr!("Show in Finder", in "a button: the update that was downloaded"),
+                    DesktopOs::Linux | DesktopOs::Web => tr!("Show in Files", in "a button: the update that was downloaded"),
+                    DesktopOs::Windows => tr!("Show in Explorer", in "a button: the update that was downloaded"),
                 };
                 buttons = buttons.child(Button::new("update-show").small().primary().label(label).on_click(move |_, _, cx| {
                     if cfg!(target_os = "macos") {
@@ -392,17 +398,17 @@ impl Banner {
                 }));
             }
             (Phase::Failed(_) | Phase::DidntStart, _) => {
-                buttons = buttons.child(Button::new("update-retry").small().primary().label("Try again").on_click(cx.listener(|b, _, window, cx| {
+                buttons = buttons.child(Button::new("update-retry").small().primary().label(words::TRY_AGAIN.text()).on_click(cx.listener(|b, _, window, cx| {
                     b.phase = Phase::Ready;
                     b.restart_clicked(window, cx);
                 })));
             }
             (Phase::Ready, None) => {
-                buttons = buttons.child(Button::new("update-restart").small().primary().label("Restart to update").on_click(cx.listener(|b, _, window, cx| b.restart_clicked(window, cx))));
+                buttons = buttons.child(Button::new("update-restart").small().primary().label(RESTART.text()).on_click(cx.listener(|b, _, window, cx| b.restart_clicked(window, cx))));
             }
         }
         if !matches!(self.phase, Phase::Installing) {
-            buttons = buttons.child(Button::new("update-later").small().ghost().label("Later").on_click(cx.listener(|b, _, _, cx| {
+            buttons = buttons.child(Button::new("update-later").small().ghost().label(words::LATER.text()).on_click(cx.listener(|b, _, _, cx| {
                 b.dismissed = true;
                 cx.notify();
             })));

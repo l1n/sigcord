@@ -12,6 +12,7 @@
 //! webhook_origin {host, bridged_from?} → "Posted through a webhook that Ada's app hosts."
 //! ```
 
+use crate::refusal::bad_request;
 use guild_core::channel_editor as ce;
 use guild_core::event_rules::ChannelPick;
 use serde::Deserialize;
@@ -73,7 +74,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
             if !METHODS.contains(&head.get("method")?.as_str()?) {
                 return None;
             }
-            json!({"err": format!("bad request: {e}")})
+            json!({"err": bad_request(e).to_string()})
         }
     };
     Some(out.to_string())

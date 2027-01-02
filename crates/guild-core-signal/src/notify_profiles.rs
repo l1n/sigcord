@@ -9,8 +9,10 @@
 //! ([`SignalProfiles`]), and ours ([`Shared`]).
 
 use crate::ids::GroupId;
+use crate::lang::Word;
 use crate::local_clock::{moment, Zone};
 use crate::server_folders::{Said, Stamp};
+use crate::word;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +35,7 @@ impl From<Target> for String {
     }
 }
 
+// Not translated: a broken file's, for the log.
 impl TryFrom<String> for Target {
     type Error = &'static str;
     fn try_from(s: String) -> Result<Target, &'static str> {
@@ -307,20 +310,17 @@ pub enum Op {
     Off,
 }
 
-/// On a call's line, after what it was ("Missed voice call").
-pub const WHILE_ON: &str = "while notification profile on";
-
 /// The longest name, as Signal-Android's.
 pub const MAX_NAME: usize = 32;
 pub const MAX_PROFILES: usize = 20;
 
-pub const NO_NAME: &str = "Must have a name";
-pub const NAME_TAKEN: &str = "A profile with this name already exists";
-pub const NO_DAYS: &str = "Schedule must have at least one day";
-pub const GONE: &str = "That profile isn't there any more.";
-pub const SIGNALS: &str = "That profile is from Signal: change it in Signal on your phone.";
-pub const TOO_MANY: &str = "That's as many profiles as sigcord keeps. Delete one first.";
-pub const TOO_MUCH: &str = "That's more chats than your profiles can hold. Add a server instead of its channels, or take some out.";
+pub const NO_NAME: Word = word!("Must have a name", in "what's wrong with a notification profile: it");
+pub const NAME_TAKEN: Word = word!("A profile with this name already exists");
+pub const NO_DAYS: Word = word!("Schedule must have at least one day", in "what's wrong with a notification profile's times");
+pub const GONE: Word = word!("That profile isn't there any more.", in "a notification profile");
+pub const SIGNALS: Word = word!("That profile is from Signal: change it in Signal on your phone.", in "a notification profile");
+pub const TOO_MANY: Word = word!("That's as many profiles as sigcord keeps. Delete one first.", in "notification profiles");
+pub const TOO_MUCH: Word = word!("That's more chats than your profiles can hold. Add a server instead of its channels, or take some out.", in "notification profiles");
 
 impl Shared {
     /// Take in what another of our devices has: in any order, any number of
@@ -375,15 +375,15 @@ impl Shared {
             Op::Look { id, name, emoji, color } => {
                 let name: String = name.trim().chars().take(MAX_NAME).collect();
                 if name.is_empty() {
-                    return Err(NO_NAME);
+                    return Err(NO_NAME.text());
                 }
                 let list = self.list();
                 if signal.usable().iter().chain(&list).any(|p| p.name == name && Some(&p.id) != id.as_ref()) {
-                    return Err(NAME_TAKEN);
+                    return Err(NAME_TAKEN.text());
                 }
                 let id = match id {
                     Some(id) => id.clone(),
-                    None if list.len() >= MAX_PROFILES => return Err(TOO_MANY),
+                    None if list.len() >= MAX_PROFILES => return Err(TOO_MANY.text()),
                     None => {
                         let id = uuid::Uuid::new_v4().simple().to_string();
                         let schedule = Said { stamp: stamp.clone(), is: Schedule::default() };
@@ -401,9 +401,10 @@ impl Shared {
             Op::Schedule { id, schedule } => {
                 let p = self.own(id)?;
                 if schedule.days == 0 && schedule.on {
-                    return Err(NO_DAYS);
+                    return Err(NO_DAYS.text());
                 }
                 if !schedule.sane() {
+                    // Not translated: no app offers one that isn't.
                     return Err("that isn't a time");
                 }
                 p.schedule = Said { stamp, is: *schedule };
@@ -416,13 +417,13 @@ impl Shared {
                 }
                 if *on && packed(self).len() > ROOM {
                     *self = before;
-                    return Err(TOO_MUCH);
+                    return Err(TOO_MUCH.text());
                 }
             }
             Op::Delete { id } => *self.own(id)? = Ours { gone: true, ..Default::default() },
             Op::On { id, how } => {
                 let list = self.list();
-                let p = signal.usable().iter().chain(&list).find(|p| p.id == *id).ok_or(GONE)?;
+                let p = signal.usable().iter().chain(&list).find(|p| p.id == *id).ok_or(GONE.text())?;
                 let until = match how {
                     How::Open => p.schedule.running(zone, now).map(|(_, end)| end),
                     How::Hour => Some(now + 3_600_000),
@@ -437,9 +438,9 @@ impl Shared {
 
     fn own(&mut self, id: &str) -> Result<&mut Ours, &'static str> {
         if id.starts_with(FROM_SIGNAL) {
-            return Err(SIGNALS);
+            return Err(SIGNALS.text());
         }
-        self.profiles.get_mut(id).filter(|p| !p.gone).ok_or(GONE)
+        self.profiles.get_mut(id).filter(|p| !p.gone).ok_or(GONE.text())
     }
 
     /// Signal's storage says something new: whether that's a later word than

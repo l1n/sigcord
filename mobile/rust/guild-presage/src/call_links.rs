@@ -11,6 +11,8 @@
 //!
 //! The parsing and proving are plain functions, tested against params made
 //! here; only `call_link_auth` and `call_link_create_auth` talk to Signal.
+//!
+//! Not translated: ours, or Signal's, and nothing a person can mend: the log has it.
 
 use crate::{other, Mgr};
 use base64::Engine as _;

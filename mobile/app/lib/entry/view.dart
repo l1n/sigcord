@@ -128,6 +128,7 @@ class EntryView extends StatelessWidget {
     Widget? scene(double? width) => moving == null
         ? null
         : SizedBox(width: width, child: MovingPicture(scene: moving['scene'] as String, from: moving['from'] as int));
+    // Not translated: a picture's name.
     if (screen['people'] case final String who) {
       // As tall as there's room for with the words and the button under it.
       final h = (box.maxHeight * .42).clamp(130.0, 292.0);
@@ -140,7 +141,7 @@ class EntryView extends StatelessWidget {
         if (url == null)
           Padding(
             padding: const EdgeInsets.only(top: 10),
-            child: SlowWait(Pure.entryWords['asking'] as String, again: again, color: look.text, spins: false),
+            child: SlowWait(Pure.entryWords['asking'] as String, log: 'code', again: again, color: look.text, spins: false),
           )
         else if (screen['small'] case final String small)
           Padding(padding: const EdgeInsets.only(top: 9), child: _small(look, small)),
@@ -235,7 +236,7 @@ class EntryView extends StatelessWidget {
       if (busy != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Center(child: SlowWait(busy!, key: ValueKey(busy), again: again, color: look.text, beside: true)),
+          child: Center(child: SlowWait(busy!, log: 'entry', key: ValueKey(busy), again: again, color: look.text, beside: true)),
         ),
       if (error != null)
         Padding(
@@ -549,15 +550,10 @@ class _EntryLeftState extends State<EntryLeft> {
             ),
             const SizedBox(width: 8),
             Flexible(
-              child: Text.rich(
-                TextSpan(style: TextStyle(fontSize: 13.5, color: look.text), children: [
-                  TextSpan(text: '${l['before']} '),
-                  TextSpan(
-                    text: l['time'] as String,
-                    style: TextStyle(color: look.head, fontWeight: FontWeight.w700, fontFeatures: const [FontFeature.tabularFigures()]),
-                  ),
-                  TextSpan(text: ' ${l['after']}'),
-                ]),
+              child: _Line(
+                l['line'] as List,
+                style: TextStyle(fontSize: 13.5, color: look.text, fontFeatures: const [FontFeature.tabularFigures()]),
+                strong: look.head,
               ),
             ),
           ]),

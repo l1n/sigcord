@@ -1,6 +1,8 @@
 //! PNG and APNG: the picture, its frames and its colours stay, by a list;
 //! text, times, EXIF and chunks of anyone's own go, and what follows the
 //! end. A chunk kept is kept whole, its checksum too.
+//!
+//! Not translated: what files have in them.
 
 use super::{be32, exif, icc, Plan, Res, Src};
 use std::io::Read;

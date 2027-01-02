@@ -7,6 +7,8 @@
 //! A camera maker's own raw is a TIFF as well (NEF, ARW, CR2 …), but takes
 //! the maker's notes to develop, and the serial number is among those, so
 //! it isn't sent.
+//!
+//! Not translated: what files have in them.
 
 use super::boxes::joined;
 use super::{icc, jpeg, Plan, Res, Src, Trouble};

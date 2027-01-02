@@ -86,7 +86,7 @@ void main() {
     await openSettings(tester, store);
     final tile = find.byKey(const ValueKey('delete-server'));
     await tester.scrollUntilVisible(tile, 200, scrollable: find.byType(Scrollable).last);
-    expect(tester.widget<Text>(find.descendant(of: tile, matching: find.text('Delete server'))).style?.color, Palette.danger);
+    expect(tester.widget<Text>(find.descendant(of: tile, matching: find.text('Delete Server'))).style?.color, Palette.danger);
     await tester.tap(tile);
     await tester.pumpAndSettle();
     expect(find.text('Server Settings'), findsNothing, reason: 'the settings closed');

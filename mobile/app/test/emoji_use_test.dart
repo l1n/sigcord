@@ -221,7 +221,7 @@ void main() {
     await _picker(tester, store, [], forReaction: true);
     await tester.tap(find.byKey(const ValueKey('customize-reactions')));
     await tester.pumpAndSettle();
-    expect(find.text('Customize reactions'), findsOneWidget);
+    expect(find.text('Customize Reactions'), findsOneWidget);
     expect(find.textContaining('From your Signal account.'), findsOneWidget);
   });
 

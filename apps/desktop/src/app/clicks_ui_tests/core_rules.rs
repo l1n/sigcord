@@ -3,6 +3,7 @@
 //! back as what it is. The editor used to list its own, in its own order.
 
 use super::*;
+use guild_core::manifest::ChannelKind;
 
 #[gpui_kit::test]
 fn the_channel_editor_offers_cores_kinds(cx: &mut TestAppContext) {
@@ -25,6 +26,35 @@ fn the_channel_editor_offers_cores_kinds(cx: &mut TestAppContext) {
         s.draw();
         assert_eq!(read(&s), k);
     }
+}
+
+/// A new channel's category is core's pick for its kind until one is picked;
+/// then, or from a category's own "+", it stays, as Discord's does.
+#[gpui_kit::test]
+fn a_new_channels_category_goes_with_its_kind(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let form = s.update(|a, w, cx| crate::forms::open_create_channel(cx.entity(), a, w, cx)).expect("a server is open");
+    let app = s.app();
+    let shelves: Vec<_> = s.cx.read(|cx| app.read(cx).tree().categories.iter().filter_map(guild_core::admin_view::Shelf::of).collect());
+    let pick = |kind: ChannelKind| guild_core::admin_view::default_category(&shelves, kind).map(String::from);
+    let (chat, voice) = (pick(ChannelKind::Text), pick(ChannelKind::Voice));
+    assert!(chat.is_some() && voice.is_some() && chat != voice, "the demo has a category for each");
+    let set = |s: &Sweep, f: &dyn Fn(&mut crate::forms::ChannelForm)| {
+        s.vcx().update(|_, cx| {
+            form.update(cx, |form, _| {
+                f(form);
+                form.category.clone()
+            })
+        })
+    };
+    assert_eq!(set(&s, &|_| ()), chat);
+    assert_eq!(set(&s, &|f| f.set_key("voice")), voice);
+    assert_eq!(set(&s, &|f| f.set_key("forum")), chat);
+    assert_eq!(set(&s, &|f| f.set_category(chat.clone())), chat);
+    assert_eq!(set(&s, &|f| f.set_key("stage")), chat, "picked: it stays");
+    assert_eq!(set(&s, &|f| f.set_category(None)), None);
+    assert_eq!(set(&s, &|f| f.set_key("voice")), None, "so does none");
 }
 
 /// The composers' placeholders are core's (`app_words::placeholder`, the

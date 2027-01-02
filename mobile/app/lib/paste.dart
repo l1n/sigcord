@@ -53,7 +53,7 @@ List<PickedFile> takeFiles(List<PickedFile> adding,
   }
   final s = Pure.stageFiles(filesJson(waiting), filesJson(adding));
   final words = [if (went != null && s.take.isNotEmpty) went, if (s.notice != null) s.notice!];
-  if (words.isNotEmpty) say(words.join(' '));
+  if (words.isNotEmpty) say(Pure.sentences(words));
   return [for (final i in s.take) adding[i]];
 }
 
@@ -74,7 +74,7 @@ ContentInsertionConfiguration keyboardPictures(void Function(PickedFile) stage, 
       }
       final data = c.data;
       if (data == null || data.isEmpty) {
-        failed?.call('Couldn’t paste that picture.');
+        failed?.call(Pure.chatLine('not_pasted'));
         return;
       }
       stage(await savePasted(data, c.mimeType));
@@ -168,7 +168,7 @@ Widget pasteMenu(BuildContext context, EditableTextState state,
         items.insert(
           at + 1,
           ContextMenuButtonItem(
-            label: 'Paste image',
+            label: Pure.chat('composer', 'paste_image'),
             onPressed: () {
               state.hideToolbar();
               final why = refused?.call();
@@ -178,7 +178,7 @@ Widget pasteMenu(BuildContext context, EditableTextState state,
               }
               ClipboardPictures.take().then((f) {
                 if (f != null) onPicture(f);
-              }, onError: (Object e) => failed?.call('Couldn’t paste that picture.'));
+              }, onError: (Object e) => failed?.call(Pure.chatLine('not_pasted')));
             },
           ),
         );

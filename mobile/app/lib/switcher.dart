@@ -105,7 +105,9 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
   int _seq = 0;
 
   /// Discord's prefixes, a tap away: they're fiddly to type on a phone.
-  static const prefixes = [('#', 'Channels'), ('@', 'People'), ('*', 'Servers'), ('!', 'Voice')];
+  static List<(String, String)> get prefixes => [
+        for (final (key, word) in const [('#', 'channels'), ('@', 'people'), ('*', 'servers'), ('!', 'voice')]) (key, Pure.chat('find', word)),
+      ];
 
   @override
   void initState() {
@@ -154,7 +156,7 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
           controller: q,
           autofocus: true,
           textInputAction: TextInputAction.go,
-          decoration: const InputDecoration(hintText: 'Where would you like to go?', border: InputBorder.none, filled: false),
+          decoration: InputDecoration(hintText: Pure.chat('find', 'where_to'), border: InputBorder.none, filled: false),
           onChanged: (_) => _run(),
           onSubmitted: (_) {
             if (results.isNotEmpty) widget.onPick(results.first);
@@ -180,7 +182,7 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
         if (idle && results.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Text('RECENT AND UNREAD', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+            child: Text(Pure.chat('find', 'recent'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
           ),
         Expanded(
           child: results.isEmpty

@@ -8,7 +8,7 @@ use super::*;
 impl GuildApp {
     pub(super) fn viewed_mark(&self, ix: usize, m: &MessageView, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = m.viewed.as_ref()?;
-        let tip = format!("{} by {}", if v.played { "Played" } else { "Viewed" }, v.by.join(", "));
+        let tip = v.spoken.clone();
         Some(
             div()
                 .id(("viewed-mark", ix))

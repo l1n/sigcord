@@ -9,7 +9,13 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use guild_core::my_profile::{self as mp, MyProfileView, PhotoEdit, PhotoSource, ProfileEdit, SquareCrop};
+use guild_core::lang::{capitals, Word};
+use guild_core::profile_words::WORDS as W;
+use guild_core::{tr, word, ClientError};
 use std::io::Read as _;
+
+const FIRST_NAME: Word = word!("First name", in "over the box for yours");
+const LAST_NAME: Word = word!("Last name", in "over the box for yours");
 
 /// The box the square is chosen in.
 const PICK_BOX: f32 = 200.;
@@ -45,14 +51,14 @@ pub(super) fn overlay(w: u32, h: u32, crop: SquareCrop, bx: f32) -> (f32, f32, f
 /// A picked file, read up to the size core takes (a device file would
 /// never end).
 fn read_picture(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("Couldn't read that file: {e}."))?;
+    let meta = std::fs::metadata(path).map_err(|e| tr!("Couldn't read that file: {why}.", in "a picture", why = e))?;
     if !meta.is_file() {
-        return Err("That isn't a picture file.".into());
+        return Err(tr!("That isn't a picture file.").into());
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(mp::PHOTO_MAX_INPUT as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("Couldn't read that file: {e}."))?;
+        .map_err(|e| tr!("Couldn't read that file: {why}.", in "a picture", why = e))?;
     Ok(bytes)
 }
 
@@ -117,7 +123,7 @@ impl MyProfileSettings {
             cx.observe(&e, |_, _, cx| cx.notify()).detach();
             e
         };
-        let (given, family, about, emoji) = (input("First name (required)"), input("Last name (optional)"), input("Write a few words about yourself"), input("🙂"));
+        let (given, family, about, emoji) = (input(W.first_name.text()), input(W.last_name.text()), input(tr!("Write a few words about yourself", in "in the empty box: About, in your profile")), input("🙂"));
         let mut slider = |min: f32, max: f32, value: f32, set: fn(&mut Picked, f32)| {
             let s = cx.new(|_| SliderState::new().min(min).max(max).step(0.01).default_value(value));
             cx.subscribe(&s, move |this: &mut Self, _, ev: &SliderEvent, cx| {
@@ -176,7 +182,7 @@ impl MyProfileSettings {
                 let view = match view {
                     Ok(v) => v,
                     Err(e) => {
-                        f.said = Some((format!("Couldn't read your profile: {}", moderation::error_text(&e)), true));
+                        f.said = Some((guild_core::profile_words::not_loaded(&moderation::error_text(&e)), true));
                         cx.notify();
                         return;
                     }
@@ -202,7 +208,7 @@ impl MyProfileSettings {
     }
 
     fn pick_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose a profile photo".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr!("Choose a profile photo", in "the system's file picker").into()) }, cx);
         let rt = self.app.read(cx).rt.clone();
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -219,9 +225,10 @@ impl MyProfileSettings {
                     Ok::<_, String>((file, src))
                 })
                 .await
-                .map_err(|e| e.to_string())?
+                .unwrap_or_else(|_| Err(guild_core::client_error::BROKE_OFF.to_string()))
+                .map_err(|why| ClientError::Invalid(why.into()))
             });
-            let res = h.await.map_err(|e| e.to_string()).and_then(|r| r);
+            let res = crate::outcome::of(h.await);
             let _ = this.update_in(cx, |f, w, cx| {
                 f.busy = false;
                 match res {
@@ -293,16 +300,15 @@ impl MyProfileSettings {
             let res = h.await;
             let _ = this.update_in(cx, |f, w, cx| {
                 f.busy = false;
-                f.said = Some(match res {
-                    Ok(Ok(())) => {
+                f.said = Some(match crate::outcome::of(res) {
+                    Ok(()) => {
                         // Read back, so Save waits for the next change.
                         f.photo = Photo::Keep;
                         f.loaded = None;
                         f.load(w, cx);
-                        ("Saved. Your phone and other linked devices are told to update too.".into(), false)
+                        (W.saved.text().into(), false)
                     }
-                    Ok(Err(e)) => (moderation::error_text(&e), true),
-                    Err(e) => (e.to_string(), true),
+                    Err(why) => (why, true),
                 });
                 cx.notify();
             });
@@ -329,7 +335,8 @@ impl MyProfileSettings {
         let short = p.width.min(p.height).max(1) as f64;
         let room = |long: u32| 1.0 - crop.size * short / long.max(1) as f64 > 0.001;
         let slider = |label: &'static str, s: &Entity<SliderState>, on: bool| {
-            div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(label)).child(Slider::new(s).accessibility_label(label).disabled(!on))
+            let label = capitals(label);
+            div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(label.clone())).child(Slider::new(s).accessibility_label(label).disabled(!on))
         };
         div()
             .pt_3()
@@ -354,17 +361,17 @@ impl MyProfileSettings {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(slider("ZOOM", &self.zoom, true))
-                    .child(slider("LEFT ↔ RIGHT", &self.pan_x, room(p.width)))
-                    .child(slider("UP ↕ DOWN", &self.pan_y, room(p.height)))
-                    .child(div().text_xs().text_color(t::faint()).words("The circle is how Signal shows it.")),
+                    .child(slider(tr!("Zoom", in "a slider: how much of a picture is used"), &self.zoom, true))
+                    .child(slider(tr!("Left ↔ right", in "a slider: where the square sits on a picture"), &self.pan_x, room(p.width)))
+                    .child(slider(tr!("Up ↕ down", in "a slider: where the square sits on a picture"), &self.pan_y, room(p.height)))
+                    .child(div().text_xs().text_color(t::faint()).words(tr!("The circle is how Signal shows it.", in "your new photo"))),
             )
             .into_any_element()
     }
 }
 
 /// A field's label with its count, red past Signal's limit.
-fn counted(label: &'static str, text: &str, max: usize) -> Div {
+fn counted(label: Word, text: &str, max: usize) -> Div {
     let n = mp::length(text);
     div()
         .pt_2()
@@ -372,7 +379,7 @@ fn counted(label: &'static str, text: &str, max: usize) -> Div {
         .flex()
         .justify_between()
         .text_xs()
-        .child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words(label))
+        .child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words(capitals(label.text())))
         .when(n > 0, |d| d.child(div().text_color(if n > max { t::danger_text() } else { t::faint() }).words(format!("{n}/{max}"))))
 }
 
@@ -393,16 +400,16 @@ impl Render for MyProfileSettings {
         let changed = self.changed(cx);
         let ready = self.loaded.is_some() && !self.busy;
         let photo_note = match &self.photo {
-            Photo::Set(_) => "New photo: choose its square below, then save.",
-            Photo::Remove => "The photo will be removed when you save.",
-            Photo::Keep => "Signal shows photos round. Any picture works: it's cropped square and saved again as a JPEG of at most 640 px, so location and camera details in the file aren't sent.",
+            Photo::Set(_) => tr!("New photo: choose its square below, then save."),
+            Photo::Remove => W.photo_goes.text(),
+            Photo::Keep => W.about_photo.text(),
         };
         div()
             .flex()
             .flex_col()
             .pb_4()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("MY PROFILE"))
-            .child(div().pt_0p5().text_sm().text_color(t::muted()).words("Your Signal profile. Everyone you chat with on Signal sees it, here and in the Signal apps."))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(capitals(guild_core::settings_words::MY_PROFILE.text())))
+            .child(div().pt_0p5().text_sm().text_color(t::muted()).words(W.about_profile.text()))
             .child(
                 div()
                     .pt_3()
@@ -421,9 +428,9 @@ impl Render for MyProfileSettings {
                                 div()
                                     .flex()
                                     .gap_2()
-                                    .child(Button::new("profile-photo-pick").small().label(if has_photo { "Change Photo" } else { "Add Photo" }).disabled(!ready).on_click(cx.listener(|f, _, w, cx| f.pick_photo(w, cx))))
+                                    .child(Button::new("profile-photo-pick").small().label(if has_photo { W.change_photo } else { W.add_photo }.text()).disabled(!ready).on_click(cx.listener(|f, _, w, cx| f.pick_photo(w, cx))))
                                     .when(has_photo, |d| {
-                                        d.child(Button::new("profile-photo-remove").small().ghost().label("Remove Photo").disabled(!ready).on_click(cx.listener(|f, _, _, cx| {
+                                        d.child(Button::new("profile-photo-remove").small().ghost().label(W.remove_photo.text()).disabled(!ready).on_click(cx.listener(|f, _, _, cx| {
                                             f.photo = if f.current_photo.is_some() { Photo::Remove } else { Photo::Keep };
                                             cx.notify();
                                         })))
@@ -440,16 +447,16 @@ impl Render for MyProfileSettings {
                 div()
                     .flex()
                     .gap_3()
-                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted("FIRST NAME", &given, mp::NAME_MAX_CHARS)).child(Input::new(&self.given).aria_label("First name")))
-                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted("LAST NAME", &family, mp::NAME_MAX_CHARS)).child(Input::new(&self.family).aria_label("Last name"))),
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted(FIRST_NAME, &given, mp::NAME_MAX_CHARS)).child(Input::new(&self.given).aria_label(FIRST_NAME.text())))
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted(LAST_NAME, &family, mp::NAME_MAX_CHARS)).child(Input::new(&self.family).aria_label(LAST_NAME.text()))),
             )
-            .child(counted("ABOUT", &about, mp::ABOUT_MAX_CHARS))
+            .child(counted(W.about, &about, mp::ABOUT_MAX_CHARS))
             .child(
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.emoji).aria_label("About, emoji")))
-                    .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.about).aria_label("About"))),
+                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.emoji).aria_label(W.emoji.text())))
+                    .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.about).aria_label(W.about.text()))),
             )
             .child(
                 div()
@@ -457,9 +464,9 @@ impl Render for MyProfileSettings {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(Button::new("profile-save").primary().label(if self.busy { "Saving…" } else { "Save Profile" }).disabled(!ready || !changed).on_click(cx.listener(|f, _, w, cx| f.save(w, cx))))
-                    .when(changed && ready, |d| d.child(Button::new("profile-reset").ghost().label("Reset").on_click(cx.listener(|f, _, w, cx| f.reset(w, cx)))))
-                    .when(self.loaded.is_none() && self.said.is_none(), |d| d.child(div().text_sm().text_color(t::faint()).words("Loading your profile…"))),
+                    .child(Button::new("profile-save").primary().label(if self.busy { tr!("Saving…", in "on a button, while your profile goes to Signal") } else { guild_core::button_words::SAVE_CHANGES.text() }).disabled(!ready || !changed).on_click(cx.listener(|f, _, w, cx| f.save(w, cx))))
+                    .when(changed && ready, |d| d.child(Button::new("profile-reset").ghost().label(tr!("Reset", in "a button: your profile as it was, without what you changed")).on_click(cx.listener(|f, _, w, cx| f.reset(w, cx)))))
+                    .when(self.loaded.is_none() && self.said.is_none(), |d| d.child(div().text_sm().text_color(t::faint()).words(tr!("Loading your profile…")))),
             )
             .children(self.said.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).words(text.clone())))
             .child(div().pt_5().child(self.username.clone()))

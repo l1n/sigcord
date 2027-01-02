@@ -10,6 +10,7 @@ use super::wire::Payload;
 use super::{FriendMap, MapEvent, Out};
 use crate::backend::Sticker;
 use crate::ids::{Aci, PackRef};
+use crate::{tr, tr_n};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -43,12 +44,12 @@ impl FriendMap {
             most: MOST,
             quick,
             quick_most: QUICK_MOST,
-            quick_title: "Your burst wheel",
-            quick_reset: "Back to the usual ones",
-            hint: "Tap fast, or hold",
-            mute: "Mute their buzzes and bursts",
-            unmute: "Unmute their buzzes and bursts",
-            buzz_back: "Buzz back",
+            quick_title: tr!("Your burst wheel", in "a title: the emoji and stickers in a ring, to send a friend many of at once"),
+            quick_reset: tr!("Back to the usual ones", in "a button: the emoji and stickers in a ring, to send a friend many of at once"),
+            hint: tr!("Tap fast, or hold", in "how to send a friend many emoji at once"),
+            mute: tr!("Mute their buzzes and bursts"),
+            unmute: tr!("Unmute their buzzes and bursts"),
+            buzz_back: tr!("Buzz back", in "a button: buzz a friend who buzzed you"),
         }
     }
 
@@ -56,7 +57,7 @@ impl FriendMap {
     /// those installed in our Signal.
     pub fn set_burst_quick(&mut self, art: Vec<Art>, packs: BTreeSet<PackRef>) -> Result<Vec<Out>, String> {
         if art.len() > QUICK_MOST {
-            return Err(format!("the wheel holds {QUICK_MOST}"));
+            return Err(tr_n!(n = QUICK_MOST, "the wheel holds {n}", in "how many emoji and stickers fit in a ring"));
         }
         for a in &art {
             check(a, &packs)?;
@@ -72,8 +73,8 @@ impl FriendMap {
 /// Whether a burst can be of this: one emoji, or a sticker of a pack of ours.
 pub fn check(a: &Art, packs: &BTreeSet<PackRef>) -> Result<(), String> {
     match a {
-        Art::Emoji(e) if !is_emoji(e) => Err("that isn't one emoji".into()),
-        Art::Sticker(s) if !packs.contains(&s.pack) => Err("add its pack to your stickers first".into()),
+        Art::Emoji(e) if !is_emoji(e) => Err(tr!("that isn't one emoji").into()),
+        Art::Sticker(s) if !packs.contains(&s.pack) => Err(tr!("add its pack to your stickers first").into()),
         _ => Ok(()),
     }
 }
@@ -174,7 +175,7 @@ fn last_hour(q: &mut VecDeque<u64>, now: u64) -> usize {
 }
 
 fn counter(n: u32) -> String {
-    format!("×{n}")
+    tr!("×{n}", in "how many times, over an emoji a friend sends many of: ×12")
 }
 
 fn kind(a: &BurstArt) -> &'static str {
@@ -198,10 +199,10 @@ impl FriendMap {
     /// installed in our Signal.
     pub fn burst(&mut self, friend: &Aci, art: BurstArt, taps: u32, packs: &BTreeSet<PackRef>, now: u64) -> Result<(Burst, Vec<Out>), String> {
         if !self.state.enabled {
-            return Err("turn the map on first".into());
+            return Err(tr!("turn the map on first").into());
         }
         if !self.is_friend(friend, now) {
-            return Err("bursts are for friends on your map".into());
+            return Err(tr!("bursts are for friends on your map").into());
         }
         let taps = taps.clamp(1, TAPS);
         let mut out = vec![];
@@ -220,7 +221,7 @@ impl FriendMap {
                 }
                 let q = self.bursts.sent.entry(friend.clone()).or_default();
                 if last_hour(q, now) >= PER_HOUR {
-                    return Err("that's a lot of bursts: give them a while".into());
+                    return Err(tr!("that's a lot of bursts: give them a while").into());
                 }
                 q.push_back(now);
                 // The one before it, of something else, ends here.
@@ -282,6 +283,7 @@ impl FriendMap {
 
     /// A friend's count. The caller has judged who it's from and how many
     /// payloads they've sent.
+    // Not translated: for the log.
     pub(super) fn receive_burst(&mut self, from: &Aci, w: Wire, now: u64, out: &mut Vec<Out>) -> Result<(), &'static str> {
         if !self.is_friend(from, now) {
             return Err("not from a friend this device knows on the map");
@@ -331,7 +333,7 @@ impl FriendMap {
                 let n = name(a);
                 BurstView {
                     aci: a.clone(),
-                    line: if mine { format!("You to {n}") } else { format!("{n} to you") },
+                    line: if mine { tr!("You to {name}", in "who sends many emoji to whom: You to Ada", name = n) } else { tr!("{name} to you", in "who sends many emoji to whom: Ada to you", name = n) },
                     name: n,
                     mine,
                     id: b.id,

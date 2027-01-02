@@ -37,7 +37,7 @@ Future<Json?> plainGroupView(GuildStore store, String group) async {
 Future<void> copyGroupLink(GuildStore store, String group) => store.run(() async {
       final url = await store.guild.call('group_link', {'group': group}) as String;
       // Said where the system doesn't say it (copied.dart).
-      await copyText(url, 'Group link copied.', store.showNotice, what: Copying.link);
+      await copyText(url, Pure.chat('group', 'link_copied'), store.showNotice, what: Copying.link);
     });
 
 Future<void> showGroupSettings(BuildContext context, GuildStore store, String group) =>
@@ -182,19 +182,19 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: const Text('Edit group'),
+        title: Text(Pure.chat('group', 'edit_title')),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(key: const ValueKey('group-name'), controller: name, decoration: const InputDecoration(labelText: 'Group name')),
+          TextField(key: const ValueKey('group-name'), controller: name, decoration: InputDecoration(labelText: Pure.chat('group', 'name'))),
           TextField(
               key: const ValueKey('group-description'),
               controller: about,
               maxLines: 3,
               minLines: 1,
-              decoration: const InputDecoration(labelText: 'Description')),
+              decoration: InputDecoration(labelText: Pure.chat('group', 'description'))),
         ]),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(key: const ValueKey('group-save'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+          TextButton(key: const ValueKey('group-save'), onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.button('save'))),
         ],
       ),
     );
@@ -240,7 +240,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
         ListTile(
           key: const ValueKey('member-make-admin'),
           leading: const Icon(Icons.shield_outlined),
-          title: const Text('Make admin'),
+          title: Text(Pure.chat('group', 'make_admin')),
           onTap: () {
             Navigator.pop(ctx);
             _do('set_group_admin', {'member': m['aci'], 'on': true});
@@ -250,7 +250,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
         ListTile(
           key: const ValueKey('member-remove-admin'),
           leading: const Icon(Icons.remove_moderator_outlined),
-          title: const Text('Remove as admin'),
+          title: Text(Pure.chat('group', 'remove_admin')),
           onTap: () {
             Navigator.pop(ctx);
             _askThen(m['remove_admin'] as Json?, 'set_group_admin', {'member': m['aci'], 'on': false});
@@ -260,7 +260,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
         ListTile(
           key: const ValueKey('member-remove'),
           leading: Icon(Icons.person_remove_outlined, color: Palette.danger),
-          title: Text('Remove from group', style: TextStyle(color: Palette.danger)),
+          title: Text(Pure.chat('group', 'remove_from_group'), style: TextStyle(color: Palette.danger)),
           onTap: () {
             Navigator.pop(ctx);
             _askThen(m['remove'] as Json?, 'remove_from_group', {'member': m['aci']});
@@ -277,7 +277,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   Widget _person(Json m, {String? tag, Widget? trailing}) {
     final name = m['name'] as String? ?? '';
     final acts = m['can_make_admin'] == true || m['can_remove_admin'] == true || m['can_remove'] == true;
-    final tags = [if (m['me'] == true) 'You', if (m['admin'] == true) 'Admin', if (tag != null) tag];
+    final tags = [if (m['me'] == true) Pure.chat('group', 'you'), if (m['admin'] == true) Pure.chat('group', 'admin'), if (tag != null) tag];
     return ListTile(
       key: ValueKey('person-${m['aci']}'),
       leading: PersonAvatar(store: store, name: name, seed: m['aci'] as String? ?? '', radius: 18),
@@ -294,7 +294,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     if (v == null) {
       return Scaffold(
         appBar: AppBar(title: Text(Pure.plainGroupWords['group_settings'] as String)),
-        body: Center(child: gone ? Text("You're no longer in this group.", style: TextStyle(color: Palette.muted)) : const CircularProgressIndicator()),
+        body: Center(child: gone ? Text(Pure.chat('group', 'gone'), style: TextStyle(color: Palette.muted)) : const CircularProgressIndicator()),
       );
     }
     final powers = (v['powers'] as Json?) ?? const {};
@@ -340,46 +340,46 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
             padding: const EdgeInsets.only(top: 8),
             child: Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
               OutlinedButton.icon(
-                  key: const ValueKey('group-edit'), onPressed: () => _editDetails(v), icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+                  key: const ValueKey('group-edit'), onPressed: () => _editDetails(v), icon: const Icon(Icons.edit_outlined), label: Text(Pure.chat('group', 'edit'))),
               OutlinedButton.icon(
-                  key: const ValueKey('group-photo'), onPressed: _pickPhoto, icon: const Icon(Icons.photo_camera_outlined), label: const Text('Photo')),
+                  key: const ValueKey('group-photo'), onPressed: _pickPhoto, icon: const Icon(Icons.photo_camera_outlined), label: Text(Pure.chat('group', 'change_photo'))),
               if ((v['photo'] as String? ?? '').isNotEmpty)
-                TextButton(key: const ValueKey('group-photo-remove'), onPressed: () => _do('set_group_photo', const {}), child: const Text('Remove photo')),
+                TextButton(key: const ValueKey('group-photo-remove'), onPressed: () => _do('set_group_photo', const {}), child: Text(Pure.chat('group', 'remove_photo'))),
             ]),
           ),
-        _section('MEMBERS'),
+        _section(Pure.chat('group', 'members')),
         if (powers['add'] == true)
           ListTile(
             key: const ValueKey('group-add-people'),
             leading: CircleAvatar(radius: 18, backgroundColor: Palette.accent, child: Icon(Icons.person_add_alt_1, color: Palette.onAccent, size: 20)),
-            title: const Text('Add people'),
+            title: Text(Pure.chat('group', 'add_people')),
             onTap: () => showAddPeople(context, store, widget.group),
           ),
         for (final m in members) _person(m),
         for (final m in invited)
           _person(m,
-              tag: 'Invited',
+              tag: Pure.chat('group', 'invited'),
               trailing: m['can_remove'] == true
-                  ? TextButton(onPressed: () => _askThen(m['remove'] as Json?, 'remove_from_group', {'member': m['aci']}), child: const Text('Cancel invite'))
+                  ? TextButton(onPressed: () => _askThen(m['remove'] as Json?, 'remove_from_group', {'member': m['aci']}), child: Text(Pure.chat('group', 'cancel_invite')))
                   : null),
-        if (requesting.isNotEmpty) _section('REQUESTS TO JOIN'),
+        if (requesting.isNotEmpty) _section(Pure.chat('group', 'requests')),
         for (final m in requesting)
           _person(m,
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 TextButton(
                     key: ValueKey('deny-${m['aci']}'),
                     onPressed: () => _do('answer_group_request', {'member': m['aci'], 'approve': false}),
-                    child: const Text('Deny')),
+                    child: Text(Pure.chat('group', 'deny'))),
                 FilledButton(
                     key: ValueKey('approve-${m['aci']}'),
                     onPressed: () => _do('answer_group_request', {'member': m['aci'], 'approve': true}),
-                    child: const Text('Approve')),
+                    child: Text(Pure.chat('group', 'approve'))),
               ])),
-        _section('GROUP LINK'),
+        _section(Pure.chat('group', 'link')),
         if (link['can_change'] == true) ...[
           SwitchListTile(
             key: const ValueKey('group-link-on'),
-            title: const Text('Group link'),
+            title: Text(Pure.chat('group', 'share_link')),
             subtitle: Text(link['line'] as String? ?? ''),
             value: link['on'] == true,
             onChanged: (on) => _do('set_group_link', {'on': on}),
@@ -387,13 +387,13 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
           if (link['on'] == true)
             SwitchListTile(
               key: const ValueKey('group-link-approval'),
-              title: const Text('Approve new members'),
-              subtitle: const Text('An admin lets in people who join by the link'),
+              title: Text(Pure.chat('group', 'approve_new')),
+              subtitle: Text(Pure.chat('group', 'approve_new_note')),
               value: link['approval'] == true,
               onChanged: (on) => _do('set_group_link_approval', {'on': on}),
             ),
         ] else
-          ListTile(title: const Text('Group link'), subtitle: Text(link['line'] as String? ?? '')),
+          ListTile(title: Text(link['line'] as String? ?? '')),
         if (link['on'] == true && url.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -406,22 +406,22 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
                   key: const ValueKey('group-link-copy'),
                   onPressed: () => copyGroupLink(store, widget.group),
                   icon: const Icon(Icons.copy_rounded),
-                  label: const Text('Copy')),
+                  label: Text(Pure.chat('group', 'copy'))),
               TextButton.icon(
                   key: const ValueKey('group-link-share'),
                   onPressed: () => NativeFiles.shareText(url),
                   icon: const Icon(Icons.share_outlined),
-                  label: const Text('Share')),
+                  label: Text(Pure.chat('group', 'share'))),
               if (link['can_change'] == true)
                 TextButton.icon(
                     key: const ValueKey('group-link-reset'),
                     onPressed: () => _askThen(link['reset'] as Json?, 'reset_group_link', const {}),
                     icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Reset link')),
+                    label: Text(Pure.chat('group', 'reset_link'))),
             ]),
           ),
         ],
-        _section('PERMISSIONS'),
+        _section(Pure.chat('group', 'permissions')),
         for (final p in perms)
           ListTile(
             key: ValueKey('perm-row-${p['key']}'),
@@ -435,7 +435,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
           key: const ValueKey('group-leave'),
           enabled: leaveFirst.isEmpty,
           leading: Icon(Icons.logout_rounded, color: Palette.danger),
-          title: Text('Leave group', style: TextStyle(color: Palette.danger)),
+          title: Text(Pure.chat('group', 'leave'), style: TextStyle(color: Palette.danger)),
           subtitle: leaveFirst.isEmpty ? null : Text(leaveFirst),
           onTap: () async {
             if (!await confirmAsk(context, store, v['leave'] as Json)) return;
@@ -508,14 +508,14 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> {
   Widget build(BuildContext context) {
     final list = found;
     return Scaffold(
-      appBar: AppBar(title: const Text('Add people')),
+      appBar: AppBar(title: Text(Pure.chatLine('add_people', {'group': store.allChannels.where((c) => c['group'] == widget.group).firstOrNull?['name'] as String? ?? ''}))),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
           child: TextField(
             key: const ValueKey('add-people-search'),
             controller: query,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Search contacts'),
+            decoration: InputDecoration(prefixIcon: const Icon(Icons.search_rounded), hintText: Pure.chat('group', 'search')),
             onChanged: (_) {
               _debounce?.cancel();
               _debounce = Timer(const Duration(milliseconds: 250), _load);
@@ -524,14 +524,14 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Text("Signal adds them at once, or invites them if it can't yet.", style: TextStyle(color: Palette.muted, fontSize: 12.5)),
+          child: Text(Pure.chat('group', 'add_note'), style: TextStyle(color: Palette.muted, fontSize: 12.5)),
         ),
         Expanded(
           child: list == null
               ? const Center(child: CircularProgressIndicator())
               : list.isEmpty
                   ? Center(
-                      child: Text(query.text.trim().isEmpty ? 'Everyone you know is already here.' : 'No one matches.', style: TextStyle(color: Palette.muted)))
+                      child: Text(query.text.trim().isEmpty ? Pure.chat('group', 'all_here') : Pure.chat('group', 'nobody'), style: TextStyle(color: Palette.muted)))
                   : ListView(children: [
                       for (final c in list)
                         ListTile(
@@ -540,8 +540,8 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> {
                           title: Text(c['label'] as String? ?? ''),
                           subtitle: c['number'] == null ? null : Text(c['number'] as String),
                           trailing: added.contains(c['aci'])
-                              ? Text('Added', style: TextStyle(color: Palette.accent))
-                              : FilledButton(key: ValueKey('add-${c['aci']}'), onPressed: () => _add(c), child: const Text('Add')),
+                              ? Text(Pure.chat('group', 'added'), style: TextStyle(color: Palette.accent))
+                              : FilledButton(key: ValueKey('add-${c['aci']}'), onPressed: () => _add(c), child: Text(Pure.chat('group', 'add'), semanticsLabel: Pure.spokenDoes('add', c['label'] as String? ?? ''))),
                         ),
                     ]),
         ),

@@ -13,6 +13,7 @@
 //!   of the last one's names a message this one hasn't, as `demo_chat`)
 //! ```
 
+use crate::refusal::{bad_request, err_json};
 use super::Session;
 use guild_core::backend::{Backend, OutgoingMessage};
 use guild_core::client::group_id;
@@ -33,6 +34,7 @@ enum Req {
 }
 
 /// What we ask in the demo's Book Club, to be reacted to.
+// Not translated: the demo's own.
 const QUESTION: &str = "who has chapter 3?";
 
 #[derive(Deserialize)]
@@ -48,10 +50,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !matches!(head.get("method")?.as_str()?, "reaction_notify" | "set_reaction_notify" | "demo_react" | "demo_ours") {
         return None;
     }
-    let out = serde_json::from_value::<Req>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<Req>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -66,6 +68,7 @@ fn handle(s: &Arc<Session>, r: Req) -> anyhow::Result<Value> {
         Req::DemoReact { group, sent_at, emoji, who, add } => {
             let (ada, linus) = {
                 let d = s.demo.lock().unwrap();
+                // Not translated: the demo.
                 let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has others to act"))?;
                 (d.bots[0].clone(), d.vanilla.clone())
             };
@@ -77,6 +80,7 @@ fn handle(s: &Arc<Session>, r: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::DemoOurs { group, sent_at } => {
+            // Not translated: the demo.
             let linus = s.demo.lock().unwrap().as_ref().map(|d| d.vanilla.clone()).ok_or_else(|| anyhow::anyhow!("only the demo has other worlds"))?;
             let (g, me) = (group_id(&group)?, c.me().0);
             let ours: Vec<_> = c.messages(&g, 200, None).into_iter().filter(|m| m.author == me).collect();
@@ -86,10 +90,12 @@ fn handle(s: &Arc<Session>, r: Req) -> anyhow::Result<Value> {
             if let Some(m) = ours.iter().find(|m| m.body == QUESTION) {
                 return Ok(json!(m.sent_at));
             }
+            // Not translated: the demo.
             anyhow::ensure!(c.plain_group(&g).is_ok_and(|b| b.title == "Book Club"), "it's asked in Book Club");
             s.rt.block_on(async {
                 let at = c.send_text(&g, QUESTION, None).await?;
                 for i in 1..=30 {
+                    // Not translated: the demo's own.
                     linus.send(&g, OutgoingMessage { body: format!("not me {i}"), ..Default::default() }).await?;
                 }
                 Ok::<_, anyhow::Error>(json!(at))

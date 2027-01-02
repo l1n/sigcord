@@ -8,6 +8,7 @@ use crate::says::Words as _;
 use crate::theme as t;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::{tr, update_words as words};
 use std::path::{Path, PathBuf};
 
 struct AutoInstall {
@@ -61,7 +62,7 @@ pub fn set_auto_install(on: bool, cx: &mut App) {
 /// would promise nothing. A build that can't update itself says so, in
 /// core's words (none does now).
 pub fn section(app: &Entity<GuildApp>, cx: &App) -> Option<Div> {
-    let head = || div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("UPDATES");
+    let head = || div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(tr!("Updates", in "a heading in Settings")));
     if app.read(cx).updates.is_none() {
         let gap = guild_core::desktop_os::DesktopOs::current().missing(guild_core::desktop_os::Feature::SelfUpdate)?;
         return Some(div().flex().flex_col().child(head()).child(div().pt_1().pb_4().text_sm().text_color(t::muted()).child(gap)));
@@ -86,12 +87,13 @@ pub fn section(app: &Entity<GuildApp>, cx: &App) -> Option<Div> {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(div().text_color(t::text_strong()).words("Install updates automatically"))
-                            .child(div().text_sm().text_color(t::muted()).child(
-                                "A new version installs as you quit sigcord, or sigcord restarts into it while you're away: never during a call, while a file is on its way, or with a message half written. Off, it's only offered, with Restart to update.",
-                            )),
+                            .child(div().text_color(t::text_strong()).words(words::INSTALL_BY_ITSELF.text()))
+                            .child(div().text_sm().text_color(t::muted()).words(tr!(
+                                "A new version installs as you quit sigcord, or sigcord restarts into it while you're away: never during a call, while a file is on its way, or with a message half written. Off, it's only offered, with {button}.",
+                                button = super::banner::RESTART
+                            ))),
                     )
-                    .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("auto-install").accessibility_label("Install updates automatically").checked(on).on_click(|on: &bool, _, cx| set_auto_install(*on, cx)))),
+                    .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("auto-install").accessibility_label(words::INSTALL_BY_ITSELF.text()).checked(on).on_click(|on: &bool, _, cx| set_auto_install(*on, cx)))),
             ),
     )
 }

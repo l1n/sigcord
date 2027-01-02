@@ -99,6 +99,9 @@
     them again. The chat's Scaffold, a channel's, a DM's or a thread's,
     then floats its SnackBars just above. Screens with no composer leave
     them at the bottom, as Flutter puts them.
+    Home's go over its trays too (`NoticeLift.over`): in the chat they were
+    pushed aside with it, and with the channels out, where a server's pages
+    are opened from, only an edge of "AutoMod saved" showed.
 * **One "copied".** Android 13 and later shows its own confirmation,
   with a preview, whenever an app copies, and asks apps not to add theirs
   (Android's Copy and paste, "Avoid duplicate notifications"): ours
@@ -140,6 +143,9 @@
   * The phone shows the key and the address as plain text, not
     selectable, as the computer does: the selection menu's Copy would put
     them on unmarked.
+  * A field the key goes into: hidden, it copies nothing (importing
+    Signal's backup); shown, what's copied or cut from it goes as the key
+    does (the restore screen; `secret_field.dart`, `copied::field`).
 * **Keeping your place.** Staying where you are takes work in both apps.
   * Phone: a list that grows up counts scroll offsets from the bottom, and
     Flutter keeps rows where their index was, with the newest message at

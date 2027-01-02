@@ -8,6 +8,7 @@
 // emoji and gif_words); this draws it.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
@@ -332,7 +333,7 @@ class ExpressionPanelState extends State<ExpressionPanel> {
         if (widget.onCustomize != null)
           IconButton(
             key: const ValueKey('customize-reactions'),
-            tooltip: 'Customize reactions',
+            tooltip: Pure.chat('emoji', 'customize'),
             icon: Icon(Icons.edit_outlined, color: Palette.muted),
             onPressed: widget.onCustomize,
           ),
@@ -429,7 +430,7 @@ class _EmojiChoiceState extends State<EmojiChoice> {
     return [
       if (recent.isNotEmpty) _section('recent', Pure.pickerWords['frequent'] as String, pic(Icons.schedule_rounded), recent),
       if (widget.customs && store.emoji.isNotEmpty)
-        _section('server', server?['name'] as String? ?? 'Server', icon != null ? EmojiGlyph(icon, store: store, size: 22) : pic(Icons.star_rounded), store.emoji),
+        _section('server', server?['name'] as String? ?? Pure.chat('emoji', 'server'), icon != null ? EmojiGlyph(icon, store: store, size: 22) : pic(Icons.star_rounded), store.emoji),
       for (final c in store.emojiCategories) _section(c, Pure.emojiCategory(c), pic(_categoryIcons[c] ?? Icons.circle_outlined), store.catalogIn(c)),
     ];
   }
@@ -634,7 +635,7 @@ class _StickerChoiceState extends State<StickerChoice> {
           },
           child: Semantics(
             button: true,
-            label: 'Sticker ${st['fallback'] ?? ''}',
+            label: Pure.chatLine('sticker', {'emoji': st['fallback'] ?? ''}),
             excludeSemantics: true,
             child: LayoutBuilder(
               builder: (context, c) => Center(
@@ -676,7 +677,7 @@ class _StickerChoiceState extends State<StickerChoice> {
     final s = sections;
     if (s == null) return const SizedBox.shrink();
     if (s.isEmpty) return _none(w);
-    final tiles = MediaQuery.textScalerOf(context).scale(14) * 1.4 + 44;
+    final tiles = _tilesHeight(context) + 24;
     return SectionScroll(
       key: const ValueKey('packs'),
       sections: _shown,
@@ -689,6 +690,9 @@ class _StickerChoiceState extends State<StickerChoice> {
       footer: Padding(padding: const EdgeInsets.fromLTRB(6, 12, 6, 12), child: _tiles(w)),
     );
   }
+
+  /// Room for two lines of their words.
+  static double _tilesHeight(BuildContext context) => MediaQuery.textScalerOf(context).scale(14) * 2.4 + 6;
 
   Widget _tiles(Map<String, dynamic> w) {
     Widget tile(Key key, IconData icon, String label, VoidCallback onTap) => Expanded(
@@ -703,7 +707,10 @@ class _StickerChoiceState extends State<StickerChoice> {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Icon(icon, size: 20, color: Palette.text),
                   const SizedBox(width: 6),
-                  Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: Palette.text))),
+                  Flexible(
+                    child: Text(label,
+                        maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(height: 1.2, fontWeight: FontWeight.w600, color: Palette.text)),
+                  ),
                 ]),
               ),
             )),
@@ -727,7 +734,7 @@ class _StickerChoiceState extends State<StickerChoice> {
             const SizedBox(height: 4),
             Text(w['none_yet_note'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
             const SizedBox(height: 14),
-            SizedBox(height: 48, child: _tiles(w)),
+            SizedBox(height: math.max(48, _tilesHeight(context)), child: _tiles(w)),
           ]),
         ),
       );

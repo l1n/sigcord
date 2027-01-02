@@ -4,6 +4,7 @@
 use crate::backend::{Attachment, Sticker};
 use crate::control::ReactionEmoji;
 use crate::emoji::Segment;
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 pub mod chat_flags;
@@ -286,6 +287,9 @@ pub struct ChannelView {
     /// acknowledged it (a new phone, or someone in the middle).
     #[serde(default)]
     pub safety_changed: bool,
+    /// A bridge carries it (`engine/bridge.rs`): the mark after its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridged: Option<crate::name_tag::NameTag>,
     /// Age-restricted, and (`age_gate`) we haven't said we're 18 or over
     /// yet: show a gate with [`crate::client::Client::confirm_age`]
     /// instead of its messages.
@@ -379,6 +383,9 @@ pub struct HomeView {
     pub chats: Vec<ChannelView>,
     /// Archived chats, newest first, for behind an "Archived chats" entry.
     pub archived: Vec<ChannelView>,
+    /// That entry: "Archived chats (2)".
+    #[serde(default)]
+    pub archived_label: String,
     /// Unread messages in archived chats that aren't muted.
     pub archived_unread: u32,
     /// "Hide and mute plain Signal chats" is on.
@@ -635,7 +642,7 @@ pub struct MessageView {
     /// Author" (the body is the post alone).
     #[serde(default)]
     pub crosspost: Option<String>,
-    /// Posted through a webhook: the name to show (with an "APP" tag)
+    /// Posted through a webhook or a bridge: the name to show (with `tag`)
     /// instead of its host's.
     #[serde(default)]
     pub webhook: Option<String>,
@@ -647,6 +654,10 @@ pub struct MessageView {
     /// author's card; none for a webhook's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridged_from: Option<String>,
+    /// What's after the name: APP for a webhook's post, the service's mark
+    /// for a bridged one. From the two above ([`crate::name_tag::of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<crate::name_tag::NameTag>,
     /// Shared from before we joined (by another member's app), not
     /// received through Signal.
     #[serde(default)]
@@ -835,11 +846,11 @@ pub struct OnceView {
 impl OnceView {
     pub fn new(video: bool, state: OnceState) -> Self {
         let label = match state {
-            OnceState::Unopened if video => "View video",
-            OnceState::Unopened => "View photo",
-            OnceState::Sent if video => "Video",
-            OnceState::Sent => "Photo",
-            OnceState::Viewed => "Viewed",
+            OnceState::Unopened if video => tr!("View video", in "a button on a message that can be opened once"),
+            OnceState::Unopened => tr!("View photo", in "a button on a message that can be opened once"),
+            OnceState::Sent if video => tr!("Video", in "a message of yours that they can open once"),
+            OnceState::Sent => tr!("Photo", in "a message of yours that they can open once"),
+            OnceState::Viewed => tr!("Viewed", in "a photo or video that could be opened once, and was"),
         };
         OnceView { video, state, label: label.into() }
     }
@@ -857,6 +868,9 @@ pub struct ViewedView {
     /// "Viewed" or "Played" in a 1:1 chat; in a group, with who:
     /// "Played by Ada", "Viewed by Ada and Bo", "Viewed by Ada and 3 others".
     pub label: String,
+    /// The same with everyone named: the tooltip, and for a screen reader.
+    #[serde(default)]
+    pub spoken: String,
     /// Everyone who has, by name (Signal's message details list them).
     pub by: Vec<String>,
     /// The same people, for the list of them.
@@ -867,14 +881,15 @@ pub struct ViewedView {
 impl ViewedView {
     pub fn new(played: bool, one_to_one: bool, people: Vec<PersonRef>) -> Self {
         let by: Vec<String> = people.iter().map(|p| p.name.clone()).collect();
-        let verb = if played { "Played" } else { "Viewed" };
+        let plain = || if played { tr!("Played", in "under a voice message of ours: they played it") } else { tr!("Viewed", in "under a photo of ours that can be seen once: they opened it") }.to_string();
+        let with = |names: &str| if played { tr!("Played by {names}", in "under a voice message of ours") } else { tr!("Viewed by {names}", in "under a photo of ours that can be seen once") };
         let label = match (one_to_one, by.as_slice()) {
-            (true, _) | (_, []) => verb.to_string(),
-            (false, [a]) => format!("{verb} by {a}"),
-            (false, [a, b]) => format!("{verb} by {a} and {b}"),
-            (false, [a, rest @ ..]) => format!("{verb} by {a} and {} others", rest.len()),
+            (true, _) | (_, []) => plain(),
+            (false, [_] | [_, _]) => with(&lang::list(&by)),
+            (false, [first, rest @ ..]) => with(&tr_n!(n = rest.len(), "{name} and 1 other", "{name} and {n} others", in "who opened a message: the first, and how many more", name = first)),
         };
-        ViewedView { played, label, by, people }
+        let spoken = if by.is_empty() { plain() } else { with(&lang::commas(&by)) };
+        ViewedView { played, label, spoken, by, people }
     }
 }
 
@@ -899,6 +914,9 @@ pub struct QuoteView {
     /// so theirs isn't the menu to open on it.
     #[serde(default)]
     pub webhook: bool,
+    /// What's after that name, as on the post itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<crate::name_tag::NameTag>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -970,26 +988,21 @@ pub struct AuditView {
     pub kind: String,
     pub target: String,
     pub detail: String,
-    /// In words: who, then `verb`, then `target_label` (channel ids named);
-    /// `detail_label` under them, followed by `detail_time` in the app's
-    /// words for a time when it has one (see `admin_view::audit_words`).
+    /// Who did what to whom, and why if they said: one line, its names bold
+    /// (see `admin_view::audit_words`).
     #[serde(default)]
-    pub verb: String,
-    #[serde(default)]
-    pub target_label: String,
+    pub line: lang::Line,
+    /// What's under it: this, or `admin_view::audit_until` of `until`.
     #[serde(default)]
     pub detail_label: String,
     #[serde(default)]
-    pub detail_time: Option<u64>,
+    pub until: Option<u64>,
     /// Its filter group (`admin_view::AUDIT_GROUPS`).
     #[serde(default)]
     pub group: String,
-    /// The moderator's reason, if they gave one, and how the line ends
-    /// with it, after `target_label` (": spamming"; see `mod_reason.rs`).
+    /// The moderator's reason, if they gave one (the line ends with it).
     #[serde(default)]
     pub reason: String,
-    #[serde(default)]
-    pub reason_label: String,
 }
 
 /// A server's onboarding questions, with our answers.

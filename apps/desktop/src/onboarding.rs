@@ -12,6 +12,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::button_words::{BACK, CANCEL, DONE};
+use guild_core::server_words::onboarding as words;
 use guild_core::views::{OnboardingQuestionView, OnboardingView};
 use guild_core::{ChannelId, OnboardingOption, OnboardingQuestion, RoleId, ServerId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +24,7 @@ pub const MAX_QUESTIONS: usize = guild_core::manifest::ONBOARDING_MAX_QUESTIONS;
 pub const MAX_OPTIONS: usize = guild_core::manifest::ONBOARDING_MAX_OPTIONS;
 
 #[track_caller]
-fn label(s: &'static str) -> Div {
+fn label(s: impl Into<SharedString>) -> Div {
     div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s)
 }
 
@@ -90,9 +92,9 @@ impl QuestionForm {
     fn add_option(&mut self, o: Option<&OnboardingOption>, window: &mut Window, cx: &mut App) {
         self.options.push(OptRow {
             id: o.map(|o| o.id.clone()).unwrap_or_default(),
-            label: input(window, cx, "Answer, e.g. Astrophotography", o.map(|o| o.label.as_str()).unwrap_or("")),
+            label: input(window, cx, words::WORDS.answer_hint.text(), o.map(|o| o.label.as_str()).unwrap_or("")),
             emoji: input(window, cx, "🙂", o.and_then(|o| o.emoji.as_deref()).unwrap_or("")),
-            desc: input(window, cx, "Description (optional)", o.map(|o| o.description.as_str()).unwrap_or("")),
+            desc: input(window, cx, words::WORDS.answer_description.text(), o.map(|o| o.description.as_str()).unwrap_or("")),
             roles: o.map(|o| o.roles.iter().cloned().collect()).unwrap_or_default(),
             channels: o.map(|o| o.channels.iter().cloned().collect()).unwrap_or_default(),
         });
@@ -101,7 +103,7 @@ impl QuestionForm {
     fn question(&self, cx: &App) -> Result<OnboardingQuestion, String> {
         let title = text(&self.title, cx);
         if title.is_empty() {
-            return Err("Give the question a title.".into());
+            return Err(words::WORDS.needs_title.text().into());
         }
         let options: Vec<OnboardingOption> = self
             .options
@@ -117,10 +119,10 @@ impl QuestionForm {
             })
             .collect();
         if options.is_empty() {
-            return Err("Add at least one answer.".into());
+            return Err(words::WORDS.needs_answer.text().into());
         }
         if options.len() > MAX_OPTIONS {
-            return Err(format!("At most {MAX_OPTIONS} answers to a question."));
+            return Err(words::too_many_answers());
         }
         Ok(OnboardingQuestion { id: self.id.clone(), title, multiple: self.multiple, required: self.required, options })
     }
@@ -129,6 +131,7 @@ impl QuestionForm {
 impl Render for QuestionForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ent = cx.entity();
+        let w = words::WORDS;
         let mut opts = div().flex().flex_col().gap_2();
         for (i, o) in self.options.iter().enumerate() {
             let mut roles = div().flex().flex_wrap().gap_1();
@@ -155,7 +158,7 @@ impl Render for QuestionForm {
                     cx.notify()
                 })));
             }
-            let small = |s: &'static str| div().pt_1().text_xs().text_color(t::faint()).words(s);
+            let small = |s: SharedString| div().pt_1().text_xs().text_color(t::faint()).words(s);
             opts = opts.child(
                 div()
                     .p_2()
@@ -169,8 +172,8 @@ impl Render for QuestionForm {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().w(px(56.)).flex_none().child(Input::new(&o.emoji).aria_label(format!("Answer {}, emoji", i + 1))))
-                            .child(div().flex_1().min_w(px(0.)).child(Input::new(&o.label).aria_label(format!("Answer {}", i + 1))))
+                            .child(div().w(px(56.)).flex_none().child(Input::new(&o.emoji).aria_label(words::nth_answer(i + 1, "emoji"))))
+                            .child(div().flex_1().min_w(px(0.)).child(Input::new(&o.label).aria_label(words::nth_answer(i + 1, ""))))
                             .child(
                                 div()
                                     .id(("opt-remove", i))
@@ -183,39 +186,41 @@ impl Render for QuestionForm {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t::hover_strong()))
                                     .child(tw::icon("x", px(14.)).text_color(t::muted()))
-                                    .says(guild_core::spoken::words().remove.replace("{}", &(i + 1).to_string()))
+                                    .says(guild_core::spoken::does(guild_core::spoken::Does::Remove, &words::nth_answer(i + 1, "")))
                                     .on_click(cx.listener(move |f, _, _, cx| {
                                         f.options.remove(i);
                                         cx.notify()
                                     })),
                             ),
                     )
-                    .child(Input::new(&o.desc).aria_label(format!("Answer {}, description", i + 1)))
-                    .child(small("GIVES ROLES"))
-                    .child(if self.roles.is_empty() { small("No roles qualify: only roles without permissions beyond @everyone's can be picked.").into_any_element() } else { roles.into_any_element() })
-                    .child(small("FOLLOWS CHANNELS"))
-                    .child(if self.channels.is_empty() { small("No opt-in channels yet. Make one opt-in in its channel settings.").into_any_element() } else { chans.into_any_element() }),
+                    .child(Input::new(&o.desc).aria_label(words::nth_answer(i + 1, "description")))
+                    .child(small(w.gives_roles.text().into()))
+                    .child(if self.roles.is_empty() { small(w.no_roles.text().into()).into_any_element() } else { roles.into_any_element() })
+                    .child(small(w.follows_channels.text().into()))
+                    .child(if self.channels.is_empty() { small(w.no_channels.text().into()).into_any_element() } else { chans.into_any_element() }),
             );
         }
         let (ent_m, ent_r) = (ent.clone(), ent.clone());
         div()
             .flex()
             .flex_col()
-            .child(label("QUESTION"))
-            .child(Input::new(&self.title).aria_label("Question"))
+            .child(label(w.question_heading.text()))
+            .child(Input::new(&self.title).aria_label(w.question.text()))
             .child(
                 div()
                     .pt_2()
                     .flex()
-                    .gap_4()
-                    .child(Checkbox::new("q-multiple").label("Allow more than one answer").checked(self.multiple).on_click(move |v, _, cx| {
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_1()
+                    .child(Checkbox::new("q-multiple").label(w.multiple.text()).checked(self.multiple).on_click(move |v, _, cx| {
                         let v = *v;
                         ent_m.update(cx, |f, cx| {
                             f.multiple = v;
                             cx.notify()
                         })
                     }))
-                    .child(Checkbox::new("q-required").label("Required before posting").checked(self.required).on_click(move |v, _, cx| {
+                    .child(Checkbox::new("q-required").label(w.required.text()).checked(self.required).on_click(move |v, _, cx| {
                         let v = *v;
                         ent_r.update(cx, |f, cx| {
                             f.required = v;
@@ -223,10 +228,10 @@ impl Render for QuestionForm {
                         })
                     })),
             )
-            .child(label("ANSWERS"))
+            .child(label(words::answers_heading(self.options.len())))
             .child(div().id("q-options").max_h(px(380.)).overflow_y_scroll().child(opts))
             .child(
-                div().pt_2().child(Button::new("opt-add").small().label("Add Answer").disabled(self.options.len() >= MAX_OPTIONS).on_click(cx.listener(|f, _, w, cx| {
+                div().pt_2().child(Button::new("opt-add").small().label(w.add_answer.text()).disabled(self.options.len() >= MAX_OPTIONS).on_click(cx.listener(|f, _, w, cx| {
                     f.add_option(None, w, cx);
                     cx.notify()
                 }))),
@@ -245,7 +250,7 @@ pub fn open_question_editor(
     cx: &mut App,
 ) {
     let q = existing.clone().unwrap_or_default();
-    let title = input(window, cx, "e.g. What brings you here?", &q.title);
+    let title = input(window, cx, words::WORDS.question_hint.text(), &q.title);
     let form = cx.new(|_| QuestionForm { id: q.id.clone(), title, multiple: q.multiple, required: q.required, options: vec![], roles, channels, error: None });
     form.update(cx, |f, cx| {
         for o in &q.options {
@@ -256,12 +261,12 @@ pub fn open_question_editor(
             f.add_option(None, window, cx);
         }
     });
-    let heading = if existing.is_some() { "Edit Question" } else { "New Question" };
+    let heading = if existing.is_some() { words::WORDS.edit } else { words::WORDS.new };
     window.open_dialog(cx, move |d, _, _| {
         let (f2, save) = (form.clone(), on_save.clone());
-        d.title(heading).w(px(560.)).child(form.clone()).footer(
-            div().flex().justify_end().gap_2().pt_3().child(Button::new("q-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(
-                Button::new("q-save").primary().label("Done").on_click(move |_, w, cx| match f2.read(cx).question(cx) {
+        d.title(heading.text()).w(px(560.)).child(form.clone()).footer(
+            div().flex().justify_end().gap_2().pt_3().child(Button::new("q-cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(
+                Button::new("q-save").primary().label(DONE.text()).on_click(move |_, w, cx| match f2.read(cx).question(cx) {
                     Ok(q) => {
                         save(q, cx);
                         w.close_dialog(cx);
@@ -353,7 +358,7 @@ impl OnboardFlow {
         });
         let app = self.app.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let res = h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
+            let res = crate::outcome::of(h.await);
             let _ = this.update_in(cx, |f, w, cx| {
                 f.busy = false;
                 match res {
@@ -376,7 +381,7 @@ impl OnboardFlow {
 impl Render for OnboardFlow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.view.questions.len().max(1);
-        let Some(q) = self.question().cloned() else { return div().words("No questions.").into_any_element() };
+        let Some(q) = self.question().cloned() else { return div().words(words::WORDS.no_questions.text()).into_any_element() };
         let picked = self.picks.get(&q.id).cloned().unwrap_or_default();
         let mut grid = div().flex().flex_wrap().gap_2();
         for (i, o) in q.options.iter().enumerate() {
@@ -426,18 +431,14 @@ impl Render for OnboardFlow {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(format!("QUESTION {} OF {n}", self.step + 1)))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(&words::step(self.step + 1, n)).into_owned()))
                     .child(div().flex_1().h(px(4.)).rounded_full().bg(t::hover_strong()).child(div().h_full().w(relative((self.step + 1) as f32 / n as f32)).rounded_full().bg(t::accent()))),
             )
             .child(div().pt_2().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(q.title.clone()))
-            .child(div().text_sm().text_color(t::muted()).words(format!(
-                "{}{}",
-                if q.multiple { "Pick as many as you like." } else { "Pick one." },
-                if q.required { " An answer is needed before you can post." } else { "" }
-            )))
+            .child(div().text_sm().text_color(t::muted()).words(words::pick_now(q.multiple, q.required)))
             .child(div().id("ob-options").pt_2().max_h(px(360.)).overflow_y_scroll().child(grid))
             .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(t::danger_text()).words(e)))
-            .child(div().text_xs().text_color(t::faint()).words(format!("Answers give you roles and channels in {}. Change them any time from the server menu: Channels & Roles.", self.server)))
+            .child(div().text_xs().text_color(t::faint()).words(words::what_for(&self.server)))
             .into_any_element()
     }
 }
@@ -454,16 +455,16 @@ pub fn open_flow(app: Entity<GuildApp>, sid: ServerId, view: OnboardingView, ser
         let (first, last, answered, busy) = (f.step == 0, f.last(), f.answered(), f.busy);
         let required = f.question().is_some_and(|q| q.required);
         let (b, s, n) = (f2.clone(), f2.clone(), f2.clone());
-        d.title(SharedString::from(format!("Welcome to {server}"))).w(px(560.)).child(f2.clone()).footer(
+        d.title(SharedString::from(words::welcome(&server))).w(px(560.)).child(f2.clone()).footer(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .pt_3()
-                .when(!first, |d| d.child(Button::new("ob-back").ghost().label("Back").on_click(move |_, _, cx| b.update(cx, |f, cx| f.back(cx)))))
+                .when(!first, |d| d.child(Button::new("ob-back").ghost().label(BACK.text()).on_click(move |_, _, cx| b.update(cx, |f, cx| f.back(cx)))))
                 .child(div().flex_1())
                 .when(!required, |d| {
-                    d.child(Button::new("ob-skip").ghost().label(if last { "Skip and Finish" } else { "Skip" }).disabled(busy).on_click(move |_, w, cx| {
+                    d.child(Button::new("ob-skip").ghost().label(if last { words::WORDS.skip_and_finish } else { words::WORDS.skip }.text()).disabled(busy).on_click(move |_, w, cx| {
                         s.update(cx, |f, cx| {
                             if let Some(q) = f.question().map(|q| q.id.clone()) {
                                 f.picks.remove(&q);
@@ -472,7 +473,7 @@ pub fn open_flow(app: Entity<GuildApp>, sid: ServerId, view: OnboardingView, ser
                         })
                     }))
                 })
-                .child(Button::new("ob-next").primary().label(if last { "Finish" } else { "Next" }).disabled(!answered || busy).on_click(move |_, w, cx| n.update(cx, |f, cx| f.next(w, cx)))),
+                .child(Button::new("ob-next").primary().label(if last { words::WORDS.finish } else { words::WORDS.next }.text()).disabled(!answered || busy).on_click(move |_, w, cx| n.update(cx, |f, cx| f.next(w, cx)))),
         )
     });
     flow

@@ -306,7 +306,7 @@ class _FetchButtonState extends State<FetchButton> {
     final got = await widget.store.attachmentBytes(widget.a);
     if (!mounted) return;
     setState(() => _busy = false);
-    if (got == null) widget.store.showNotice('Couldn’t download ${attachmentName(widget.a)}');
+    if (got == null) widget.store.showNotice(Pure.notDownloaded(attachmentName(widget.a)));
   }
 
   @override

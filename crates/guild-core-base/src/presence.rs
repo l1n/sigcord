@@ -4,6 +4,8 @@
 //! online state is renewed every 20 minutes and lapses after 30 without
 //! renewal, so a closed app goes offline without saying so.
 
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 pub const RENEW_MS: u64 = 20 * 60_000;
@@ -136,16 +138,22 @@ impl MyPresence {
 
 /// The states we can choose, in the picker's order, with what each means
 /// (Discord's words; Do Not Disturb holds back every app's notifications).
-pub const CHOICES: [(PresenceState, &str); 4] = [
-    (PresenceState::Online, ""),
-    (PresenceState::Idle, ""),
-    (PresenceState::Dnd, "You won't get notifications."),
-    (PresenceState::Offline, "You'll show as offline, but can use everything."),
+pub const CHOICES: [(PresenceState, Option<Word>); 4] = [
+    (PresenceState::Online, None),
+    (PresenceState::Idle, None),
+    (PresenceState::Dnd, Some(word!("You won't get notifications.", in "what it is to choose: Do Not Disturb"))),
+    (PresenceState::Offline, Some(word!("You'll show as offline, but can use everything.", in "what it is to choose: Invisible"))),
 ];
 
 /// When a custom status clears, Discord's choices in its order; the
 /// first is the default.
-pub const CLEAR_AFTER: [&str; 5] = ["Today", "4 hours", "1 hour", "30 minutes", "Don't clear"];
+pub const CLEAR_AFTER: [Word; 5] = [
+    word!("Today", in "when what you say of yourself is cleared: tonight at midnight"),
+    word!("4 hours", in "how long what you say of yourself stays"),
+    word!("1 hour", in "how long what you say of yourself stays"),
+    word!("30 minutes", in "how long what you say of yourself stays"),
+    word!("Don't clear", in "what you say of yourself: it stays until you change it"),
+];
 
 /// When choice `choice` of [`CLEAR_AFTER`] clears a status set at `now`
 /// (ms); None: it doesn't. "Today" is local midnight tonight
@@ -216,7 +224,7 @@ pub struct MyPresenceView {
 
 /// The line under our name on the demo's made-up network, where
 /// "Connected to Signal" isn't so. Short: the desktop gives it 136 px.
-pub const DEMO_LINE: &str = "Demo: nothing sent";
+pub const DEMO_LINE: Word = word!("Demo: nothing sent", in "under your name, in the demo");
 
 /// Our presence as of `now` (ms), `connected` to Signal or not, or on a
 /// `made_up` network ([`crate::backend::Backend::made_up`]).
@@ -228,15 +236,15 @@ pub fn my_view(p: &MyPresence, now: u64, connected: bool, made_up: bool) -> MyPr
     let state = p.state.as_str();
     let state_label = crate::fmt::presence_label(state, true).to_string();
     let (line, line_kind) = if !connected {
-        ("Not connected".to_string(), "disconnected")
+        (tr!("Not connected", in "under your name: to Signal").to_string(), "disconnected")
     } else if let Some(s) = &status_line {
         (s.clone(), "status")
     } else if p.share {
         (state_label.clone(), "state")
     } else if made_up {
-        (DEMO_LINE.to_string(), "demo")
+        (DEMO_LINE.text().to_string(), "demo")
     } else {
-        ("Connected to Signal".to_string(), "connected")
+        (tr!("Connected to Signal", in "under your name").to_string(), "connected")
     };
     MyPresenceView {
         share: p.share,
@@ -252,7 +260,7 @@ pub fn my_view(p: &MyPresence, now: u64, connected: bool, made_up: bool) -> MyPr
         dnd: p.do_not_disturb(),
         choices: CHOICES
             .iter()
-            .map(|(s, hint)| StateChoice { state: s.as_str().into(), label: crate::fmt::presence_label(s.as_str(), true).into(), hint: (*hint).into() })
+            .map(|(s, hint)| StateChoice { state: s.as_str().into(), label: crate::fmt::presence_label(s.as_str(), true).into(), hint: hint.map(Word::text).unwrap_or_default().into() })
             .collect(),
         clear_after: CLEAR_AFTER.iter().map(|s| s.to_string()).collect(),
     }
@@ -295,7 +303,7 @@ mod tests {
     fn the_demo_says_it_is_one() {
         let mut p = MyPresence::default();
         let v = my_view(&p, 0, true, true);
-        assert_eq!((v.line.as_str(), v.line_kind.as_str(), v.dot.as_str()), (DEMO_LINE, "demo", ""));
+        assert_eq!((v.line.as_str(), v.line_kind.as_str(), v.dot.as_str()), (DEMO_LINE.text(), "demo", ""));
         // What we chose to show still shows, and so does being cut off.
         assert_eq!(my_view(&p, 0, false, true).line, "Not connected");
         p.share = true;
@@ -316,7 +324,7 @@ mod tests {
         let at = |ms: u64| Local::new(ms, if ms < sunday + 7 * 3_600_000 { -5 * 3600 } else { -4 * 3600 });
         let now = at(sunday + 5 * 3_600_000 + 1_800_000);
         assert_eq!(clear_at(0, now, &crate::when::midnight_probes(now).map(at)), Some(sunday + 28 * 3_600_000));
-        assert_eq!(CLEAR_AFTER[4], "Don't clear");
+        assert_eq!(CLEAR_AFTER[4].text(), "Don't clear");
         assert_eq!(status_line(Some("  "), Some(" 🦉 ")).as_deref(), Some("🦉"));
         assert_eq!(status_line(None, None), None);
     }

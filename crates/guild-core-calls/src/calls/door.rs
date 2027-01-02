@@ -167,6 +167,7 @@ pub fn view_json(s: &GroupCallState, now: u64) -> Value {
 
 /// `{state, me, input | event, around, now}` → `{state, actions, view}`.
 /// `state` null (or missing) starts afresh, as `me`.
+// Not translated: a caller got it wrong.
 pub fn step_json(req: &Value) -> Result<Value, String> {
     let mut state: GroupCallState = match &req["state"] {
         Value::Null => GroupCallState::new(Aci(req["me"].as_str().ok_or("call_state: me or state")?.into())),
@@ -194,6 +195,7 @@ pub fn step_json(req: &Value) -> Result<Value, String> {
 /// `{state, names?, speaker?, now}` → the call screen over the lock screen
 /// ([`GroupCallState::call_screen`]), or null. `names`: `{people: {aci:
 /// name}, places: {group: {place, server?}}}`, as the app knows them.
+// Not translated: a caller got it wrong.
 pub fn screen_json(req: &Value) -> Result<Value, String> {
     let state: GroupCallState = match &req["state"] {
         Value::Null => return Ok(Value::Null),
@@ -209,6 +211,7 @@ pub fn screen_json(req: &Value) -> Result<Value, String> {
 
 /// `{log, event, now}` → `{log, line}`: a 1:1 call's phase (as the bridge
 /// sends it) into the tracker; `line` is what to write, once it's over.
+// Not translated: a caller got it wrong.
 pub fn log_json(req: &Value) -> Result<Value, String> {
     let mut log: CallLog = match &req["log"] {
         Value::Null => CallLog::default(),

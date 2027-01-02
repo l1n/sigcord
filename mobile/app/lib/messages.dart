@@ -36,6 +36,7 @@ import 'mention_field.dart';
 import 'message_heading.dart';
 import 'message_view.dart';
 import 'mod_reason.dart' show confirmAsk;
+import 'name_tag.dart' show afterName;
 import 'notice_lift.dart';
 import 'onboarding.dart';
 import 'paste.dart';
@@ -59,6 +60,7 @@ import 'view_once.dart';
 import 'viewed.dart';
 import 'voice.dart';
 import 'webhook_avatar.dart';
+import 'bold_line.dart';
 
 class ChannelView extends StatefulWidget {
   const ChannelView({super.key, required this.store});
@@ -471,7 +473,7 @@ class _ChannelViewState extends State<ChannelView> {
       hint = slowNote!['hint'] as String;
     } else if (ch['can_send'] != true) {
       // Core's words for why (ChannelView.send_refusal), the desktop's too.
-      hint = (ch['send_refusal'] as String?) ?? 'You don\'t have permission to send messages in this channel.';
+      hint = (ch['send_refusal'] as String?) ?? Pure.chat('composer', 'may_not');
     } else if (pending.isNotEmpty && editing == null) {
       // Core's words, the computer's too.
       hint = Pure.waitingPlaceholder(_viewOnce);
@@ -623,8 +625,8 @@ class _ChannelViewState extends State<ChannelView> {
             child: Row(children: [
               Icon(Icons.edit_rounded, size: 16, color: Palette.blurple),
               const SizedBox(width: 8),
-              Expanded(child: Text('Editing message', style: TextStyle(color: Palette.muted))),
-              IconButton(tooltip: 'Cancel edit', icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
+              Expanded(child: Text(Pure.chat('composer', 'editing'), style: TextStyle(color: Palette.muted))),
+              IconButton(tooltip: Pure.chat('composer', 'cancel_edit'), icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
             ]),
           ),
         if (store.replyTo != null)
@@ -638,11 +640,11 @@ class _ChannelViewState extends State<ChannelView> {
                     ? EmojiText(Pure.noReply('view_once', replyName(store.replyTo!)),
                         key: const ValueKey('no-reply'), store: store, style: TextStyle(color: Palette.muted))
                     : Row(children: [
-                        Text('Replying to ', style: TextStyle(color: Palette.muted)),
                         Flexible(
-                          child: EmojiText(replyName(store.replyTo!),
-                              store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                          child: BoldLine(Pure.replying(replyName(store.replyTo!)),
+                              store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
                         ),
+                        ...afterName(store.replyTo!['tag'], app: false),
                       ]),
               ),
               IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => store.setReply(null)),
@@ -724,7 +726,7 @@ class _ChannelViewState extends State<ChannelView> {
               ),
               if (editing != null)
                 IconButton(
-                  tooltip: 'Save edit',
+                  tooltip: Pure.chat('composer', 'save_edit'),
                   onPressed: ready ? _send : null,
                   icon: ready && mine != null
                       ? MineIcon(Icons.check_rounded, mine: mine)
@@ -968,7 +970,7 @@ class AppTag extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
         decoration: BoxDecoration(color: Palette.accent, borderRadius: BorderRadius.circular(4)),
-        child: Text('APP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Palette.onAccent, height: 1.2)),
+        child: Text(Pure.chat('bots', 'app'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Palette.onAccent, height: 1.2)),
       );
 }
 
@@ -985,7 +987,7 @@ class ImportedDivider extends StatelessWidget {
           const SizedBox(width: 4),
           Flexible(
             flex: 4,
-            child: Text('Earlier messages, shared from before you joined',
+            child: Text(Pure.chat('message', 'shared_before'),
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Palette.muted)),
           ),
           const SizedBox(width: 8),
@@ -1069,7 +1071,7 @@ class CallLine extends StatelessWidget {
     final on = Palette.on(context);
     return Semantics(
       container: true,
-      label: '$text, ${Pure.whenLabel(sentAt)}',
+      label: Pure.said([text, Pure.whenLabel(sentAt)]),
       excludeSemantics: join == null,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -1105,7 +1107,7 @@ class CallLine extends StatelessWidget {
                   ),
                   onPressed: join,
                   icon: const Icon(Icons.call_rounded, size: 17),
-                  label: const Text('Join'),
+                  label: Text(Pure.chat('message', 'join_call')),
                 ),
               ],
             ]),
@@ -1164,7 +1166,7 @@ class MessageTile extends StatelessWidget {
         call: call,
         sentAt: msg['sent_at'] as int? ?? 0,
         onJoin:
-            compact || group == null ? null : () => joinGroupCall(context, store, group, store.channel?['name'] as String? ?? 'Group call'),
+            compact || group == null ? null : () => joinGroupCall(context, store, group, Pure.callPlaceLabel(store.channel?['name'] as String? ?? '')),
       );
     }
     // Screenshots: open this message's actions once.
@@ -1209,7 +1211,7 @@ class MessageTile extends StatelessWidget {
         ExcludeSemantics(excluding: s['kind'] != 'contact' && s['story'] == null, child: SpecialPart(store: store, special: s)),
       if (deleted)
         ExcludeSemantics(
-            child: Text('This message was deleted.', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic)))
+            child: Text(Pure.chat('message', 'deleted'), style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic)))
       else if (viewOnce)
         Padding(padding: const EdgeInsets.only(top: 2), child: ViewOnceBubble(store: store, msg: msg))
       else if (poll != null)
@@ -1285,7 +1287,7 @@ class MessageTile extends StatelessWidget {
       if (msg['pinned'] == true && !compact)
         Padding(
           padding: const EdgeInsets.only(left: 6),
-          child: Tooltip(message: 'Pinned', child: Icon(Icons.push_pin_rounded, size: 13, color: Palette.muted)),
+          child: Tooltip(message: Pure.chat('message', 'pinned'), child: Icon(Icons.push_pin_rounded, size: 13, color: Palette.muted)),
         ),
       if (expiresIn != null && !deleted)
         Padding(
@@ -1357,6 +1359,7 @@ class MessageTile extends StatelessWidget {
                       child: EmojiText('@${quote['author_name']}',
                           store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
                     ),
+                    ...afterName(quote['tag'], app: false),
                     const SizedBox(width: 4),
                     Flexible(
                       fit: fit,
@@ -1419,7 +1422,7 @@ class MessageTile extends StatelessWidget {
                                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, color: color ?? Palette.header)),
                           ),
                         ),
-                        if (webhook != null) const Padding(padding: EdgeInsets.only(left: 6), child: AppTag()),
+                        ...afterName(msg['tag']),
                       ], when: [
                         Text(Pure.whenLabel(msg['sent_at'] as int), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                         ...meta,
@@ -1446,23 +1449,23 @@ class MessageTile extends StatelessWidget {
     final spans = spansOf(msg);
     return {
       if (actions.canReply) Pure.chatWords['reply'] as String: () => onReply != null ? onReply!(msg) : store.setReply(msg),
-      if (quickReact != null && !reactions.any((r) => r['label'] == quick)) Pure.spoken('react_with', quick): quickReact,
+      if (quickReact != null && !reactions.any((r) => r['label'] == quick)) Pure.spokenDoes('react_with', quick): quickReact,
       if (actions.canReact)
         for (final r in reactions.take(5))
-          Pure.spoken(r['me'] == true || r['me_burst'] == true ? 'take_back' : 'react_with', named(r)): () => reactAs(store, msg, r),
+          Pure.spokenDoes(r['me'] == true || r['me_burst'] == true ? 'take_back' : 'react_with', named(r)): () => reactAs(store, msg, r),
       if (reactions.isNotEmpty) Pure.chatWords['view_reactions'] as String: () => showReactors(context, store, msg, reactions.first),
       if (quote != null && onQuote != null) Pure.spoken('go_to_quoted'): () => onQuote!(quote),
       for (final s in spans)
-        if (s['link'] case final String url) Pure.spoken('open_link', Uri.tryParse(url)?.host ?? url): () => openLink(store, url),
-      Pure.spoken('profile_of', webhook ?? msg['author_name'] as String? ?? ''): webhook != null
+        if (s['link'] case final String url) Pure.spokenDoes('open_link', Uri.tryParse(url)?.host ?? url): () => openLink(store, url),
+      Pure.spokenDoes('profile_of', webhook ?? msg['author_name'] as String? ?? ''): webhook != null
           ? () => showWebhookCard(context, store, msg, onViewHost: profile)
           : () => profile(msg['author'] as String),
       for (final s in spans)
         if (s['mention'] case final String aci)
-          Pure.spoken('profile_of', ((s['segment'] as Map?)?['text'] as String? ?? '').replaceFirst('@', '')): () => profile(aci),
+          Pure.spokenDoes('profile_of', ((s['segment'] as Map?)?['text'] as String? ?? '').replaceFirst('@', '')): () => profile(aci),
       for (final s in spans)
         if (s['segment'] case final Json seg when seg['t'] == 'custom')
-          Pure.spoken('about_emoji', Pure.spokenEmoji(seg['name'] as String? ?? '')): () => showEmojiInfo(context, store, seg),
+          Pure.spokenDoes('about_emoji', seg['name'] as String? ?? ''): () => showEmojiInfo(context, store, seg),
     };
   }
 
@@ -1502,12 +1505,12 @@ class MessageTile extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 10),
                   child: Row(children: [
                     Expanded(
-                      child: Text(burst ? 'Super reaction: it glows for everyone' : 'React',
+                      child: Text(burst ? Pure.chat('message', 'super_note') : Pure.chat('message', 'react'),
                           style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
                     ),
                     FilterChip(
                       avatar: Icon(Icons.auto_awesome_rounded, size: 16, color: burst ? superGlow : Palette.muted),
-                      label: const Text('Super'),
+                      label: Text(Pure.chat('message', 'super_short')),
                       selected: burst,
                       showCheckmark: false,
                       selectedColor: superGlow.withValues(alpha: 0.22),
@@ -1520,7 +1523,7 @@ class MessageTile extends StatelessWidget {
                 // Signal's six and its "more": 40 each, to fit a 320 wide phone.
                 Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                   for (final e in quickReactionsOf(store).emoji)
-                    Semantics(button: true, label: Pure.spoken('react_with', e), child: InkWell(
+                    Semantics(button: true, label: Pure.spokenDoes('react_with', e), child: InkWell(
                       borderRadius: BorderRadius.circular(24),
                       onTap: () {
                         Navigator.pop(ctx);
@@ -1554,14 +1557,14 @@ class MessageTile extends StatelessWidget {
               if (store.emoji.isNotEmpty && canReact) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-                  child: Text('SERVER EMOJI', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+                  child: Text(Pure.chat('emoji', 'servers'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
                 ),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (final e in store.emoji)
                     Tooltip(
                       message: ':${e['name']}:',
                       excludeFromSemantics: true,
-                      child: Semantics(button: true, label: Pure.spoken('react_with', Pure.spokenEmoji(e['name'] as String)), child: InkWell(
+                      child: Semantics(button: true, label: Pure.spokenDoes('react_with', Pure.spokenEmoji(e['name'] as String)), child: InkWell(
                         borderRadius: BorderRadius.circular(10),
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1642,7 +1645,7 @@ class MessageTile extends StatelessWidget {
               for (final a in store.attachmentsOf(msg))
                 ListTile(
                   leading: const Icon(Icons.ios_share_rounded),
-                  title: Text('Share ${attachmentName(a)}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(Pure.chatLine('share_file', {'file': attachmentName(a)}), maxLines: 1, overflow: TextOverflow.ellipsis),
                   onTap: () {
                     Navigator.pop(ctx);
                     store.openAttachment(a, share: true);
@@ -1792,10 +1795,11 @@ class EphemeralNote extends StatelessWidget {
       child: Row(children: [
         Icon(Icons.visibility_outlined, size: 14, color: muted),
         const SizedBox(width: 4),
-        Text('Only you can see this · ', style: TextStyle(fontSize: 12, color: muted)),
+        Flexible(child: Text(Pure.chat('message', 'only_you'), style: TextStyle(fontSize: 12, color: muted))),
+        Text(' · ', style: TextStyle(fontSize: 12, color: muted)),
         Semantics(container: true, button: true, child: InkWell(
           onTap: () => store.dismissEphemeral(msg),
-          child: Text('Dismiss message', style: TextStyle(fontSize: 12, color: Palette.link)),
+          child: Text(Pure.chat('message', 'dismiss'), style: TextStyle(fontSize: 12, color: Palette.link)),
         )),
       ]),
     );
@@ -1943,7 +1947,7 @@ class HistoryPagingRow extends StatelessWidget {
           else
             Icon(Icons.history_rounded, size: 16, color: Palette.muted),
           const SizedBox(width: 8),
-          Text(asking ? 'Asking for earlier messages…' : 'That’s everything shared so far',
+          Text(asking ? Pure.chat('message', 'asking_older') : Pure.chat('message', 'all_shared'),
               style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
         ]),
       );
@@ -2041,7 +2045,7 @@ Future<void> showPinned(BuildContext context, GuildStore store) async {
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text('Nothing pinned yet. Long-press a message and choose Pin.',
+                      child: Text(Pure.chat('message', 'no_pins'),
                           textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                     ),
                   )
@@ -2067,11 +2071,11 @@ Future<void> showPinned(BuildContext context, GuildStore store) async {
                                 store.jumpToMessage(m['group'] as String? ?? store.group!, m['author'] as String, (m['sent_at'] as num).toInt(),
                                     server: store.isHome ? null : store.serverId);
                               },
-                              child: const Text('Jump'),
+                              child: Text(Pure.chat('message', 'jump')),
                             ),
                             if (messageActions(pins[i]).canPin)
                               IconButton(
-                                tooltip: 'Unpin',
+                                tooltip: Pure.chat('message', 'unpin'),
                                 icon: Icon(Icons.close, size: 18, color: Palette.muted),
                                 onPressed: () {
                                   Navigator.pop(ctx);

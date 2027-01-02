@@ -48,7 +48,7 @@ impl Drop for ImportView {
 
 pub fn open(client: Client, rt: Rt, window: &mut Window, cx: &mut App) -> Entity<ImportView> {
     let view = cx.new(|cx| {
-        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(WORDS.key_label));
+        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(WORDS.key_label.text()));
         let sub = cx.subscribe_in(&key, window, |v: &mut ImportView, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => v.import(window, cx),
             InputEvent::Change => cx.notify(),
@@ -63,7 +63,7 @@ pub fn open(client: Client, rt: Rt, window: &mut Window, cx: &mut App) -> Entity
 
 impl ImportView {
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(WORDS.choose.into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(WORDS.choose.text().into()) }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(mut paths))) = rx.await else { return };
             let Some(p) = paths.pop() else { return };
@@ -104,7 +104,7 @@ impl ImportView {
 
 impl Render for ImportView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let d = div().flex().flex_col().gap_4().child(div().text_sm().text_color(t::text()).words(WORDS.how));
+        let d = div().flex().flex_col().gap_4().child(div().text_sm().text_color(t::text()).words(WORDS.how.text()));
         if self.checking {
             return d.child(
                 div()
@@ -113,12 +113,12 @@ impl Render for ImportView {
                     .gap_2()
                     .text_color(t::muted())
                     .child(tw::icon("loader", px(16.)))
-                    .child(div().flex_1().words(WORDS.checking))
-                    .child(Button::new("import-cancel").ghost().label(WORDS.cancel).on_click(cx.listener(|v, _, _, _| v.client.stop_import()))),
+                    .child(div().flex_1().words(WORDS.checking.text()))
+                    .child(Button::new("import-cancel").ghost().label(WORDS.cancel.text()).on_click(cx.listener(|v, _, _, _| v.client.stop_import()))),
             );
         }
         let needs_key = self.refused.as_ref().is_some_and(Refusal::needs_key);
-        let again = Button::new("import-choose").label(if self.refused.is_some() { WORDS.choose_again } else { WORDS.choose });
+        let again = Button::new("import-choose").label(if self.refused.is_some() { WORDS.choose_again.text() } else { WORDS.choose.text() });
         let choose = if needs_key { again.ghost() } else { again.primary() }.on_click(cx.listener(|v, _, w, cx| v.choose(w, cx)));
         d.children(self.refused.as_ref().map(|r| {
             div()
@@ -128,11 +128,11 @@ impl Render for ImportView {
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(r.title()))
                 .child(div().text_sm().text_color(t::muted()).words(r.detail()))
         }))
-        .when(needs_key, |d| d.child(Input::new(&self.key).mask_toggle()))
+        .when(needs_key, |d| d.child(crate::copied::field(&self.key, crate::copied::What::RecoveryKey).child(Input::new(&self.key).mask_toggle())))
         .child(
             div().flex().justify_end().gap_2().child(choose).when(needs_key, |d| {
                 let empty = self.key.read(cx).value().is_empty();
-                d.child(Button::new("import-go").primary().label(WORDS.import).disabled(empty).on_click(cx.listener(|v, _, w, cx| v.import(w, cx))))
+                d.child(Button::new("import-go").primary().label(WORDS.import.text()).disabled(empty).on_click(cx.listener(|v, _, w, cx| v.import(w, cx))))
             }),
         )
     }
@@ -157,7 +157,7 @@ pub fn settings_row(app: Entity<GuildApp>) -> Option<Div> {
                     .child(div().text_color(t::text_strong()).words(WORDS.title.text()))
                     .child(div().text_sm().text_color(t::muted()).words(WORDS.about.text())),
             )
-            .child(div().flex_none().child(Button::new("backup-import").label("Import…").on_click(move |_, w, cx| {
+            .child(div().flex_none().child(Button::new("backup-import").label(guild_core::tr!("Import…", in "a button: Signal's own backup, whose file is asked for next")).on_click(move |_, w, cx| {
                 let a = app.read(cx);
                 open(a.client.clone(), a.rt.clone(), w, cx);
             })))

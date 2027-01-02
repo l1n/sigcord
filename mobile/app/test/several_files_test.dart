@@ -196,16 +196,16 @@ void main() {
     final guild = store.guild as _Guild;
     store.setReply({'author': 'ada', 'author_name': 'Ada', 'sent_at': 1});
     await attach(tester);
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
     await tester.tap(find.byTooltip('View once: off'));
     await tester.pump();
-    expect(find.text('Replying to '), findsNothing);
+    expect(find.textContaining('Replying to '), findsNothing);
     expect(find.textContaining('Your reply to Ada waits for your next message.', findRichText: true), findsOneWidget);
     await tester.tap(find.widgetWithIcon(IconButton, Icons.send_rounded));
     await tester.pump(const Duration(seconds: 1));
     expect(guild.sent('send_view_once').single.containsKey('reply_to'), isFalse);
     expect(store.replyTo, isNotNull);
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

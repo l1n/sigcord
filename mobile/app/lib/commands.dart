@@ -26,7 +26,7 @@ class CommandSuggestions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SuggestionBox(
-        header: typed.length > 1 ? 'COMMANDS MATCHING ${typed.toUpperCase()}' : 'COMMANDS',
+        header: Pure.chatLine('commands', {'typed': typed}),
         maxHeight: 260,
         selected: selected,
         rows: [
@@ -45,7 +45,7 @@ class CommandSuggestions extends StatelessWidget {
               subtitle: (c['description'] as String? ?? '').isEmpty
                   ? null
                   : Text(c['description'] as String,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text)),
+                      maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text)),
               trailing: c['builtin'] == true
                   ? const BuiltinBadge()
                   : (c['app'] as String? ?? '').isNotEmpty
@@ -98,6 +98,7 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
 
   /// Who may use [c], and where: Discord's per-command permissions.
   Future<void> _editAccess(Json c) async {
+    final words = Pure.serverWords('commands');
     final roles = <String>{...((c['roles'] as List?) ?? const []).cast<String>()};
     final channels = <String>{...((c['channels'] as List?) ?? const []).cast<String>()};
     final allRoles = ((store.members?['roles'] as List?) ?? const []).cast<Json>();
@@ -114,8 +115,8 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                 Text('/${c['name']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 12),
-                Text('ROLES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-                Text(roles.isEmpty ? 'Everyone can use it. Pick roles to allow only them.' : 'Only these roles can use it, and whoever can manage commands.',
+                Text(words['roles_heading'] as String, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+                Text((roles.isEmpty ? words['everyone'] : words['only_roles']) as String,
                     style: TextStyle(color: Palette.muted)),
                 const SizedBox(height: 6),
                 Wrap(spacing: 6, runSpacing: 6, children: [
@@ -125,11 +126,11 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
                       selected: roles.contains(r['id']),
                       onSelected: (on) => set(() => on ? roles.add(r['id'] as String) : roles.remove(r['id'])),
                     ),
-                  if (allRoles.isEmpty) Text('No roles yet.', style: TextStyle(color: Palette.muted)),
+                  if (allRoles.isEmpty) Text(Pure.serverWords('roles')['none'] as String, style: TextStyle(color: Palette.muted)),
                 ]),
                 const SizedBox(height: 16),
-                Text('CHANNELS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-                Text(channels.isEmpty ? 'Usable in every channel. Pick channels to allow only them.' : 'Only in these channels.',
+                Text(words['channels_heading'] as String, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+                Text((channels.isEmpty ? words['everywhere'] : words['only_channels']) as String,
                     style: TextStyle(color: Palette.muted)),
                 const SizedBox(height: 6),
                 Wrap(spacing: 6, runSpacing: 6, children: [
@@ -142,9 +143,9 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
                 ]),
                 const SizedBox(height: 16),
                 Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                  TextButton(onPressed: () => Navigator.pop(context, false), child: Text(Pure.button('cancel'))),
                   const SizedBox(width: 8),
-                  FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+                  FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(Pure.button('save'))),
                 ]),
               ]),
             ),
@@ -164,7 +165,7 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
     if (!await confirmAsk(context, store, Pure.removeCommandsConfirm(name, n))) return;
     await store.run(() async {
       await store.guild.call('register_commands', {'server': widget.server, 'bot': bot, 'commands': []});
-      store.showNotice('Removed $name’s commands.');
+      store.showNotice(Pure.serverLine('commands_removed', {'name': name}));
     });
     await _load();
   }
@@ -177,16 +178,16 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
       bots.putIfAbsent(c['bot'] as String, () => []).add(c);
     }
     final canRemove = store.can('manage_webhooks');
+    final words = Pure.serverWords('commands');
     return Scaffold(
-      appBar: AppBar(title: const Text('Slash commands')),
+      appBar: AppBar(title: Text(Pure.page('commands'))),
       body: list == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: Text(
-                  'Type / in a channel to use one. It’s sent as an ordinary message, and the bot’s app answers with a reply. '
-                  'Each person can use 5 a minute.',
+                  words['how'] as String,
                   style: TextStyle(color: Palette.muted),
                 ),
               ),
@@ -194,7 +195,7 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
                 Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
-                    'No commands yet. A bot account with Manage webhooks adds its own; it needs its app running to answer them.',
+                    words['none_how'] as String,
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Palette.muted),
                   ),
@@ -206,14 +207,14 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
                     PersonAvatar(store: store, name: cmds.first['bot_name'] as String? ?? '', seed: bot, radius: 14),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: EmojiText('${cmds.first['bot_name']}'.toUpperCase(),
+                      child: EmojiText(Pure.capitals(cmds.first['bot_name'] as String? ?? ''),
                           store: store, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
                     ),
                     if (canRemove)
                       TextButton(
-                        onPressed: () => _remove(bot, cmds.first['bot_name'] as String? ?? 'this bot', cmds.length),
+                        onPressed: () => _remove(bot, cmds.first['bot_name'] as String? ?? '', cmds.length),
                         style: TextButton.styleFrom(foregroundColor: Palette.danger),
-                        child: const Text('Remove'),
+                        child: Text(words['remove'] as String),
                       ),
                   ]),
                 ),
@@ -229,7 +230,7 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
                     subtitle: Text.rich(TextSpan(children: [
                       if ((c['description'] as String? ?? '').isNotEmpty) TextSpan(text: '${c['description']}\n'),
                       WidgetSpan(child: Icon(Icons.lock_outline, size: 13, color: Palette.muted)),
-                      TextSpan(text: ' ${c['access'] ?? 'Everyone'}', style: TextStyle(fontSize: 12, color: Palette.muted)),
+                      TextSpan(text: ' ${c['access'] ?? ''}', style: TextStyle(fontSize: 12, color: Palette.muted)),
                     ])),
                     onTap: canRemove ? () => _editAccess(c) : null,
                   ),
@@ -248,12 +249,12 @@ class AppBadge extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         decoration: BoxDecoration(color: Palette.accent, borderRadius: BorderRadius.circular(3)),
-        child: Text('APP', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Palette.onAccent)),
+        child: Text(Pure.chat('bots', 'app'), style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Palette.onAccent)),
       );
 }
 
 /// Where an installed app's command goes, under it.
-String appNote(String app) => 'Goes to $app privately. Its answer is posted here under your name.';
+String appNote(String app) => Pure.chatLine('goes_to', {'app': app});
 
 class CommandOptionsHint extends StatelessWidget {
   const CommandOptionsHint({super.key, required this.hint, required this.onAdd, required this.onChoice});
@@ -288,10 +289,10 @@ class CommandOptionsHint extends StatelessWidget {
         if (cur != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text.rich(TextSpan(children: [
-              TextSpan(text: '${cur['name']} ', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-              TextSpan(text: cur['kind'] as String? ?? '', style: TextStyle(color: Palette.muted)),
-              if ((cur['description'] as String? ?? '').isNotEmpty) TextSpan(text: ' — ${cur['description']}', style: TextStyle(color: Palette.muted)),
+            child: Text.rich(TextSpan(style: TextStyle(color: Palette.muted), children: [
+              for (final part in Pure.commandOption(current, cur['kind'] as String? ?? '', cur['description'] as String? ?? ''))
+                TextSpan(
+                    text: part['text'] as String, style: part['bold'] == true ? TextStyle(fontWeight: FontWeight.w700, color: Palette.header) : null),
             ])),
           ),
         if (choices.isNotEmpty)
@@ -333,13 +334,13 @@ class AppsTiles extends StatelessWidget {
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-              child: Text('APPS', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
+              child: Text(Pure.chat('bots', 'apps'), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
             ),
             for (final c in list)
               ListTile(
                 leading: PersonAvatar(store: store, name: c['bot_name'] as String? ?? '', seed: c['bot'] as String? ?? '', radius: 14),
                 title: Text((c['description'] as String? ?? '').isEmpty ? '/${c['name']}' : c['description'] as String),
-                subtitle: Text('/${c['name']} · ${c['bot_name']}'),
+                subtitle: Text(Pure.facts(['/${c['name']}', c['bot_name'] as String?])),
                 onTap: () => onUse(c['name'] as String),
               ),
           ]);
@@ -400,7 +401,7 @@ Future<List<String>?> showSelectMenu(BuildContext context, GuildStore store, Jso
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
                 child: FilledButton(
                   onPressed: picked.length >= min && picked.length <= max ? () => Navigator.pop(ctx, List<String>.of(picked)) : null,
-                  child: const Text('Send'),
+                  child: Text(Pure.chat('composer', 'send')),
                 ),
               ),
           ]),

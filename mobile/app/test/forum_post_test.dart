@@ -274,21 +274,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a media tile\'s tags have all the room there is, and its count ends the line', (tester) async {
+  testWidgets('a media tile says who posted it, and its tags have a line of their own', (tester) async {
     store.channel = {'group': 'f', 'kind': 'media', 'name': 'gallery', 'can_send': true, 'tags': const ['sky']};
+    const long = 'A Member With A Very Long Name Indeed';
     store.guild.posts = [
-      for (final (i, tags) in const [<String>[], ['sky'], ['sky', 'desk setups', 'sightings']].indexed)
-        {..._sent, 'id': 'p$i', 'name': 'Sky $i', 'tags': tags, 'count': 3},
+      for (final (i, (tags, by)) in const [(<String>[], 'Ada'), (['sky'], 'Ada'), (['sky', 'desk setups', 'sightings'], long)].indexed)
+        {..._sent, 'id': 'p$i', 'name': 'Sky $i', 'tags': tags, 'count': 3, 'created_by_name': by},
     ];
     await forum(tester);
     final tiles = [for (var i = 0; i < 3; i++) tester.getRect(find.ancestor(of: find.text('Sky $i'), matching: find.byType(InkWell)).first)];
-    final counts = [for (var i = 0; i < 3; i++) tester.getRect(find.text('3 replies').at(i))];
-    for (var i = 0; i < 3; i++) {
-      expect(tiles[i].right - counts[i].right, closeTo(10, 0.5), reason: 'at the end, whatever its tags: $i');
-    }
-    final long = tester.getRect(find.text('sky, desk setups, sightings', findRichText: true));
-    final icon = tester.getRect(find.byIcon(Icons.chat_bubble_outline_rounded).at(2));
-    expect(icon.left - long.right, closeTo(6, 0.5), reason: 'cut only where the count begins');
+    expect(find.text('3 replies · Ada', findRichText: true), findsNWidgets(2), reason: 'as the computer\'s tile');
+    // All the width there is, less the tile's 10 on either side.
+    final tags = tester.getRect(find.text('sky, desk setups, sightings', findRichText: true));
+    final by = tester.getRect(find.text('3 replies · $long', findRichText: true));
+    expect(tiles[2].right - by.right, closeTo(10, 0.5), reason: 'a long name is cut at the tile\'s edge');
+    expect(tags.right, lessThanOrEqualTo(tiles[2].right - 9.5));
+    expect(by.top, greaterThanOrEqualTo(tags.bottom), reason: 'under its tags');
     expect(tester.takeException(), isNull);
   });
 

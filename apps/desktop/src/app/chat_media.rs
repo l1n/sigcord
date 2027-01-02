@@ -97,7 +97,7 @@ impl GuildApp {
     /// The header's button, and the thread panel's.
     pub(super) fn chat_media_button(&self, id: &'static str, thread: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let open = self.chat_media.as_ref().is_some_and(|m| m.thread == thread);
-        Self::icon_btn(id, "images", words::TITLE, false)
+        Self::icon_btn(id, "images", words::TITLE.text(), false)
             .debug_selector(move || id.into())
             .when(open, |d| d.bg(t::hover_strong()))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -329,7 +329,7 @@ impl GuildApp {
                         this.close_chat_media(cx);
                     }
                 }))
-                .aria_label(words::TITLE)
+                .aria_label(words::TITLE.text())
                 .child(
                     div()
                         .h(px(48.))
@@ -340,7 +340,7 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("images", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(words::TITLE)),
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(words::TITLE.text())),
                 )
                 .child(tabs)
                 .child(list(state, cx.processor(|this, ix: usize, w, cx| this.media_row(ix, w, cx))).w_full().h(px(height)))
@@ -400,7 +400,7 @@ impl GuildApp {
                 d.child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon(icon, px(32.)).text_color(t::faint())))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tab.empty()))
             })
-            .child(says(if done { words::END } else { words::LOADING }))
+            .child(says(if done { words::END.text() } else { words::LOADING.text() }))
             .into_any_element()
     }
 
@@ -432,19 +432,19 @@ impl GuildApp {
             .border_1()
             .border_color(t::border())
             .flex()
-            .child(btn("media-goto", "message-square-text", words::GO_TO.into()).on_click(cx.listener(move |this, _, w, cx| {
+            .child(btn("media-goto", "message-square-text", words::GO_TO.text().into()).on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 this.go_to_media(&go, w, cx);
             })))
             .children(fwd.map(|r| {
-                btn("media-forward", "forward", guild_core::forward::WORDS.action.into()).on_click(cx.listener(move |this, _, w, cx| {
+                btn("media-forward", "forward", guild_core::forward::WORDS.action.text().into()).on_click(cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
                     this.open_forward(r.clone(), w, cx);
                 }))
             }))
             .children(item.attachment.clone().map(|a| {
                 let src = AttSrc::Remote(a);
-                btn("media-save", "download", format!("Save {}", src.name()).into()).on_click(cx.listener(move |this, _, _, cx| {
+                btn("media-save", "download", guild_core::chat_pages::media::save(&src.name()).into()).on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.save_attachment(src.clone(), cx);
                 }))
@@ -550,7 +550,7 @@ impl GuildApp {
             return row
                 .cursor_pointer()
                 .child(lead)
-                .child(text(&l.title, if l.host.is_empty() { under } else { format!("{} · {under}", l.host) }))
+                .child(text(&l.title, guild_core::lang::facts([l.host.clone(), under])))
                 .child(actions)
                 .tooltip_text(l.url.clone())
                 .says_row(Role::Link, guild_core::spoken::line([l.title.clone(), l.host.clone()]))

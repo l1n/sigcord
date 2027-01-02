@@ -126,7 +126,10 @@ class StoreCheckTest(unittest.TestCase):
         """Each is in the updater's source, and nowhere else in the app: or the
         check above would pass a build with it, or fail one without."""
         src = os.path.join(ROOT, "apps/desktop/src")
-        inside, outside = b"", b""
+        # What the phones' updaters say too is core's: only the updater here
+        # may ask for it.
+        with open(os.path.join(ROOT, "crates/guild-core-screens/src/update_words.rs"), "rb") as f:
+            inside, outside = f.read(), b""
         for at, _, names in os.walk(src):
             for n in names:
                 if not n.endswith(".rs") or "test" in n:
@@ -140,6 +143,9 @@ class StoreCheckTest(unittest.TestCase):
         for w in sc.UPDATER:
             self.assertIn(w, inside)
             self.assertNotIn(w, outside)
+        self.assertNotIn(b"update_words", outside)
+        # The phones' rows, which have one for their updater.
+        self.assertNotIn(b"settings_words::words()", outside)
 
 
 if __name__ == "__main__":

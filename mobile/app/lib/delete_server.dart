@@ -12,7 +12,7 @@ import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// Server settings' Delete server row, for the owner (caps.delete).
+/// Server settings' Delete Server row, for the owner (caps.delete).
 class DeleteServerTile extends StatelessWidget {
   const DeleteServerTile({super.key, required this.onTap});
   final VoidCallback onTap;
@@ -22,7 +22,7 @@ class DeleteServerTile extends StatelessWidget {
         key: const ValueKey('delete-server'),
         contentPadding: EdgeInsets.zero,
         leading: Icon(Icons.delete_forever_rounded, color: Palette.danger),
-        title: Text('Delete server', style: TextStyle(color: Palette.danger)),
+        title: Text(Pure.serverWords('overview')['delete'] as String, style: TextStyle(color: Palette.danger)),
         onTap: onTap,
       );
 }
@@ -92,7 +92,7 @@ class _TypeToConfirmState extends State<_TypeToConfirm> {
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(Pure.button('cancel'))),
         FilledButton(
           key: const ValueKey('confirm-action'),
           style: ask['danger'] == true ? FilledButton.styleFrom(backgroundColor: Palette.dangerFill, foregroundColor: Colors.white) : null,

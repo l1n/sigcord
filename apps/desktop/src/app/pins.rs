@@ -2,6 +2,7 @@
 //! to a message.
 
 use super::*;
+use guild_core::chat_pages::message::{self, WORDS as W};
 
 /// How long a message jumped to stays highlighted.
 pub(super) const FLASH: Duration = Duration::from_millis(2500);
@@ -17,7 +18,7 @@ impl GuildApp {
         if self.reveal(target) {
             self.pins_open = false;
         } else {
-            self.notify_error("That message is too far back to show here.", cx);
+            self.notify_error(guild_core::notice_words::WORDS.too_far_back.text(), cx);
         }
         cx.notify();
     }
@@ -45,7 +46,7 @@ impl GuildApp {
                     .items_center()
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("pin", px(32.)).text_color(t::faint())))
-                    .child(div().text_center().text_color(t::muted()).words("This channel doesn't have any pinned messages... yet.")),
+                    .child(div().text_center().text_color(t::muted()).words(W.no_pins.text())),
             )
             .into_any_element()
         } else {
@@ -62,7 +63,7 @@ impl GuildApp {
                     this.pins_open = false;
                     cx.notify();
                 }))
-                .aria_label(guild_core::app_words::PINNED_MESSAGES)
+                .aria_label(guild_core::app_words::PINNED_MESSAGES.text())
                 .absolute()
                 .top(px(52.))
                 .right(px(16.))
@@ -85,12 +86,8 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("pin", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(guild_core::app_words::PINNED_MESSAGES))
-                        .child(div().text_xs().text_color(t::muted()).words(match pinned.len() {
-                            0 => String::new(),
-                            1 => "1 pinned".into(),
-                            n => format!("{n} pinned"),
-                        })),
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(guild_core::app_words::PINNED_MESSAGES.text()))
+                        .child(div().text_xs().text_color(t::muted()).words(message::pinned(pinned.len()))),
                 )
                 .child(list)
                 .into_any_element(),
@@ -100,17 +97,8 @@ impl GuildApp {
     fn pin_row(&mut self, pi: usize, mref: &MessageRef, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
         let group: SharedString = format!("pin-{pi}").into();
         let text = self.render_text(m, cx);
-        let extra = if let Some(p) = &m.poll {
-            Some(format!("Poll: {}", p.question))
-        } else if m.view_once {
-            Some("View-once media".to_string())
-        } else if m.sticker.is_some() {
-            Some("Sticker".to_string())
-        } else if !m.attachments.is_empty() {
-            guild_core::inbox_words::preview(m)
-        } else {
-            None
-        };
+        // What it has besides its text, as the inbox says it.
+        let extra = guild_core::inbox_words::preview(m);
         let (jump, unpin) = (mref.clone(), mref.clone());
         div()
             .id(("pin", pi))
@@ -161,8 +149,8 @@ impl GuildApp {
                             .text_color(t::text())
                             .cursor_pointer()
                             .hover(|s| s.bg(t::accent()))
-                            .child("Jump")
-                            .says("Jump")
+                            .child(W.jump.text())
+                            .says(W.jump.text())
                             .on_click(cx.listener(move |this, _, _, cx| this.jump_to(&jump, cx))),
                     )
                     // Only where core's can_pin says, as the
@@ -181,7 +169,7 @@ impl GuildApp {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t::danger()))
                                 .child(tw::icon("x", px(14.)).text_color(t::text()))
-                                .says_tip("Unpin")
+                                .says_tip(W.unpin.text())
                                 .on_click(cx.listener(move |this, _, _, cx| this.set_pinned(unpin.clone(), false, cx))),
                         )
                     })),

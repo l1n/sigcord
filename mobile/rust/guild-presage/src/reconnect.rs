@@ -91,6 +91,7 @@ pub(crate) enum Change {
     Asked,
 }
 
+// Not translated: for the log.
 impl fmt::Display for Change {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -190,6 +191,7 @@ pub(crate) fn chain(e: &(dyn Error + 'static)) -> String {
 
 /// reqwest's "… for url (https://host/path)" as "… to host": an
 /// attachment's path names it.
+// Not translated: for the log.
 fn without_urls(text: &str) -> String {
     const MARK: &str = "for url (";
     let mut out = String::new();

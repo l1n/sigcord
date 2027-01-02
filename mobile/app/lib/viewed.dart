@@ -36,14 +36,13 @@ class ViewedMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final played = viewed['played'] == true;
-    final label = viewed['label'] as String? ?? (played ? 'Played' : 'Viewed');
+    final label = viewed['label'] as String? ?? '';
     final by = ((viewed['by'] as List?) ?? const []).cast<String>();
-    final verb = played ? 'Played by' : 'Viewed by';
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Semantics(
         button: by.length > 1,
-        label: by.isEmpty ? label : '$verb ${by.join(', ')}',
+        label: viewed['spoken'] as String? ?? label,
         excludeSemantics: true,
         onTap: by.length > 1 ? () => showViewers(context, store, msg) : null,
         child: InkWell(

@@ -51,7 +51,7 @@
 //! listing_tags {tags, text}          → [tag] (typed Discovery tags added)
 //! automod_words {words, text}        → [word] (typed AutoMod words added)
 //! join_input {text}                  → {kind: "link" | "vanity", value}
-//! template_preview {text}            → {name, summary, error}
+//! template_preview {text}            → {line, error}
 //! default_category {categories: [{id, name, kinds}], kind} → id or null
 //! invite_choices {max_uses}          → {modes, expiries, max_uses}
 //! audit_groups                       → [{key, label}]
@@ -132,6 +132,8 @@
 //! share_matching {targets, query}    → [targets] (targets: share_targets')
 //! chat_media_words                   → {title, end, loading, go_to, forward, tabs: [{id, name, empty}]}
 //! chat_media_line {size?, author, at, now, clock24} → "12 KB · Ada · Today at 2:05 PM"
+//! picture_line {size?: [w, h], bytes, at, of} → "1280×720 · 1.3 MB · 2 of 5" (`at` from 0)
+//! invite_line {line, expires?, now, clock24} → "Used once · Expires Tomorrow at 9:00 AM"
 //! forward_picked {n}                 → "2 chats", under the Forward picker
 //! call_state, call_log_track, call_screen, ring_words, call_place_label,
 //! call_status, video_react           → see call_state.rs
@@ -144,6 +146,7 @@
 //! Each method has golden vectors in crates/guild-core/tests/vectors/ (the
 //! test below checks it has, and runs them through `sg_pure`).
 
+use crate::refusal::{bad_request, panicked};
 use crate::{from_c, into_c};
 use guild_core::admin_view;
 use guild_core::engine::in_common;
@@ -185,6 +188,8 @@ enum PureReq {
     SinceLabel { at: Local, now: Local, clock24: bool },
     MonthLabel { at: Local, now: Local },
     ChatMediaWords,
+    PictureLine { size: Option<(u32, u32)>, bytes: u64, at: usize, of: usize },
+    InviteLine { line: String, expires: Option<Local>, now: Local, clock24: bool },
     ChatMediaLine { size: Option<u64>, author: String, at: Local, now: Local, clock24: bool },
     UnreadBar { count: usize, more: bool, at: Local, now: Local, clock24: bool },
     FileStamp { at: Local },
@@ -307,6 +312,8 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::WhenLabel { at, now, clock24 } => json!(when::when_label(at, now, clock24)),
         PureReq::WhenShort { at, now, clock24 } => json!(when::when_short(at, now, clock24)),
         PureReq::MonthLabel { at, now } => json!(when::month_label(at, now)),
+        PureReq::PictureLine { size, bytes, at, of } => json!(guild_core::chat_media::picture_line(size, bytes, at, of)),
+        PureReq::InviteLine { line, expires, now, clock24 } => json!(admin_view::invite_line(&line, expires, now, clock24)),
         PureReq::ChatMediaLine { size, author, at, now, clock24 } => json!(guild_core::chat_media::line(size, &author, at, now, clock24)),
         PureReq::ChatMediaWords => json!(guild_core::chat_media::words()),
         PureReq::SinceLabel { at, now, clock24 } => json!(when::since_label(at, now, clock24)),
@@ -353,7 +360,7 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::ReplyFailed { group, server, why } => json!(notify_fold::reply_failed(&group, server, why)),
         PureReq::Unopened { group, text } => json!({"reply": notify_fold::reply_unopened(&group, text.as_deref()), "buzz": notify_fold::BUZZ_UNOPENED, "away": notify_fold::unopened()}),
         PureReq::Limits => json!(guild_core::limits::limits()),
-        PureReq::VerifyWords => json!({"text": guild_core::challenge::VERIFY_TEXT, "not_asking": guild_core::challenge::NOT_ASKING}),
+        PureReq::VerifyWords => json!(guild_core::challenge::WORDS),
         PureReq::VerifyAnswered { sent } => json!(guild_core::challenge::answered(sent)),
         PureReq::VerifyFailed { why } => json!(guild_core::challenge::not_verified(&why)),
         PureReq::StatusLine { text, emoji } => json!(guild_core::presence::status_line(text.as_deref(), emoji.as_deref())),
@@ -454,13 +461,14 @@ pub(crate) fn route(request: &str) -> Option<String> {
             if matches!(serde_json::from_value::<PureReq>(json!({"method": m})), Ok(PureReq::Other)) {
                 return None;
             }
-            json!({"err": format!("bad request: {e}")})
+            json!({"err": bad_request(e).to_string()})
         }
     };
     Some(out.to_string())
 }
 
 /// The Rust side of `sg_pure`, usable from tests.
+// Not translated: the app's own mistake.
 pub fn pure(request: &str) -> String {
     route(request).unwrap_or_else(|| {
         let head: Value = serde_json::from_str(request).unwrap_or(Value::Null);
@@ -471,12 +479,13 @@ pub fn pure(request: &str) -> String {
 /// # Safety
 /// `request` must be a valid NUL-terminated string. Free the result with `sg_free`.
 #[no_mangle]
+// Not translated: the app's own mistake.
 pub unsafe extern "C" fn sg_pure(request: *const c_char) -> *mut c_char {
     let out = catch_unwind(|| match from_c(request) {
         Some(req) => pure(req),
         None => json!({"err": "request is missing or not UTF-8"}).to_string(),
     })
-    .unwrap_or_else(|_| json!({"err": "internal error (panic)"}).to_string());
+    .unwrap_or_else(|_| json!({"err": panicked().to_string()}).to_string());
     into_c(out)
 }
 
@@ -486,7 +495,10 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
 
-    const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+    /// Asked as it runs: a worktree's clone of a test was built in main (scripts/worktree.sh).
+    fn vectors() -> String {
+        format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap())
+    }
 
     fn ask(req: Value) -> Value {
         serde_json::from_str(&pure(&req.to_string())).unwrap()
@@ -517,7 +529,7 @@ mod tests {
     #[test]
     fn every_pure_method_answers_its_vectors() {
         let mut vectored = BTreeSet::new();
-        let mut files: Vec<_> = std::fs::read_dir(VECTORS).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+        let mut files: Vec<_> = std::fs::read_dir(vectors()).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
         files.sort();
         for path in files {
             let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", path.display()));

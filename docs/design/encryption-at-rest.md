@@ -358,6 +358,17 @@ its own with `fullBackupOnly="false"`, so no files go, only the tokens in
 database and its folder among them (`GRDBDatabaseStorageAdapter.swift`,
 `databaseFileUrl`).
 
+## A full disk
+
+The screen "Storage full" says so at a start, before anything's opened: a
+file of 32 KB is tried beside the database first (`moving::room`). SQLite
+keeps its locks in a file it makes as it opens, and with no room for that it
+says only "disk I/O error" or "unable to open database file", on a Mac's
+APFS too, while a store that's open says "database or disk is full". Later
+on, whatever the system or SQLite said, `at_rest::is_full` knows it: a send
+or a setting that couldn't be kept says the screen's words
+(`BackendError::Full`, `words::full`), never the system's.
+
 ## Tested
 
 - Core (`at_rest/tests.rs`, `tests/it/at_rest.rs`): a kill at each step, and

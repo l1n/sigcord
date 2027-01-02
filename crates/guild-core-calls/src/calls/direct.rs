@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::words::{self, ALREADY_IN_CALL};
 use super::{CallAction, CallEvent, CallPhase, MuteState};
 use crate::ids::Aci;
+use crate::tr;
 
 /// How long why a call ended stays up: a moment for an ordinary end,
 /// longer for bad news (missed, no answer, busy, failed), so it's read.
@@ -147,7 +148,7 @@ pub struct DirectEnded {
 impl DirectEnded {
     /// Its words, with the other person's name.
     pub fn words(&self, name: &str) -> words::EndWords {
-        words::end_words_named(&self.phase, &self.reason, self.incoming, self.answered, name).unwrap_or_else(|| words::EndWords { text: "Call ended".into(), bad: self.bad })
+        words::end_words_named(&self.phase, &self.reason, self.incoming, self.answered, name).unwrap_or_else(|| words::EndWords { text: words::CALL_ENDED.text().into(), bad: self.bad })
     }
 }
 
@@ -179,7 +180,7 @@ impl DirectCall {
     /// Call `peer`. Not while another call has us (`busy`).
     pub fn place(&mut self, peer: Aci, busy: bool, now: u64, out: &mut Vec<CallAction>) {
         if self.live.is_some() || busy {
-            out.push(CallAction::Note { text: ALREADY_IN_CALL.into() });
+            out.push(CallAction::Note { text: ALREADY_IN_CALL.text().into() });
             return;
         }
         self.ended = None;
@@ -204,7 +205,7 @@ impl DirectCall {
     /// Placing the call failed before the engine had it: why, on the card.
     pub(super) fn place_failed(&mut self, peer: &Aci, why: &str, now: u64, out: &mut Vec<CallAction>) {
         let Some(l) = self.live.take_if(|l| l.peer == *peer && !l.incoming && l.phase == DirectPhase::Starting) else { return };
-        self.end(l, CallPhase::Ended(format!("Couldn't call: {why}")), now, out);
+        self.end(l, CallPhase::Ended(tr!("Couldn't call: {why}")), now, out);
     }
 
     pub fn accept(&mut self, out: &mut Vec<CallAction>) {
@@ -269,7 +270,7 @@ impl DirectCall {
         // RingRTC has let it go by now: nothing to tell it (a hangup could
         // end some other call of the engine's).
         if let Some(l) = self.live.take_if(|l| l.ringing_us() && now.saturating_sub(l.since) >= DIRECT_RING_FOR_MS) {
-            self.end(l, CallPhase::Ended("Timeout".into()), now, out);
+            self.end(l, CallPhase::Ended(words::TIMEOUT.into()), now, out);
         }
     }
 
@@ -501,14 +502,14 @@ mod tests {
     fn one_call_at_a_time() {
         let mut s = GroupCallState::new(aci("me"));
         s.on_input(CallInput::Place { peer: aci("ada") }, &none(), 0);
-        assert_eq!(s.on_input(CallInput::Place { peer: aci("bo") }, &none(), 1), vec![CallAction::Note { text: words::ALREADY_IN_CALL.into() }]);
+        assert_eq!(s.on_input(CallInput::Place { peer: aci("bo") }, &none(), 1), vec![CallAction::Note { text: words::ALREADY_IN_CALL.text().into() }]);
         // In a group call.
         let mut g = GroupCallState::new(aci("me"));
         g.on_input(CallInput::Join { group: GroupId([1; 32]), stage: None, ring: false }, &none(), 0);
-        assert_eq!(g.on_input(CallInput::Place { peer: aci("ada") }, &none(), 1), vec![CallAction::Note { text: words::ALREADY_IN_CALL.into() }]);
+        assert_eq!(g.on_input(CallInput::Place { peer: aci("ada") }, &none(), 1), vec![CallAction::Note { text: words::ALREADY_IN_CALL.text().into() }]);
         assert!(g.direct.idle());
         // And a group call while a 1:1 call has us.
-        assert_eq!(s.on_input(CallInput::Join { group: GroupId([1; 32]), stage: None, ring: false }, &none(), 2), vec![CallAction::Note { text: HANG_UP_FIRST.into() }]);
+        assert_eq!(s.on_input(CallInput::Join { group: GroupId([1; 32]), stage: None, ring: false }, &none(), 2), vec![CallAction::Note { text: HANG_UP_FIRST.text().into() }]);
         assert!(s.on_input(CallInput::Joining { group: GroupId([1; 32]) }, &none(), 2).is_empty() && !s.in_call());
     }
 
@@ -530,11 +531,11 @@ mod tests {
         let out = s.on_event(&CallEvent::Group { group: g, phase: GroupCallPhase::Connecting }, &none(), 10);
         assert_eq!(out, vec![CallAction::Busy { peer: aci("ada"), call: 5 }, CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
         assert!(s.in_group(&g) && s.direct.live.is_none());
-        assert_eq!(s.on_input(CallInput::JoinLink, &none(), 20), note(super::super::session::LEAVE_FIRST));
+        assert_eq!(s.on_input(CallInput::JoinLink, &none(), 20), note(super::super::session::LEAVE_FIRST.text()));
         // Ours: it stays.
         let mut s = GroupCallState::new(aci("me"));
         s.on_input(CallInput::Place { peer: aci("ada") }, &none(), 0);
-        assert_eq!(s.on_input(CallInput::JoinLink, &none(), 10), note(HANG_UP_FIRST));
+        assert_eq!(s.on_input(CallInput::JoinLink, &none(), 10), note(HANG_UP_FIRST.text()));
         assert!(s.direct.holds_mic());
     }
 

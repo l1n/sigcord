@@ -7,6 +7,7 @@
 
 use crate::fmt::{long_duration, short_duration};
 use crate::when::{self, Local};
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 /// In place of the composer: a line in bold and one under it.
@@ -21,11 +22,12 @@ pub struct Gate {
 /// Tomorrow at 1:00 AM"), and who did it, naming the server, so it's
 /// clear which server's timeout this is.
 pub fn timeout_gate(until: Local, now: Local, clock24: bool, server: &str) -> Gate {
-    let server = server.trim();
-    let place = if server.is_empty() { "this server".to_string() } else { server.to_string() };
     Gate {
-        title: format!("You're timed out until {}", when::when_short(until, now, clock24)),
-        body: format!("A moderator of {place} timed you out. You can read, but not send messages or react."),
+        title: tr!("You're timed out until {when}", when = when::when_short(until, now, clock24)),
+        body: match server.trim() {
+            "" => tr!("A moderator of this server timed you out. You can read, but not send messages or react.").into(),
+            server => tr!("A moderator of {server} timed you out. You can read, but not send messages or react."),
+        },
     }
 }
 
@@ -54,9 +56,9 @@ pub fn slowmode_note(slowmode: u32, left: u32, exempt: bool) -> Option<SlowmodeN
     }
     let every = long_duration(u64::from(slowmode));
     let tip = if exempt {
-        format!("Members can send one message every {every}. You manage channels, so it doesn't hold you.")
+        tr!("Members can send one message every {every}. You manage channels, so it doesn't hold you.", in "slowmode: every 30 seconds")
     } else {
-        format!("Members can send one message every {every}.")
+        tr!("Members can send one message every {every}.", in "slowmode: every 30 seconds")
     };
     // An exempt member never waits, whatever an old count says.
     let left = if exempt { 0 } else { left };
@@ -65,13 +67,13 @@ pub fn slowmode_note(slowmode: u32, left: u32, exempt: bool) -> Option<SlowmodeN
         text: if left > 0 {
             wait.clone()
         } else if exempt {
-            "Slowmode is enabled, but you're exempt".into()
+            tr!("Slowmode is enabled, but you're exempt").into()
         } else {
-            "Slowmode is enabled".into()
+            tr!("Slowmode is enabled").into()
         },
         tip,
         waiting: left > 0,
-        hint: (left > 0).then(|| format!("Wait {wait}")),
+        hint: (left > 0).then(|| tr!("Wait {time}", in "in the box to write in, while slowmode holds you: Wait 9s", time = wait)),
     })
 }
 

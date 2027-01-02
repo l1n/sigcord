@@ -598,7 +598,7 @@ fn a_gone_chats_notification_says_so_and_stays_put(cx: &mut TestAppContext) {
     let at = s.see(|a| (a.selected_server.clone(), a.selected_group.clone()));
     s.click_note(&GroupId([9; 32]).to_base64());
     assert_eq!(s.see(|a| (a.selected_server.clone(), a.selected_group.clone())), at);
-    assert_eq!(s.see(|a| a.notice.as_ref().map(|n| n.0.clone())).as_deref(), Some(guild_core::engine::arrive::GONE));
+    assert_eq!(s.see(|a| a.notice.as_ref().map(|n| n.0.clone())).as_deref(), Some(guild_core::engine::arrive::GONE.text()));
 }
 
 #[gpui_kit::test]

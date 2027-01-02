@@ -14,7 +14,8 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use guild_core::Aci;
+use guild_core::debug_log_words::PAGE;
+use guild_core::{tr, Aci, ClientError};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,7 @@ pub fn log_dir(shots: bool) -> PathBuf {
     if cfg!(target_os = "macos") {
         home.join("Library/Logs/sigcord")
     } else if cfg!(windows) {
+        // Not translated: Windows' own name for it.
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or(home).join("sigcord").join("logs")
     } else {
         std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/state")).join("sigcord")
@@ -38,6 +40,7 @@ pub fn log_dir(shots: bool) -> PathBuf {
 }
 
 /// "0.1.0 (20261215.1432)" from sigcord.app; a bare binary is a dev build.
+// Not translated: numbers, and a build of ours.
 pub fn app_version() -> String {
     match crate::installed::Installed::running() {
         Some(i) => format!("{} ({})", i.info.name, i.info.build),
@@ -75,6 +78,7 @@ fn parse_developer(text: &str) -> Option<Aci> {
 }
 
 /// What a log sent to the developer says with it.
+// Not translated: it leaves the device, and the developer reads it.
 fn line() -> String {
     let os = if cfg!(target_os = "macos") { "macOS" } else { std::env::consts::OS };
     format!("sigcord debug log {} {os}", guild_log::app())
@@ -143,6 +147,7 @@ impl DebugLogSettings {
         self.app.read(cx).call.capture == super::Capture::MadeUp
     }
 
+    // Not translated: it's for whoever reads the log.
     fn backend(&self, cx: &App) -> &'static str {
         if self.demo(cx) {
             "demo"
@@ -181,18 +186,17 @@ impl DebugLogSettings {
         cx.notify();
         let out = std::env::temp_dir().join(format!("sigcord-debug-log-{}", std::process::id()));
         let h = rt.spawn(async move {
-            let path = guild_log::export(&out, backend).map_err(|e| e.to_string())?;
+            let path = guild_log::export(&out, backend).map_err(|e| ClientError::Invalid(e.to_string().into()))?;
             // Core removes the file once it's sent (or dropped).
-            client.send_debug_log(&developer, &path.to_string_lossy(), &line()).await.map_err(|e| e.to_string())
+            client.send_debug_log(&developer, &path.to_string_lossy(), &line()).await
         });
         cx.spawn(async move |this, cx| {
-            let r = h.await;
+            let r = crate::outcome::of(h.await);
             let _ = this.update(cx, |v, cx| {
                 v.sending = false;
                 v.status = Some(match r {
-                    Ok(Ok(_)) => (guild_core::debug_log_words::SENT.into(), false),
-                    Ok(Err(e)) => (guild_core::debug_log_words::not_sent(&e), true),
-                    Err(e) => (guild_core::debug_log_words::not_sent(&e.to_string()), true),
+                    Ok(_) => (guild_core::debug_log_words::SENT.text().into(), false),
+                    Err(why) => (guild_core::debug_log_words::not_sent(&why), true),
                 });
                 cx.notify();
             });
@@ -207,10 +211,10 @@ impl Render for DebugLogSettings {
         let dir = guild_log::dir();
         let developer = developer().filter(|_| !self.demo(cx));
         let where_ = match &dir {
-            Some(d) => format!("{} in {}", guild_core::fmt::size_text(self.size), d.display()),
-            None => "Off: the log couldn't be opened.".into(),
+            Some(d) => tr!("{size} in {folder}", in "the debug log: how big it is, and where", size = guild_core::fmt::size_text(self.size), folder = d.display()),
+            None => PAGE.off.text().into(),
         };
-        let tail = if self.tail.is_empty() { "(empty)".to_string() } else { self.tail.clone() };
+        let tail = if self.tail.is_empty() { PAGE.empty.to_string() } else { self.tail.clone() };
         let mut buttons = div()
             .pt_2()
             .flex()
@@ -218,13 +222,13 @@ impl Render for DebugLogSettings {
             .gap_2()
             // A page has no folders to show.
             .when(!cfg!(target_arch = "wasm32"), |d| {
-                d.child(Button::new("debug-log-folder").label("Open Log Folder").disabled(dir.is_none()).on_click(move |_, _, cx| {
+                d.child(Button::new("debug-log-folder").label(tr!("Open Log Folder", in "a button: the debug log's")).disabled(dir.is_none()).on_click(move |_, _, cx| {
                     if let Some(d) = guild_log::dir() {
                         cx.open_with_system(&d);
                     }
                 }))
             })
-            .child(Button::new("debug-log-copy").label(if self.copied { "Copied" } else { "Copy Log" }).on_click(cx.listener(|v, _, _, cx| {
+            .child(Button::new("debug-log-copy").label(if self.copied { crate::copied::COPIED } else { PAGE.copy }.text()).on_click(cx.listener(|v, _, _, cx| {
                 // The newest of it (core's size, the phone's too). The whole
                 // log is in the folder.
                 let log = guild_log::report(v.backend(cx), Some(guild_core::debug_log_words::COPY_BYTES));
@@ -232,7 +236,7 @@ impl Render for DebugLogSettings {
                 v.copied = true;
                 cx.notify();
             })))
-            .child(Button::new("debug-log-clear").label("Clear").on_click(cx.listener(|_, _, w, cx| {
+            .child(Button::new("debug-log-clear").label(tr!("Clear", in "a button: deletes what's in the debug log")).on_click(cx.listener(|_, _, w, cx| {
                 // Core's question first, as the phone asks: it deletes.
                 let me = cx.entity();
                 crate::forms::confirm_asked(w, cx, guild_core::debug_log_words::clear_confirm(), None, move |_, cx| {
@@ -248,7 +252,7 @@ impl Render for DebugLogSettings {
             buttons = buttons.child(
                 Button::new("debug-log-to-dev")
                     .primary()
-                    .label(if self.sending { "Sending…".to_string() } else { guild_core::debug_log_words::send_confirm().title })
+                    .label(if self.sending { tr!("Sending…", in "on a button, while the debug log goes").to_string() } else { guild_core::debug_log_words::send_confirm().title })
                     .disabled(self.sending)
                     .on_click(cx.listener(move |v, _, w, cx| v.ask_to_send(dev.clone(), w, cx))),
             );
@@ -257,9 +261,9 @@ impl Render for DebugLogSettings {
             .flex()
             .flex_col()
             .pb_4()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("DEBUG LOG"))
-            .child(div().pt_1().text_color(t::text_strong()).words("What the app did, to help find a problem"))
-            .child(div().text_sm().text_color(t::muted()).words(guild_log::NOTE))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(PAGE.title.text())))
+            .child(div().pt_1().text_color(t::text_strong()).words(PAGE.about.text()))
+            .child(div().text_sm().text_color(t::muted()).words(guild_core::debug_log_words::NOTE.text()))
             .child(div().pt_1().text_xs().text_color(t::faint()).words(where_))
             .child(
                 div()
@@ -302,8 +306,8 @@ impl GuildApp {
         let me = cx.entity();
         let view = cx.new(|_| DebugLogSettings::new(me));
         window.open_dialog(cx, move |d, _, _| {
-            d.title("Debug Log").w(px(560.)).child(view.clone()).footer(
-                div().flex().justify_end().pt_3().child(Button::new("done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+            d.title(PAGE.title.text()).w(px(560.)).child(view.clone()).footer(
+                div().flex().justify_end().pt_3().child(Button::new("done").primary().label(guild_core::button_words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
     }

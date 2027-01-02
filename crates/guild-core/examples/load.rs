@@ -1,5 +1,6 @@
 //! Load benchmark: a server with many channels and a high message rate.
 //!   cargo run --release -p guild-core --example load -- [channels] [members] [messages]
+//! `-- threads`: only a page of messages that started threads.
 use guild_core::backend::{BackendEvent, GroupInfo};
 use guild_core::control::{self, ControlEvent};
 use guild_core::engine::Engine;
@@ -69,7 +70,50 @@ fn home(messages: usize) {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A page of 50 in a channel of `messages`, half of them in threads, with
+/// `started` of the 50 each the root of one (engine/thread_counts.rs). Core
+/// holds no more than 5,000 of a chat.
+fn page_of_threads(messages: usize, started: usize) {
+    let (me, ada, g) = (Aci::new("00000001-0000-4000-8000-000000000000"), Aci::new("00000002-0000-4000-8000-000000000000"), gid(7));
+    let mut e = Engine::new(me.clone());
+    let mut m = Manifest::new("Threads", me, GroupRef { id: gid(8), master_key: None });
+    let mut general: Channel = serde_json::from_value(serde_json::json!({ "id": "general", "group": { "id": g, "master_key": null }, "name": "general", "position": 0 })).unwrap();
+    general.opt_in = false;
+    m.channels.push_back(general);
+    // The newest 50 of those outside threads are the page.
+    let plain = messages / 2;
+    let at = |i: usize| 1_000_000 + i as u64;
+    for i in plain - started..plain {
+        let id = format!("t{i}");
+        m.threads.insert(id.clone(), serde_json::from_value(serde_json::json!({ "id": id, "channel": "general", "root_author": ada, "root_sent_at": at(i), "name": id, "created_by": ada, "created_at": at(i) })).unwrap());
+    }
+    let control = control::encode(&ControlEvent::Manifest { manifest: m.clone() });
+    let me = m.owner.clone();
+    for (id, description) in [(gid(8), "[signal-guilds control]"), (g, "")] {
+        let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id, master_key: None }, title: "general".into(), description: description.into(), members: [me.clone(), ada.clone()].into(), admins: [me.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
+    }
+    for body in control {
+        let _ = e.handle(BackendEvent::Message { group: gid(8), author: me.clone(), sent_at: 1, body, quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
+    }
+    for i in 0..messages {
+        let quote = (i >= plain).then(|| guild_core::backend::Quote { author: ada.clone(), sent_at: at(plain - started + i % started.max(1)), ..Default::default() });
+        let _ = e.handle(BackendEvent::Message { group: g, author: ada.clone(), sent_at: at(i), body: format!("message {i}"), quote, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
+    }
+    let n = 20;
+    let t = Instant::now();
+    let mut page = vec![];
+    (0..n).for_each(|_| page = e.messages_view(&g, 50, None));
+    let roots = page.iter().filter(|v| v.thread.is_some()).count();
+    println!("messages_view (50, {roots} with a thread, {messages} in the channel) {:>10.2} ms", t.elapsed().as_secs_f64() * 1000.0 / f64::from(n));
+}
+
 fn main() {
+    for (messages, started) in [(1_000, 40), (5_000, 1), (5_000, 10), (5_000, 40)] {
+        page_of_threads(messages, started);
+    }
+    if std::env::args().any(|a| a == "threads") {
+        return;
+    }
     home(40);
     let args: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
     let channels = *args.first().unwrap_or(&100_000);

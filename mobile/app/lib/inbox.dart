@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'core_icons.dart';
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
+import 'fit_title.dart';
 import 'pure.dart';
 import 'rich.dart' show MessageText, rightToLeftOf, spansOf;
 import 'screen_reader.dart' show Said;
@@ -75,9 +76,9 @@ class InboxRailButton extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Center(
-        child: Said(Pure.spokenUnread('Mentions', n), onTap: () => showInbox(context, store, onJumped: onJumped), child: Stack(clipBehavior: Clip.none, children: [
+        child: Said(Pure.spokenUnread(Pure.chat('find', 'inbox'), n), onTap: () => showInbox(context, store, onJumped: onJumped), child: Stack(clipBehavior: Clip.none, children: [
           Tooltip(
-            message: 'Mentions',
+            message: Pure.chat('find', 'inbox'),
             child: InkWell(
               key: const ValueKey('open-inbox'),
               customBorder: const CircleBorder(),
@@ -181,13 +182,17 @@ class _InboxScreenState extends State<InboxScreen> {
     final unread = list?.any((it) => it['unread'] == true) ?? false;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Mentions'),
+        title: FitTitle(Pure.chat('find', 'mentions')),
         actions: [
-          TextButton.icon(
-            key: const ValueKey('inbox-mark-read'),
-            onPressed: unread ? _markAllRead : null,
-            icon: const Icon(Icons.done_all_rounded, size: 18),
-            label: const Text('Mark all read'),
+          // No larger than the title beside it, which the bar holds to this.
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.34,
+            child: TextButton.icon(
+              key: const ValueKey('inbox-mark-read'),
+              onPressed: unread ? _markAllRead : null,
+              icon: const Icon(Icons.done_all_rounded, size: 18),
+              label: Text(Pure.chat('find', 'read_all')),
+            ),
           ),
           const SizedBox(width: 8),
         ],
@@ -264,7 +269,7 @@ class InboxRow extends StatelessWidget {
             )
           : null,
       // Its Jump button is what a tap does.
-      child: Said('${item['spoken'] ?? ''}, ${Pure.spokenMessage(m)}', onTap: onJump, child: InkWell(
+      child: Said(Pure.said([item['spoken'] as String?, Pure.spokenMessage(m)]), onTap: onJump, child: InkWell(
         onTap: onJump,
         child: Padding(
           padding: EdgeInsets.fromLTRB(unread ? 14 : 16, 10, 8, 10),
@@ -273,11 +278,13 @@ class InboxRow extends StatelessWidget {
               Icon(_placeIcon(item), size: 14, color: Palette.muted),
               const SizedBox(width: 4),
               Expanded(
-                child: text(item['place'] as String? ?? '',
-                    TextStyle(fontSize: 12.5, color: unread ? Palette.header : Palette.muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500),
-                    ours: true),
+                child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
+                  text(item['place'] as String? ?? '',
+                      TextStyle(fontSize: 12.5, color: unread ? Palette.header : Palette.muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500),
+                      ours: true),
+                  if (why != null) Text(why, style: TextStyle(fontSize: 11.5, color: Palette.muted)),
+                ]),
               ),
-              if (why != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(why, style: TextStyle(fontSize: 11.5, color: Palette.muted))),
               if (unread)
                 Container(
                   key: const ValueKey('inbox-unread'),
@@ -300,12 +307,11 @@ class InboxRow extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Flexible(
-                        child: webhook != null
-                            ? WebhookName(store: store, name: webhook)
-                            : text(name, TextStyle(fontWeight: FontWeight.w700, color: color ?? Palette.header))),
-                    const SizedBox(width: 8),
+                  // When has a line of its own where both don't fit, as in the chat.
+                  Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                    webhook != null
+                        ? WebhookName(store: store, name: webhook, tag: m['tag'])
+                        : text(name, TextStyle(fontWeight: FontWeight.w700, color: color ?? Palette.header)),
                     Text(Pure.whenLabel(m['sent_at'] as int? ?? 0), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                   ]),
                   _body(item, store),
@@ -315,7 +321,7 @@ class InboxRow extends StatelessWidget {
                 key: const ValueKey('inbox-jump'),
                 onPressed: onJump,
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                child: const Text('Jump'),
+                child: Text(Pure.chat('find', 'jump')),
               ),
             ]),
           ]),

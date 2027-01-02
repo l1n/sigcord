@@ -191,7 +191,7 @@ fn turning_ours_on_and_off() {
     assert_eq!(m.on(at(1, 12, 10, 0)), Some(("Sleep".into(), None)));
     m.does(Op::Delete { id: sleep.clone() }, at(1, 12, 10, 0)).unwrap();
     assert_eq!(m.is(at(1, 12, 10, 0)), "Work", "one that's gone holds nothing off that began since");
-    assert_eq!(m.does(Op::On { id: sleep, how: How::Open }, at(1, 13, 10, 0)), Err(GONE));
+    assert_eq!(m.does(Op::On { id: sleep, how: How::Open }, at(1, 13, 10, 0)), Err(GONE.text()));
 }
 
 /// The clock was wrong when it was turned off, days ahead: that holds
@@ -285,16 +285,16 @@ fn ours_are_changed_and_signals_arent() {
     m.signal = storage(1, vec![signals("Phone", 10, Schedule::default())], Hand::Nothing);
     let work = m.make("  Work  ", now);
     let look = |id: Option<&str>, name: &str| Op::Look { id: id.map(Into::into), name: name.into(), emoji: String::new(), color: Some(0xFF12_3456) };
-    assert_eq!(m.does(look(None, "  "), now), Err(NO_NAME));
-    assert_eq!(m.does(look(None, "Work"), now), Err(NAME_TAKEN));
-    assert_eq!(m.does(look(None, "Phone"), now), Err(NAME_TAKEN), "nor one of Signal's");
+    assert_eq!(m.does(look(None, "  "), now), Err(NO_NAME.text()));
+    assert_eq!(m.does(look(None, "Work"), now), Err(NAME_TAKEN.text()));
+    assert_eq!(m.does(look(None, "Phone"), now), Err(NAME_TAKEN.text()), "nor one of Signal's");
     assert_eq!(m.does(look(Some(&work), &"é".repeat(50)), now), Ok(None));
     let p = m.s.list().remove(0);
     assert_eq!((p.name.chars().count(), p.color, p.calls, p.mentions), (MAX_NAME, 0x12_3456, true, false));
     assert_eq!((p.schedule, p.created), (Schedule::default(), now));
-    assert_eq!(m.does(Op::Calls { id: "signal:Phone".into(), on: false }, now), Err(SIGNALS));
-    assert_eq!(m.does(Op::Delete { id: "signal:Phone".into() }, now), Err(SIGNALS));
-    assert_eq!(m.does(Op::Schedule { id: work.clone(), schedule: sched(0, 9, 17) }, now), Err(NO_DAYS));
+    assert_eq!(m.does(Op::Calls { id: "signal:Phone".into(), on: false }, now), Err(SIGNALS.text()));
+    assert_eq!(m.does(Op::Delete { id: "signal:Phone".into() }, now), Err(SIGNALS.text()));
+    assert_eq!(m.does(Op::Schedule { id: work.clone(), schedule: sched(0, 9, 17) }, now), Err(NO_DAYS.text()));
     assert!(m.does(Op::Schedule { id: work.clone(), schedule: sched(MON, 24, 17) }, now).is_err());
     let (a, b) = (Target::Chat(GroupId([1; 32])), Target::Server("s".into()));
     m.does(Op::Allow { id: work.clone(), who: vec![a.clone(), b.clone()], on: true }, now).unwrap();
@@ -305,7 +305,7 @@ fn ours_are_changed_and_signals_arent() {
     for i in 1..MAX_PROFILES {
         m.make(&format!("P{i}"), now);
     }
-    assert_eq!(m.does(look(None, "One more"), now), Err(TOO_MANY));
+    assert_eq!(m.does(look(None, "One more"), now), Err(TOO_MANY.text()));
     m.does(Op::Delete { id: work }, now).unwrap();
     m.make("One more", now);
 }
@@ -361,7 +361,7 @@ fn between_our_devices() {
     let work = m.make("Work", 1000);
     m.does(Op::Allow { id: work.clone(), who: chats(0, 700), on: true }, 1000).unwrap();
     let before = m.s.clone();
-    assert_eq!(m.does(Op::Allow { id: work.clone(), who: chats(1000, 3000), on: true }, 2000), Err(TOO_MUCH));
+    assert_eq!(m.does(Op::Allow { id: work.clone(), who: chats(1000, 3000), on: true }, 2000), Err(TOO_MUCH.text()));
     assert_eq!(m.s, before);
     let bytes = encode(&m.s);
     assert!(bytes.len() <= crate::backend::MAX_APP_PAYLOAD && decode(&bytes) == Some(before));

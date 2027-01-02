@@ -19,6 +19,7 @@ use guild_core::views::sticker_pack::{PackAction, StickerPackView};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use guild_core::chat_pages::stickers::WORDS as W;
 
 /// How big a sticker shows in the chat, as Discord and Signal show them.
 pub(super) const CHAT_SIZE: f32 = 160.;
@@ -67,6 +68,7 @@ pub(super) fn decode_art(bytes: &[u8], px: u32) -> Result<StickerArt, String> {
         out.bytes += f.pixels.len();
         out.delays.push(f.delay_ms);
         out.total += f.delay_ms;
+        // Not translated: for the log.
         let buf = image::RgbaImage::from_raw(f.width, f.height, f.pixels).ok_or("bad frame")?;
         out.frames.push(Arc::new(RenderImage::new(vec![image::Frame::from_parts(buf, 0, 0, image::Delay::from_numer_denom_ms(f.delay_ms, 1))])));
     }
@@ -81,6 +83,8 @@ pub(super) struct AnimClock {
     epoch: Instant,
     next: Cell<Option<Instant>>,
     view: Cell<Option<EntityId>>,
+    /// Where the chat's stopped as the picker opened ([`GuildApp::chat_stop`]).
+    stop: Cell<Option<Duration>>,
     /// Wakes so far, and animated stickers placed on screen (the perf run counts them).
     wakes: Cell<u64>,
     shown: Cell<u64>,
@@ -158,7 +162,7 @@ impl StickerUi {
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_stickers));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_stickers.text()));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.sticker_search(cx);
@@ -177,7 +181,7 @@ impl StickerUi {
             art_bytes: 0,
             loading: HashSet::new(),
             failed: HashSet::new(),
-            clock: Rc::new(AnimClock { epoch: Instant::now(), next: Cell::new(None), view: Cell::new(None), wakes: Cell::new(0), shown: Cell::new(0) }),
+            clock: Rc::new(AnimClock { epoch: Instant::now(), next: Cell::new(None), view: Cell::new(None), stop: Cell::new(None), wakes: Cell::new(0), shown: Cell::new(0) }),
             shelf: vec![],
             shelf_at: None,
             sections: Default::default(),
@@ -264,8 +268,14 @@ impl GuildApp {
     /// A sticker at `size`: its current frame; blank while it loads, its
     /// emoji if it can't be had.
     pub(crate) fn sticker_face(&mut self, pack: &PackRef, id: u32, emoji: &str, size: Pixels, px: u32, cx: &mut Context<Self>) -> AnyElement {
+        self.sticker_face_at(None, pack, id, emoji, size, px, cx)
+    }
+
+    /// As [`Self::sticker_face`]; with `stop`, held at where that time finds it.
+    #[allow(clippy::too_many_arguments)]
+    fn sticker_face_at(&mut self, stop: Option<Duration>, pack: &PackRef, id: u32, emoji: &str, size: Pixels, px: u32, cx: &mut Context<Self>) -> AnyElement {
         match self.sticker_art(pack, id, px, cx) {
-            Some(art) => self.art_el(art, size),
+            Some(art) => self.art_el(art, size, stop),
             None if self.stickers.failed.contains(&(pack.pack_id.clone(), id, px)) => {
                 let inner = if emoji.is_empty() { tw::icon("sticker", size * 0.5).text_color(t::faint()).into_any_element() } else { tw::emoji(emoji, size * 0.6) };
                 div().size(size).flex().items_center().justify_center().child(inner).into_any_element()
@@ -277,10 +287,14 @@ impl GuildApp {
     /// The frame due now. Animated and on screen, it asks for a wake-up at
     /// its next frame (checked as it's placed, so one scrolled away or
     /// under the fold asks nothing).
-    fn art_el(&self, art: Arc<StickerArt>, size: Pixels) -> AnyElement {
+    fn art_el(&self, art: Arc<StickerArt>, size: Pixels, stop: Option<Duration>) -> AnyElement {
         let clock = self.stickers.clock.clone();
         let still = super::burst::reduced_motion();
-        let (frame, next) = if still { (0, None) } else { art.frame_at(clock.epoch.elapsed()) };
+        let (frame, next) = match stop {
+            _ if still => (0, None),
+            Some(at) => (art.frame_at(at).0, None),
+            None => art.frame_at(clock.epoch.elapsed()),
+        };
         let pic = img(ImageSource::Render(art.frames[frame].clone())).size(size).object_fit(ObjectFit::Contain);
         let Some(next) = next else { return div().size(size).child(pic).into_any_element() };
         let waker = canvas(
@@ -300,10 +314,18 @@ impl GuildApp {
         div().relative().size(size).child(pic).child(waker).into_any_element()
     }
 
+    /// The chat's stickers hold still while the sticker picker is open, so
+    /// what moves is what's being chosen from (the phone's too): where.
+    fn chat_stop(&self) -> Option<Duration> {
+        let (clock, open) = (&self.stickers.clock, matches!(self.composer_picker, Some(ComposerPicker::Stickers(_))));
+        clock.stop.set(open.then(|| clock.stop.get().unwrap_or_else(|| clock.epoch.elapsed())));
+        clock.stop.get()
+    }
+
     /// A sticker in a message: 160 px, no bubble; a click opens its pack
     /// with it marked, as Signal's does ([Self::open_sticker_pack]).
     pub(super) fn sticker_in_chat(&mut self, ix: usize, st: &Sticker, cx: &mut Context<Self>) -> AnyElement {
-        let face = self.sticker_face(&st.pack, st.sticker_id, &st.emoji, px(CHAT_SIZE), LARGE, cx);
+        let face = self.sticker_face_at(self.chat_stop(), &st.pack, st.sticker_id, &st.emoji, px(CHAT_SIZE), LARGE, cx);
         let s = st.clone();
         let tag = format!("chat-sticker-{}-{}", st.pack.pack_id, st.sticker_id);
         div()
@@ -384,7 +406,7 @@ impl GuildApp {
         let tabs = self.render_sticker_strip(searching.is_some(), cx);
         let list = self.stickers.sections.list.clone();
         let body: AnyElement = match (searching, list) {
-            (Some((_, found)), _) if found.is_empty() => div().h(self.stickers_height()).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers).into_any_element(),
+            (Some((_, found)), _) if found.is_empty() => div().h(self.stickers_height()).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers.text()).into_any_element(),
             (Some((_, found)), _) => self.render_sticker_scroll(vec![scroll::results(found)], self.stickers.sections.found_at.clone(), cx),
             _ if self.stickers.manage => self.render_sticker_manage(cx),
             (None, None) => div().h(self.stickers_height()).into_any_element(),
@@ -398,13 +420,13 @@ impl GuildApp {
                 .gap_2()
                 .px_6()
                 .child(tw::icon("sticker", px(40.)).text_color(t::faint()))
-                .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).words("No stickers yet"))
+                .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).words(guild_core::picker::WORDS.none_yet.text()))
                 .child(
                     div()
                         .text_sm()
                         .text_center()
                         .text_color(t::muted())
-                        .words("Sticker packs you install in Signal show here, from your phone. Click a sticker someone sent to add its pack, or add one by its link in Manage."),
+                        .words(W.none_yet_note.text()),
                 )
                 .into_any_element(),
         };
@@ -428,7 +450,7 @@ impl GuildApp {
                             .gap_1()
                             .child(div().flex().items_center().gap_1p5().child(tw::emoji(&s.emoji, px(22.))).child(div().text_sm().text_color(t::text_strong()).words(name)))
                             .child(div().text_xs().text_color(t::muted()).words(title))
-                            .child(div().text_xs().text_color(t::faint()).words("Click to send")),
+                            .child(div().text_xs().text_color(t::faint()).words(W.click_to_send.text())),
                     )
                     .into_any_element()
             }
@@ -440,7 +462,7 @@ impl GuildApp {
                 .text_sm()
                 .text_color(t::faint())
                 .child(tw::icon("sticker", px(18.)))
-                .words("Point at a sticker to see it big. Click to send.")
+                .words(W.point_at.text())
                 .into_any_element(),
         };
 
@@ -471,8 +493,8 @@ impl GuildApp {
         let server = self.server_id();
         let mut list = div().id("sticker-manage").h(self.stickers_height()).overflow_y_scroll().px_3().pb_2().flex().flex_col().gap_1();
         // Making our own (app/sticker_maker.rs).
-        list = list.child(div().pt_2().debug_selector(|| "stk-create".into()).child(Button::new("stk-create").small().primary().label("Create sticker pack").on_click(cx.listener(|this, _, w, cx| this.open_sticker_maker(w, cx)))));
-        for (section, source) in [("THIS SERVER'S", ShelfSource::Server), ("YOURS, IN EVERY CHAT", ShelfSource::Mine)] {
+        list = list.child(div().pt_2().debug_selector(|| "stk-create".into()).child(Button::new("stk-create").small().primary().label(W.create.text()).on_click(cx.listener(|this, _, w, cx| this.open_sticker_maker(w, cx)))));
+        for (section, source) in [(W.this_servers.text(), ShelfSource::Server), (W.yours.text(), ShelfSource::Mine)] {
             let rows: Vec<(usize, ShelfPack)> = shelf.iter().filter(|p| p.source == source).cloned().enumerate().collect();
             if rows.is_empty() {
                 continue;
@@ -483,9 +505,9 @@ impl GuildApp {
                 let cover = self.sticker_face(&p.pack, p.cover, "", px(32.), SMALL, cx);
                 let can = source == ShelfSource::Mine || (manage_server && server.is_some());
                 let what = match (source, p.emoji) {
-                    (ShelfSource::Server, true) => "Holds this server's emoji",
-                    (ShelfSource::Server, false) => "Added for everyone here",
-                    (ShelfSource::Mine, _) => "Installed in your Signal",
+                    (ShelfSource::Server, true) => W.holds_emoji.text(),
+                    (ShelfSource::Server, false) => W.for_everyone.text(),
+                    (ShelfSource::Mine, _) => W.installed.text(),
                 };
                 let key = format!("{}-{}", if source == ShelfSource::Mine { "m" } else { "s" }, i);
                 let mut row = div()
@@ -510,17 +532,17 @@ impl GuildApp {
                     let sid = server.clone();
                     row = row
                         .when(i > 0, |r| {
-                            r.child(Button::new(SharedString::from(format!("stk-up-{key}"))).xsmall().ghost().label("↑").tooltip("Move up").on_click(
+                            r.child(Button::new(SharedString::from(format!("stk-up-{key}"))).xsmall().ghost().label("↑").tooltip(W.move_up.text()).on_click(
                                 cx.listener(move |this, _, _, cx| this.move_sticker_pack(source, &up, -1, cx)),
                             ))
                         })
                         .when(i + 1 < n, |r| {
-                            r.child(Button::new(SharedString::from(format!("stk-down-{key}"))).xsmall().ghost().label("↓").tooltip("Move down").on_click(
+                            r.child(Button::new(SharedString::from(format!("stk-down-{key}"))).xsmall().ghost().label("↓").tooltip(W.move_down.text()).on_click(
                                 cx.listener(move |this, _, _, cx| this.move_sticker_pack(source, &down, 1, cx)),
                             ))
                         })
                         .when(!p.emoji, |r| {
-                            r.child(Button::new(SharedString::from(format!("stk-rm-{key}"))).xsmall().ghost().label("Remove").on_click(cx.listener(move |this, _, _, cx| {
+                            r.child(Button::new(SharedString::from(format!("stk-rm-{key}"))).xsmall().ghost().label(W.remove.text()).on_click(cx.listener(move |this, _, _, cx| {
                                 let pack = gone.clone();
                                 match (source, sid.clone()) {
                                     (ShelfSource::Mine, _) => this.run(cx, move |c| async move { c.install_sticker_pack(&pack, false).await }),
@@ -537,16 +559,16 @@ impl GuildApp {
             }
         }
         if shelf.is_empty() {
-            list = list.child(div().pt_4().text_sm().text_color(t::muted()).words("No sticker packs yet."));
+            list = list.child(div().pt_4().text_sm().text_color(t::muted()).words(W.none.text()));
         }
         list = list
-            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ADD A PACK BY ITS LINK"))
+            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(W.by_link.text()))
             .child(
-                div().flex().gap_2().child(div().flex_1().child(Input::new(&self.stickers.link).aria_label("The pack's link"))).child(div().debug_selector(|| "stk-add-link".into()).child(Button::new("stk-add-link").small().primary().label("Open").on_click(cx.listener(
+                div().flex().gap_2().child(div().flex_1().child(Input::new(&self.stickers.link).aria_label(W.link.text()))).child(div().debug_selector(|| "stk-add-link".into()).child(Button::new("stk-add-link").small().primary().label(W.open.text()).on_click(cx.listener(
                     |this, _, window, cx| this.open_pack_link(window, cx),
                 )))),
             )
-            .child(div().text_xs().text_color(t::faint()).words("Opens the pack. Add puts it in your Signal's stickers, on all your devices."));
+            .child(div().text_xs().text_color(t::faint()).words(W.by_link_note.text()));
         list.into_any_element()
     }
 
@@ -571,7 +593,7 @@ impl GuildApp {
         match source {
             ShelfSource::Mine => {
                 if let Err(e) = self.client.set_sticker_order(ids.clone()) {
-                    self.notify_error(e.to_string(), cx);
+                    self.notify_error(moderation::error_text(&e), cx);
                 }
             }
             ShelfSource::Server => {
@@ -648,11 +670,7 @@ impl GuildApp {
         let (c, server) = (self.client.clone(), self.server_id().filter(|_| open.here));
         let h = self.rt.spawn(async move { c.act_on_sticker_pack(&open.pack, action, server.as_ref()).await });
         cx.spawn(async move |this, cx| {
-            let words = match h.await {
-                Ok(Ok(w)) => w,
-                Ok(Err(e)) => moderation::error_text(&e),
-                Err(e) => e.to_string(),
-            };
+            let words = crate::outcome::of(h.await).unwrap_or_else(|why| why);
             let _ = this.update(cx, |app, cx| {
                 app.stickers.shelf_at = None;
                 app.notify_error(words, cx);
@@ -732,11 +750,11 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("x", px(16.)).text_color(t::muted()))
-                    .says_tip("Close (Esc)")
+                    .says_tip(guild_core::chat_pages::media::close_tip())
                     .on_click(cx.listener(|this, _, _, cx| this.close_sticker_pack(cx))),
             );
         let body: AnyElement = match &view {
-            None => note_box("Loading…"),
+            None => note_box(W.loading.text()),
             Some(v) if v.error.is_some() => div()
                 .h(px(160.))
                 .p_6()
@@ -746,7 +764,7 @@ impl GuildApp {
                 .justify_center()
                 .gap_3()
                 .child(div().text_sm().text_center().text_color(t::muted()).words(v.error.clone().unwrap_or_default()))
-                .child(Button::new("stk-pack-retry").small().label("Try again").on_click(cx.listener(|this, _, _, cx| this.load_sticker_pack(cx))))
+                .child(Button::new("stk-pack-retry").small().label(W.try_again.text()).on_click(cx.listener(|this, _, _, cx| this.load_sticker_pack(cx))))
                 .into_any_element(),
             Some(v) => {
                 let mut g = div().id("sticker-pack-grid").max_h(self.list_height(336., 220.)).overflow_y_scroll().track_scroll(&grid).px_3().py_2().flex().flex_row().flex_wrap().content_start();
@@ -794,8 +812,8 @@ impl GuildApp {
                 Button::new("stk-pack-copy")
                     .small()
                     .ghost()
-                    .label(if copied { "Copied" } else { "Copy link" })
-                    .tooltip("The pack's signal.art link")
+                    .label(if copied { W.copied } else { W.copy_link }.text())
+                    .tooltip(W.link_tip.text())
                     .on_click(cx.listener(|this, _, _, cx| this.copy_pack_link(cx))),
             );
         }
@@ -808,7 +826,7 @@ impl GuildApp {
         let card = div()
             .id("sticker-pack")
             .over()
-            .aria_label("Sticker pack")
+            .aria_label(W.pack.text())
             .debug_selector(|| "sticker-pack".into())
             .w(px(480.))
             .rounded(px(8.))
@@ -894,11 +912,13 @@ impl GuildApp {
         let large_ms = best(&|| drop(decode_art(bytes, LARGE)));
         let small_ms = best(&|| drop(decode_art(bytes, SMALL)));
         let (large, small) = (decode_art(bytes, LARGE), decode_art(bytes, SMALL));
+        // Not translated: for the tests.
         let (Ok(large), Ok(small)) = (large, small) else { return "didn't decode".into() };
         let (w, h) = media::image_dims(bytes).unwrap_or((0, 0));
         let full = large.frames.len() * (w * h * 4) as usize;
         let mb = |b: usize| b as f64 / (1 << 20) as f64;
         format!(
+            // Not translated: for the tests.
             "{} frames of {w}x{h}: whole {full_ms:.1} ms, {:.1} MB; now {large_ms:.1} ms for {LARGE} px ({:.1} MB), {small_ms:.1} ms for {SMALL} px ({:.2} MB), both off the UI thread",
             large.frames.len(),
             mb(full),

@@ -19,7 +19,7 @@ impl GuildApp {
             return v;
         }
         if m.pinned {
-            v.push(div().id(("mark-pin", ix)).flex_none().ml_1().tooltip_text("Pinned").child(tw::icon("pin", px(14.)).text_color(t::faint())).into_any_element());
+            v.push(div().id(("mark-pin", ix)).flex_none().ml_1().tooltip_text(guild_core::chat_pages::message::WORDS.pinned.text()).child(tw::icon("pin", px(14.)).text_color(t::faint())).into_any_element());
         }
         if m.expires_at.is_some() || m.expires_in.is_some() {
             let (at, secs) = (m.expires_at, m.expires_in);

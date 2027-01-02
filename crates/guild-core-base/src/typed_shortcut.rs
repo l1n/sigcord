@@ -3,6 +3,8 @@
 //! edits your own last one (see docs/design/composing.md, Typed
 //! shortcuts). Read here; `Client::run_typed` carries them out.
 
+use crate::lang::Word;
+use crate::{tr, word};
 use std::ops::Range;
 
 /// The reaction a `+…` asks for.
@@ -85,15 +87,15 @@ fn mentions(source: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
-pub const NOTHING_TO_REACT_TO: &str = "There's no message here to react to.";
-pub const CANT_REACT: &str = "The newest message here can't take a reaction.";
-pub const GONE: &str = "The newest message was just deleted, so nothing was done.";
-pub const NOTHING_TO_EDIT: &str = "You have no message here to change. To send this as text, put it in `backticks`.";
-pub const CANT_EDIT: &str = "Your last message here can't be edited: only plain text can.";
-pub const WOULD_BE_EMPTY: &str = "That would leave your last message empty. Delete it instead.";
+pub const NOTHING_TO_REACT_TO: Word = word!("There's no message here to react to.");
+pub const CANT_REACT: Word = word!("The newest message here can't take a reaction.");
+pub const GONE: Word = word!("The newest message was just deleted, so nothing was done.");
+pub const NOTHING_TO_EDIT: Word = word!("You have no message here to change. To send this as text, put it in `backticks`.");
+pub const CANT_EDIT: Word = word!("Your last message here can't be edited: only plain text can.");
+pub const WOULD_BE_EMPTY: Word = word!("That would leave your last message empty. Delete it instead.");
 
 pub fn not_in_it(old: &str) -> String {
-    format!("Your last message here doesn't say “{old}”, so nothing was changed. To send this as text, put it in `backticks`.")
+    tr!("Your last message here doesn't say “{words}”, so nothing was changed. To send this as text, put it in `backticks`.", words = old)
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@
 //!
 //! A `current` that isn't one of the list's stays among them, in order.
 
+use crate::refusal::bad_request;
 use guild_core::choices;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -60,7 +61,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
             if !METHODS.contains(&m) {
                 return None;
             }
-            json!({"err": format!("bad request: {e}")})
+            json!({"err": bad_request(e).to_string()})
         }
     };
     Some(out.to_string())

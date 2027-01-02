@@ -8,6 +8,8 @@
 //! the account is that ACI. So the restore is the real one, with its checks
 //! (the key, the account, a fresh folder), and with `"resume": true` so is
 //! what a start after a kill finds. Demo only.
+//!
+//! Not translated: the demo's own.
 
 use crate::Session;
 use guild_core::mock::MockNetwork;

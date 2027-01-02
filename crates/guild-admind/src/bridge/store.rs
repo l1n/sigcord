@@ -21,6 +21,9 @@ const S2D: TableDefinition<(&[u8], u64, &str), u64> = TableDefinition::new("sign
 const REACTS: TableDefinition<(u64, &str, &str), &[u8]> = TableDefinition::new("reactions");
 /// Discord message id → sigcord's reactions to it (JSON [`SigReactions`]).
 const SIG_REACTS: TableDefinition<u64, &[u8]> = TableDefinition::new("signal_reactions");
+/// Discord message id → its files on Signal's servers (JSON, a list of
+/// [`Kept`] in the order our message has them).
+const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 
 /// Where a Discord message is on sigcord.
@@ -46,6 +49,18 @@ impl Placed {
     pub fn target(&self, me: &Aci) -> MessageRef {
         MessageRef { group: self.group, author: self.author.clone().unwrap_or_else(|| me.clone()), sent_at: self.sent_at }
     }
+}
+
+/// One of a copied message's files, uploaded. No `Debug`: whoever has the
+/// attachment's id can open the file.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    /// The attachment's Discord id.
+    pub id: u64,
+    pub attachment: guild_core::backend::Attachment,
+    /// What shows the same file to be the same
+    /// (`guild_signalcli::uploads::Seal`).
+    pub seal: guild_signalcli::uploads::Seal,
 }
 
 /// sigcord members' reactions to a bridged message: both of Signal's
@@ -152,6 +167,11 @@ pub struct GuildState {
     pub channels: BTreeMap<u64, ChannelState>,
     #[serde(default)]
     pub threads: BTreeMap<u64, ThreadState>,
+    /// Old threads whose messages are copied and that the server hasn't got
+    /// yet: they're added many at a time, each change being a message to
+    /// everyone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unnamed: BTreeMap<u64, Unnamed>,
     /// Author name → the picture (Discord's avatar hash) last sent for it.
     #[serde(default)]
     pub personas: BTreeMap<String, String>,
@@ -164,6 +184,10 @@ pub struct GuildState {
     /// (the others were the server's own).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub made_categories: BTreeSet<u64>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -179,6 +203,12 @@ pub struct ChannelState {
     /// Messages copied so far.
     #[serde(default)]
     pub copied: u64,
+    /// When members' apps were last told that its copy is there (ms).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub told_at: u64,
+    /// And whoever asked for it then got it (tell.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
     /// No longer bridged (kept, to carry on if it's bridged again).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
@@ -195,6 +225,16 @@ pub struct ThreadState {
     /// The sigcord thread, and its root's time and author (`None`: one of
     /// our posts).
     pub id: String,
+    pub root: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_author: Option<Aci>,
+}
+
+/// A thread to be (as [`ThreadState`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unnamed {
+    pub channel: u64,
+    pub name: String,
     pub root: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_author: Option<Aci>,
@@ -240,6 +280,7 @@ impl Store {
             w.open_table(S2D).map_err(err)?;
             w.open_table(REACTS).map_err(err)?;
             w.open_table(SIG_REACTS).map_err(err)?;
+            w.open_table(FILES).map_err(err)?;
             w.open_table(META).map_err(err)?;
         }
         w.commit().map_err(err)?;
@@ -321,10 +362,58 @@ impl Store {
         {
             let mut d2s = w.open_table(D2S).map_err(err)?;
             let mut s2d = w.open_table(S2D).map_err(err)?;
+            let mut files = w.open_table(FILES).map_err(err)?;
             for (id, p) in list {
+                // What opens a deleted message's files goes with it.
+                if p.deleted {
+                    files.remove(*id).map_err(err)?;
+                }
                 d2s.insert(*id, serde_json::to_vec(p).map_err(err)?.as_slice()).map_err(err)?;
                 let who = p.author.as_ref().map(|a| a.0.as_str()).unwrap_or("");
                 s2d.insert((p.group.0.as_slice(), p.sent_at, who), *id).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// A copied message's files: in its order once it's copied, in the order
+    /// they went up before that.
+    pub fn files(&self, discord: u64) -> Result<Vec<Kept>, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(FILES).map_err(err)?;
+        let v = t.get(discord).map_err(err)?;
+        v.map_or(Ok(vec![]), |v| serde_json::from_slice(v.value()).map_err(err))
+    }
+
+    /// Note one that's uploaded, in place of an earlier upload of it.
+    pub fn keep_file(&self, discord: u64, file: Kept) -> Result<(), String> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(FILES).map_err(err)?;
+            let mut list: Vec<Kept> = t.get(discord).map_err(err)?.map_or(Ok(vec![]), |v| serde_json::from_slice(v.value())).map_err(err)?;
+            match list.iter_mut().find(|k| k.id == file.id) {
+                Some(k) => *k = file,
+                None => list.push(file),
+            }
+            t.insert(discord, serde_json::to_vec(&list).map_err(err)?.as_slice()).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Each message's files are these, in this order; none: forgotten.
+    pub fn set_files(&self, of: &[(u64, Vec<Kept>)]) -> Result<(), String> {
+        if of.is_empty() {
+            return Ok(());
+        }
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(FILES).map_err(err)?;
+            for (discord, list) in of {
+                if list.is_empty() {
+                    t.remove(*discord).map_err(err)?;
+                } else {
+                    t.insert(*discord, serde_json::to_vec(list).map_err(err)?.as_slice()).map_err(err)?;
+                }
             }
         }
         w.commit().map_err(err)
@@ -401,6 +490,18 @@ impl Store {
     }
 }
 
+/// Make the store at `path` what b1200cdc would have left: no table of files,
+/// and a state that says nothing of threads to come.
+#[cfg(test)]
+pub(super) fn as_before_files(path: &Path) {
+    let db = Database::create(path).unwrap();
+    let state = db.begin_read().unwrap().open_table(META).unwrap().get("state").unwrap().unwrap().value().to_vec();
+    assert!(!String::from_utf8(state).unwrap().contains("unnamed"), "no older build knows it");
+    let w = db.begin_write().unwrap();
+    assert!(w.delete_table(FILES).unwrap());
+    w.commit().unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,8 +522,9 @@ mod tests {
                     spare_category: None,
                     spare_channel: None,
                     categories: BTreeMap::new(),
-                    channels: [(5, ChannelState { id: ChannelId("c".into()), group: g, since: 9, copying: true, copied: 0, off: false, attached: true })].into(),
+                    channels: [(5, ChannelState { id: ChannelId("c".into()), group: g, since: 9, copying: true, copied: 0, told_at: 0, told: false, off: false, attached: true })].into(),
                     threads: BTreeMap::new(),
+                    unnamed: BTreeMap::new(),
                     personas: BTreeMap::new(),
                     attached: true,
                     made_categories: [7].into(),

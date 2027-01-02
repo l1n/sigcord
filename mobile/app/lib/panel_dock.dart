@@ -54,6 +54,18 @@ class PanelDock extends StatefulWidget {
   State<PanelDock> createState() => PanelDockState();
 }
 
+/// Round the chat's messages: whether the panel under them is at the
+/// stickers.
+class StickersOpen extends InheritedWidget {
+  const StickersOpen({super.key, required this.open, required super.child});
+  final bool open;
+
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<StickersOpen>()?.open ?? false;
+
+  @override
+  bool updateShouldNotify(StickersOpen old) => old.open != open;
+}
+
 class PanelDockState extends State<PanelDock> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   /// The panel's height from the bottom of the screen, whatever the
   /// keyboard covers of it.
@@ -278,7 +290,7 @@ class PanelDockState extends State<PanelDock> with WidgetsBindingObserver, Singl
         children: [
           // Over the chat's wallpaper, down to the bottom of the screen.
           if (bar != null) LayoutId(id: _Part.bar, child: ColoredBox(color: bar)),
-          LayoutId(id: _Part.messages, child: widget.messages),
+          LayoutId(id: _Part.messages, child: StickersOpen(open: open && !_leaving && choice == Expression.stickers, child: widget.messages)),
           LayoutId(
             id: _Part.composer,
             // The strip under the box keeps clear of the system's bar, or

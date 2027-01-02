@@ -21,6 +21,7 @@ pub async fn start(resources: Vec<u8>) -> Result<(), JsValue> {
     // Ours first: GPUI's takes no for an answer, ours doesn't.
     init_logging();
     gpui_kit::platform::web_init();
+    // Not translated: no language is set yet, and the page that shows it (web/page.js) is in English.
     unpack(&resources).ok_or("sigcord's files came damaged. Reload the page.")?;
     drop(resources);
     let rt = Rt::new(tokio::runtime::Handle::current());
@@ -30,7 +31,7 @@ pub async fn start(resources: Vec<u8>) -> Result<(), JsValue> {
     std::mem::forget(demo);
     // Characters our fonts lack come from the browser's.
     let platform = gpui_web::WebPlatform::new_with_backend_and_font_fallback(false, Default::default(), gpui_web::CanvasFontFallback::EmojiAndCjk);
-    launch(Application::with_platform(Rc::new(platform)).with_assets(Icons), Start::Ready(client), Begin { rt, calls: CallEngine::Demo(calls), shots: None, keep_running: false });
+    launch(Application::with_platform(Rc::new(platform)).with_assets(crate::icons::WithOurs(Icons)), Start::Ready(client), Begin { rt, calls: CallEngine::Demo(calls), shots: None, keep_running: false });
     Ok(())
 }
 

@@ -10,6 +10,7 @@ use super::*;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::WindowExt as _;
 use guild_core::engine::in_common::InCommon;
+use guild_core::lang;
 use std::rc::Rc;
 
 /// What a click on an entry opens: (server, its chat). A plain group has
@@ -146,7 +147,7 @@ pub fn list(ic: &InCommon, open: Open, all: Option<All>) -> Div {
             .hover(|s| s.bg(t::hover_strong()))
             .child(badge(s.icon_emoji.as_deref(), &s.name, 20.))
             .child(div().min_w(px(0.)).text_sm().font_weight(FontWeight::MEDIUM).text_color(t::text_strong()).child(tw::line(&s.name, px(16.))))
-            .children(s.nickname.as_deref().map(|n| div().min_w(px(0.)).text_xs().text_color(t::muted()).child(tw::line(&format!("as {n}"), px(14.)))))
+            .children(s.nickname.as_deref().map(|n| div().min_w(px(0.)).text_xs().text_color(t::muted()).child(tw::line(&guild_core::chat_pages::message::named_there(n), px(14.)))))
             .says(s.name.clone())
             .on_click(move |_, w, cx| o(sid.clone(), first.clone(), w, cx));
         let mut chips = div().flex().flex_wrap().gap_1().pl(px(32.));
@@ -210,7 +211,7 @@ fn intro(ic: &InCommon, request: bool, open: Open, all: All) -> Div {
     let caution = ic.caution(request);
     let line = match (&ic.member_of, caution) {
         (Some(m), _) => m.clone(),
-        (None, Some(c)) => format!("{}. {c}", ic.summary),
+        (None, Some(c)) => lang::sentences([lang::ended(&ic.summary), c.to_string()]),
         (None, None) => ic.summary.clone(),
     };
     let mut chips = div().flex().flex_wrap().gap_1();
@@ -314,7 +315,7 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("IN COMMON"))
+                .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::chat_pages::message::WORDS.in_common.text()))
                 .child(head)
                 .when(open, |d| d.child(list(&ic, opener, Some(all))))
                 .into_any_element(),

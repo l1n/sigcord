@@ -3,6 +3,7 @@
 //! shows it, and the answers go back through the control group sealed to
 //! that key, so only the bot's app can read them.
 
+use crate::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use verified_garbage::aead::chacha20poly1305::ChaCha20Poly1305;
@@ -60,30 +61,34 @@ pub fn valid_form(title: &str, fields: &[ModalField]) -> bool {
 /// no boxes it doesn't have.
 pub fn valid_answers(fields: &[ModalField], values: &BTreeMap<String, String>) -> Result<(), String> {
     if let Some(k) = values.keys().find(|k| !fields.iter().any(|f| &f.id == *k)) {
+        // Not translated: our apps draw every box there is, and no other.
         return Err(format!("the form has no box {k}"));
     }
     for f in fields {
         let v = values.get(&f.id).map(|v| v.trim()).unwrap_or("");
         if f.required && v.is_empty() {
-            return Err(format!("{} is required", f.label));
+            return Err(tr!("{box_name} is required", in "a box in a bot's form, by its label", box_name = f.label));
         }
         if v.chars().count() > f.limit() {
-            return Err(format!("{} is too long", f.label));
+            return Err(tr!("{box_name} is too long", in "what was typed in a box of a bot's form, by its label", box_name = f.label));
         }
     }
     Ok(())
 }
 
+// Not translated: for our log.
 pub fn new_key() -> Result<([u8; 32], String), String> {
     let k = PrivateKey::generate().map_err(|e| format!("no randomness: {e:?}"))?;
     Ok((*k.as_bytes(), hex::encode(k.public_key().as_bytes())))
 }
 
+// Not translated: for our log.
 fn public(hex_key: &str) -> Result<PublicKey, String> {
     let b: [u8; 32] = hex::decode(hex_key).ok().and_then(|v| v.try_into().ok()).ok_or("bad key")?;
     Ok(PublicKey::from_bytes(&b))
 }
 
+// Not translated: for our log.
 fn derive(secret: &PrivateKey, peer: &PublicKey, id: &str) -> Result<ChaCha20Poly1305, String> {
     let shared = secret.exchange(peer).map_err(|e| format!("key exchange: {e:?}"))?;
     let mut key = [0u8; 32];
@@ -93,6 +98,7 @@ fn derive(secret: &PrivateKey, peer: &PublicKey, id: &str) -> Result<ChaCha20Pol
 
 /// Seal answers to the bot's key: our one-time public key (hex), and the
 /// ciphertext with its tag (each key pair encrypts one message).
+// Not translated: for our log.
 pub fn seal(bot_key: &str, id: &str, values: &BTreeMap<String, String>) -> Result<(String, Vec<u8>), String> {
     let mut data = serde_json::to_vec(values).map_err(|e| e.to_string())?;
     let mine = PrivateKey::generate().map_err(|e| format!("no randomness: {e:?}"))?;
@@ -102,6 +108,7 @@ pub fn seal(bot_key: &str, id: &str, values: &BTreeMap<String, String>) -> Resul
 }
 
 /// Open answers with the form's secret.
+// Not translated: for our log.
 pub fn open(secret: &[u8; 32], their_key: &str, id: &str, data: &[u8]) -> Result<BTreeMap<String, String>, String> {
     if data.len() < 16 || data.len() > 64 * 1024 {
         return Err("wrong size".into());

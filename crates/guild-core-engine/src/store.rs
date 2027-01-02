@@ -279,6 +279,7 @@ pub trait MessageSource: Send + Sync {
     fn scan_newest(&self, _group: &GroupId, _f: &mut dyn FnMut(StoredMessage) -> bool) {}
 }
 
+// Not translated: for the log, and as what the system says of a disk.
 #[derive(Debug, thiserror::Error)]
 #[error("message store: {0}")]
 pub struct StoreError(String);
@@ -749,6 +750,7 @@ impl Store {
         {
             let mut from = w.open_table(SCHEDULED).map_err(err)?;
             if from.remove(id).map_err(err)?.is_none() {
+                // Not translated: for the log; the client has looked before.
                 return Err(err("that message isn't scheduled any more"));
             }
             let mut to = w.open_table(OUTBOX).map_err(err)?;

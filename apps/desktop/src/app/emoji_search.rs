@@ -9,6 +9,7 @@
 use super::*;
 use gpui_kit::component::input::{MoveLeft, MoveRight};
 use guild_core::emoji::{cached_catalog, search, CatalogEntry, Found, SEARCH_LIMIT};
+use guild_core::chat_pages::emoji;
 
 /// Cells in a row of the picker's grid (it's 9 × 40 px wide).
 const COLUMNS: usize = 9;
@@ -56,7 +57,7 @@ enum Arrow {
 
 impl EmojiSearch {
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_emoji));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_emoji.text()));
         cx.subscribe_in(&input, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.emoji_search.highlight = 0;
@@ -269,7 +270,7 @@ impl GuildApp {
                             .id(("pick-search-clear", ix))
                             .cursor_pointer()
                             .child(tw::icon("x", px(16.)).text_color(t::muted()))
-                            .says_tip("Clear")
+                            .says_tip(guild_core::picker::WORDS.clear_search.text())
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.clear_emoji_query(w, cx);
                                 this.emoji_search.input.update(cx, |s, cx| s.focus(w, cx));
@@ -322,8 +323,8 @@ impl GuildApp {
                     .border_t_1()
                     .border_color(t::border())
                     .child(tw::icon("search-x", px(40.)).text_color(t::faint()))
-                    .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).text_center().words(format!("No emoji match {}", quoted(&q))))
-                    .child(div().text_sm().text_center().text_color(t::muted()).words("Try another word, like “heart” or “owl”. Esc clears the search.")),
+                    .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).text_center().words(emoji::none_match(&quoted(&q))))
+                    .child(div().text_sm().text_center().text_color(t::muted()).words(emoji::WORDS.none_note.text())),
             );
         }
         let mut grid = div()
@@ -339,7 +340,7 @@ impl GuildApp {
             .flex_row()
             .flex_wrap()
             .content_start()
-            .child(div().w_full().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(format!("RESULTS FOR {}", quoted(&q).to_uppercase())));
+            .child(div().w_full().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(emoji::results(&quoted(&q))));
         for (i, hit) in hits.iter().enumerate() {
             let face = self.hit_face(hit, px(32.), cx);
             let (target, pick) = (target.clone(), hit.pick.clone());
@@ -372,7 +373,7 @@ impl GuildApp {
         let detail = match &hit.face {
             Face::Standard(e) if hit.label != e.name => e.name.clone(),
             Face::Standard(_) => String::new(),
-            Face::Custom(_) => self.servers.iter().find(|s| s.id == self.selected_server).map(|s| format!("From {}", s.name)).unwrap_or_default(),
+            Face::Custom(_) => self.servers.iter().find(|s| s.id == self.selected_server).map(|s| emoji::from_server(&s.name)).unwrap_or_default(),
         };
         let footer = div()
             .h(px(44.))
@@ -402,6 +403,7 @@ impl GuildApp {
         let n = self.emoji_hits(cx).len();
         let at = self.emoji_search.highlight;
         let label = self.emoji_search.hits.get(at).map(|h| h.label.clone()).unwrap_or_default();
+        // Not translated: for the tests.
         format!("{open} picker, box focused {focused}, query {query:?}, {n} results, highlight {at} {label}, composer {:?}", self.composer.read(cx).value())
     }
 }

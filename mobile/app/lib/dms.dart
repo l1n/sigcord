@@ -163,79 +163,92 @@ Future<void> showNewMessage(BuildContext context, GuildStore store, {String? fin
         child: SafeArea(
           child: SizedBox(
             height: MediaQuery.sizeOf(ctx).height * 0.7,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                child: Text(words['title'] as String, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(words['intro'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: TextField(
-                  controller: q,
-                  decoration: InputDecoration(hintText: words['search'] as String, prefixIcon: const Icon(Icons.search), isDense: true),
-                  onChanged: (_) => set(() {}),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Text(words['not_in_contacts'] as String,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                child: TextField(
-                  controller: username,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: words['username'] as String,
-                    prefixIcon: const Icon(Icons.alternate_email_rounded),
-                    isDense: true,
-                    suffixIcon: looking
-                        ? const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                          )
-                        : IconButton(
-                            tooltip: words['find'] as String, icon: const Icon(Icons.arrow_forward_rounded), onPressed: () => find(ctx, set)),
-                  ),
-                  onChanged: (_) {
-                    if (lookup != null) set(() => lookup = null);
-                  },
-                  onSubmitted: (_) => find(ctx, set),
-                ),
-              ),
-              // What the search said, else what to type: core's words.
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 6, 16, 0),
-                child: Text(lookup ?? words['hint'] as String,
-                    key: const ValueKey('new-message-lookup'),
-                    style: TextStyle(fontSize: 12.5, color: lookup != null ? Palette.danger : Palette.muted)),
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: shown.isEmpty
-                    ? Center(child: Text(words['empty'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)))
-                    : ListView(children: [
-                        for (final c in shown)
-                          ListTile(
-                            key: ValueKey('new-message-${c['aci']}'),
-                            leading: c['me'] == true
-                                ? const NoteToSelfAvatar(radius: 18)
-                                : PersonAvatar(store: store, name: c['name'] as String, seed: c['aci'] as String, radius: 18),
-                            title: EmojiText(c['name'] as String, store: store),
-                            subtitle: c['number'] != null ? Text(c['number'] as String) : null,
-                            onTap: () => Navigator.pop(ctx, c['aci'] as String),
+            child: LayoutBuilder(
+              builder: (ctx, box) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                // Large text can need more than the sheet has: this part then
+                // scrolls by itself, and people keep their share below.
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: box.maxHeight * 0.6),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        child: Text(words['title'] as String, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text(words['intro'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: TextField(
+                          controller: q,
+                          decoration: InputDecoration(hintText: words['search'] as String, hintMaxLines: 2, prefixIcon: const Icon(Icons.search), isDense: true),
+                          onChanged: (_) => set(() {}),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: Text(words['not_in_contacts'] as String,
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                        child: TextField(
+                          controller: username,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.search,
+                          decoration: InputDecoration(
+                            hintText: words['username'] as String,
+                            hintMaxLines: 2,
+                            prefixIcon: const Icon(Icons.alternate_email_rounded),
+                            isDense: true,
+                            suffixIcon: looking
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                                  )
+                                : IconButton(
+                                    tooltip: words['find'] as String, icon: const Icon(Icons.arrow_forward_rounded), onPressed: () => find(ctx, set)),
                           ),
-                      ]),
-              ),
-            ]),
+                          onChanged: (_) {
+                            if (lookup != null) set(() => lookup = null);
+                          },
+                          onSubmitted: (_) => find(ctx, set),
+                        ),
+                      ),
+                      // What the search said, else what to type: core's words.
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 6, 16, 0),
+                        child: Text(lookup ?? words['hint'] as String,
+                            key: const ValueKey('new-message-lookup'),
+                            style: TextStyle(fontSize: 12.5, color: lookup != null ? Palette.danger : Palette.muted)),
+                      ),
+                    ]),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: shown.isEmpty
+                      ? Center(child: Text(words['empty'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)))
+                      : ListView(children: [
+                          for (final c in shown)
+                            ListTile(
+                              key: ValueKey('new-message-${c['aci']}'),
+                              leading: c['me'] == true
+                                  ? const NoteToSelfAvatar(radius: 18)
+                                  : PersonAvatar(store: store, name: c['name'] as String, seed: c['aci'] as String, radius: 18),
+                              title: EmojiText(c['name'] as String, store: store),
+                              subtitle: c['number'] != null ? Text(c['number'] as String) : null,
+                              onTap: () => Navigator.pop(ctx, c['aci'] as String),
+                            ),
+                        ]),
+                ),
+              ]),
+            ),
           ),
         ),
       );
@@ -249,6 +262,10 @@ class RequestBar extends StatelessWidget {
   const RequestBar({super.key, required this.store, required this.ch});
   final GuildStore store;
   final Json ch;
+
+  /// Three in a row leave no room beside their words; longer than English's,
+  /// they take two lines.
+  static const _pad = EdgeInsets.symmetric(vertical: 4);
 
   @override
   Widget build(BuildContext context) {
@@ -272,19 +289,19 @@ class RequestBar extends StatelessWidget {
           child: ask == null
               ? FilledButton(
                   key: ValueKey('request-$answer'),
-                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: EdgeInsets.zero),
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: _pad),
                   onPressed: go,
-                  child: Text(label(answer)))
+                  child: Text(label(answer), textAlign: TextAlign.center))
               : OutlinedButton(
                   key: ValueKey('request-$answer'),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
+                    padding: _pad,
                     foregroundColor: ask['danger'] == true ? Palette.danger : Palette.text,
                     side: BorderSide(color: Palette.on(context).divider),
                   ),
                   onPressed: go,
-                  child: Text(label(answer), maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                  child: Text(label(answer), textAlign: TextAlign.center),
                 ),
         ),
       );
@@ -322,12 +339,12 @@ class RequestBar extends StatelessWidget {
                     key: const ValueKey('request-spam'),
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
+                      padding: _pad,
                       foregroundColor: Palette.danger,
                       side: BorderSide(color: Palette.on(context).divider),
                     ),
                     onPressed: () => showReportSpam(context, store, ch['group'] as String),
-                    child: Text(label('report_spam'), maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                    child: Text(label('report_spam'), textAlign: TextAlign.center),
                   ),
                 ),
               ),
@@ -393,14 +410,14 @@ class SafetyBanner extends StatelessWidget {
               store: store, ours: true, style: TextStyle(fontSize: 13.5, color: Palette.header)),
         ),
         if (peer != null) ...[
-          TextButton(onPressed: () => showSafetyNumber(context, store, peer, ch['name'] as String? ?? ''), child: const Text('View')),
+          TextButton(onPressed: () => showSafetyNumber(context, store, peer, ch['name'] as String? ?? ''), child: Text(Pure.chat('home', 'safety_view'))),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: Palette.muted),
             onPressed: () => store.run(() async {
               await store.guild.call('ack_safety', {'member': peer});
               await store.reload();
             }),
-            child: const Text('Dismiss'),
+            child: Text(Pure.chat('home', 'safety_dismiss')),
           ),
         ],
       ]),
@@ -458,7 +475,7 @@ Future<void> showSafetyNumber(BuildContext context, GuildStore store, String aci
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10)),
-            child: Text(error ?? 'No safety number yet.', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+            child: Text(error ?? Pure.chat('home', 'no_safety'), textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
           ),
         const SizedBox(height: 20),
         EmojiText(
@@ -481,11 +498,11 @@ Future<void> showDisappearing(BuildContext context, GuildStore store) async {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text('Disappearing messages', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+            child: Text(Pure.chat('home', 'disappearing'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text('New messages in this chat disappear for both of you this long after they’re seen.',
+            child: Text(Pure.chat('home', 'disappearing_note'),
                 style: TextStyle(color: Palette.muted)),
           ),
           RadioGroup<int?>(
@@ -558,7 +575,7 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
     if (ch['can_set_timer'] == true && open)
       ListTile(
         leading: const Icon(Icons.timer_outlined),
-        title: const Text('Disappearing messages'),
+        title: Text(Pure.chat('home', 'disappearing')),
         // The timer's name among core's choices (one set elsewhere
         // is among them too).
         subtitle: Text(Pure.disappearingChoices(ch['disappearing'] as int?)
@@ -592,7 +609,7 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
         key: const ValueKey('chat-delete'),
         leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
         title: Text(Pure.dmWords['delete_chat'] as String, style: TextStyle(color: Palette.danger)),
-        subtitle: const Text('Removes it and its history from this device'),
+        subtitle: Text(Pure.chat('home', 'delete_note')),
         onTap: () async {
           Navigator.pop(ctx);
           // The question from core, the computer's too: what's scheduled
@@ -619,7 +636,7 @@ Widget blockTile(BuildContext context, BuildContext sheet, GuildStore store, Str
     leading: Icon(Icons.block_rounded, color: red),
     // Core's words, no name (the menu is theirs), as the computer's menus.
     title: Text(Pure.dmWords[blocked ? 'unblock' : 'block'] as String, style: TextStyle(color: red)),
-    subtitle: blocked ? null : const Text('Nothing from them shows, in any chat'),
+    subtitle: blocked ? null : Text(Pure.chat('home', 'block_note')),
     onTap: () async {
       Navigator.pop(sheet);
       if (ask != null && !await confirmAsk(context, store, ask)) return;
@@ -646,7 +663,7 @@ Widget markReadTile(BuildContext context, BuildContext sheet, GuildStore store, 
 Widget timerNoteTile(Json ch) => ListTile(
       key: const ValueKey('chat-timer-note'),
       leading: const Icon(Icons.timer_outlined),
-      title: const Text('Disappearing messages'),
+      title: Text(Pure.chat('home', 'disappearing')),
       subtitle: Text(ch['timer_note'] as String),
     );
 
@@ -666,7 +683,7 @@ class _BlockedScreenState extends State<_BlockedScreen> {
   late Future<List<Json>> list = widget.store.blockedList();
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Blocked')),
+        appBar: AppBar(title: Text(Pure.chat('home', 'blocked_title'))),
         body: FutureBuilder<List<Json>>(
           future: list,
           builder: (context, snap) {
@@ -676,7 +693,7 @@ class _BlockedScreenState extends State<_BlockedScreen> {
               return Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text('No one is blocked. People you block can’t message or call you, and nothing from them shows.',
+                  child: Text(Pure.chat('home', 'no_blocked'),
                       textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                 ),
               );
@@ -684,7 +701,7 @@ class _BlockedScreenState extends State<_BlockedScreen> {
             return ListView(children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                child: Text('Nothing from these people shows, in any chat or server.', style: TextStyle(color: Palette.muted)),
+                child: Text(Pure.chat('home', 'blocked_note'), style: TextStyle(color: Palette.muted)),
               ),
               for (final b in l)
                 ListTile(

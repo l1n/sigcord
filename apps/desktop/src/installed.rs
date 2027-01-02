@@ -52,6 +52,7 @@ pub struct BundleInfo {
 }
 
 /// `app`'s Info.plist, read with plutil (XML or binary).
+// Not translated: for the log.
 pub fn read_info(app: &Path) -> Result<BundleInfo, String> {
     let plist = app.join("Contents/Info.plist");
     let out = Command::new("/usr/bin/plutil")
@@ -92,8 +93,9 @@ fn bundle_of(exe: &Path) -> Option<PathBuf> {
 pub fn reopen() -> Result<(), String> {
     let by_hand = |why: &str| {
         tracing::warn!("couldn't reopen: {why}");
-        "Quit sigcord and open it again to link.".to_string()
+        guild_core::tr!("Quit sigcord and open it again to link.").to_string()
     };
+    // Not translated: for the log.
     let me = Installed::running().ok_or_else(|| by_hand("not running from an installed app"))?;
     relaunch_after_exit(&me.bundle, &["-n"]).map_err(|e| by_hand(&e.to_string()))
 }

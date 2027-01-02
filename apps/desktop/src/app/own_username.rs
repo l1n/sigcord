@@ -31,7 +31,7 @@ impl OwnUsernameSection {
 
     fn copy_button(&self, link: bool, label: &'static str, text: String, cx: &mut Context<Self>) -> AnyElement {
         let id = if link { "own-username-copy-link" } else { "own-username-copy" };
-        let label = if self.copied == Some(link) { "Copied" } else { label };
+        let label = if self.copied == Some(link) { crate::copied::COPIED.text() } else { label };
         div()
             .debug_selector(move || id.into())
             .child(Button::new(id).small().label(label).on_click(cx.listener(move |f, _, _, cx| {

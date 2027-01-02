@@ -8,20 +8,18 @@ use crate::theme as t;
 use gpui_kit::component::button::*;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::independence;
 
 /// Where sigcord's source is published. Empty:
 /// About has no button then. `mobile/app/lib/source_code.dart`
 /// holds the same URL; the test below checks the two match.
 pub const SOURCE_URL: &str = "https://github.com/l1n/sigcord";
 
-/// The licence line, as the phones' About shows it.
-const LICENCE: &str = "Free software under the GNU Affero General Public License, version 3.";
-
 pub fn settings_section() -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ABOUT"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(guild_core::lang::capitals(guild_core::tr!("About", in "a heading in Settings: sigcord's version, and who made it"))))
         .child(
             div()
                 .pt_1()
@@ -36,13 +34,14 @@ pub fn settings_section() -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
+                        // Not translated: a name and a number.
                         .child(div().text_color(t::text_strong()).words(format!("sigcord {}", crate::app::debug_log::app_version())))
-                        .child(div().text_sm().text_color(t::muted()).words(guild_core::independence::full()))
-                        .child(div().text_sm().text_color(t::muted()).child(LICENCE))
+                        .child(div().text_sm().text_color(t::muted()).words(independence::full()))
+                        .child(div().text_sm().text_color(t::muted()).words(independence::LICENCE.text()))
                         .when(!SOURCE_URL.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).child(SOURCE_URL))),
                 )
                 .when(!SOURCE_URL.is_empty(), |d| {
-                    d.child(div().flex_none().child(Button::new("about-source").label("Source code").on_click(|_, _, cx| cx.open_url(SOURCE_URL))))
+                    d.child(div().flex_none().child(Button::new("about-source").label(independence::SOURCE.text()).on_click(|_, _, cx| cx.open_url(SOURCE_URL))))
                 }),
         )
 }
@@ -50,7 +49,7 @@ pub fn settings_section() -> Div {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui's glob brings its own `test` attribute.
-    use super::{LICENCE, SOURCE_URL};
+    use super::SOURCE_URL;
 
     #[test]
     fn desktop_and_phones_offer_the_same_source() {
@@ -59,7 +58,6 @@ mod tests {
             dart.contains(&format!("const sourceCodeUrl = '{SOURCE_URL}';")),
             "mobile/app/lib/source_code.dart's sourceCodeUrl must be {SOURCE_URL:?}, as in about.rs"
         );
-        assert!(dart.contains(&format!("const licenceNotice = '{LICENCE}';")), "the licence lines differ");
         assert!(SOURCE_URL.is_empty() || SOURCE_URL.starts_with("https://"), "an https URL, or empty");
     }
 }

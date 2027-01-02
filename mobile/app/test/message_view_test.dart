@@ -369,6 +369,6 @@ void main() {
     expect(find.byIcon(Icons.add_reaction_outlined), findsOneWidget);
     await tester.tap(find.text('Reply'));
     await tester.pumpAndSettle();
-    expect(find.text('Replying to '), findsOneWidget);
+    expect(find.textContaining('Replying to '), findsOneWidget);
   });
 }
