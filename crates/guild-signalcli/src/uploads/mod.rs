@@ -13,11 +13,11 @@
 
 mod login;
 mod pointer;
-mod received;
 mod room;
 pub mod seal;
 mod servers;
 
+pub(crate) use login::{accounts_in, folder};
 pub use pointer::Pointer;
 pub use room::{Room, EACH};
 pub use seal::Seal;
@@ -218,14 +218,6 @@ impl Uploader {
                 *next
             };
             tokio::time::sleep_until(at).await;
-        }
-    }
-
-    /// Delete a file signal-cli received, by its id there: it keeps them for
-    /// good.
-    pub fn remove_received(&self, id: &str) {
-        if let Err(e) = received::remove(self.config.as_deref(), id) {
-            tracing::info!("a received file stays: {e}");
         }
     }
 

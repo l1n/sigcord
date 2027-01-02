@@ -12,6 +12,8 @@
 //!   as is, for guild-admind's dev bot (its `devbot` module)
 //! * [`uploads`]: files on Signal's servers without a message, for the
 //!   bridge's copied history
+//! * [`received`]: deletes the files signal-cli receives, once nobody needs
+//!   them
 
 use anyhow::{anyhow, bail, Context};
 use async_trait::async_trait;
@@ -33,7 +35,9 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 
 pub mod parse;
+pub mod received;
 mod revisions;
+mod unpack;
 pub mod uploads;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
@@ -47,6 +51,16 @@ pub struct SignalCliOptions {
     pub prefix_args: Vec<String>,
     /// signal-cli `--config` directory (default: signal-cli's own default).
     pub config_dir: Option<PathBuf>,
+    /// Where the one that stays running unpacks its libraries; emptied first
+    /// (`unpack.rs`). None: where Java puts such things.
+    pub unpack: Option<PathBuf>,
+    /// Deletes the files that signal-cli receives once nobody needs them, and
+    /// what nothing of ours reads isn't fetched at all. None: as signal-cli
+    /// does, which is for a person's own.
+    pub received: Option<Arc<received::Received>>,
+    /// An envelope whose files somebody reads besides those who take the
+    /// events (the dev bot's debug logs), with `getAttachment`.
+    pub also_read: Option<fn(&Value) -> bool>,
     /// Account number (`+15551234567`); if None and exactly one account is
     /// registered, that one is used.
     pub account: Option<String>,
@@ -66,6 +80,9 @@ impl Default for SignalCliOptions {
             binary: std::env::var_os("SIGNAL_CLI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("signal-cli")),
             prefix_args: vec![],
             config_dir: None,
+            unpack: None,
+            received: None,
+            also_read: None,
             account: None,
             timeout: Duration::from_secs(90),
             direct: false,
@@ -89,6 +106,9 @@ impl Rpc {
     fn spawn(opts: &SignalCliOptions, account: Option<&str>, notify: Option<mpsc::UnboundedSender<Value>>) -> anyhow::Result<Arc<Rpc>> {
         let mut cmd = Command::new(&opts.binary);
         cmd.args(&opts.prefix_args);
+        if let (Some(dir), Some(_)) = (&opts.unpack, account) {
+            unpack::into(&mut cmd, &opts.binary, dir).with_context(|| format!("emptying {}", dir.display()))?;
+        }
         if let Some(c) = &opts.config_dir {
             cmd.arg("--config").arg(c);
         }
@@ -96,6 +116,10 @@ impl Rpc {
             cmd.arg("-a").arg(a);
         }
         cmd.arg("-o").arg("json").arg("jsonRpc");
+        if opts.received.is_some() && account.is_some() {
+            // Of files it's all or none (`--ignore-attachments`).
+            cmd.args(["--ignore-stories", "--ignore-avatars", "--ignore-stickers"]);
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut child = cmd.spawn().with_context(|| format!("starting {}", opts.binary.display()))?;
         let stdin = child.stdin.take().expect("piped");
@@ -297,6 +321,7 @@ pub struct SignalCliBackend {
     installed_packs: Mutex<BTreeSet<String>>,
     /// Attachment id -> group, as getAttachment wants it.
     attachment_groups: Arc<Mutex<HashMap<String, GroupId>>>,
+    received: Option<Arc<received::Received>>,
     /// Every envelope as signal-cli gave it, for whoever subscribed.
     envelopes: tokio::sync::broadcast::Sender<Value>,
     room: Arc<uploads::Room>,
@@ -330,7 +355,10 @@ impl SignalCliBackend {
         let ag = attachment_groups.clone();
         let (envelopes, _) = tokio::sync::broadcast::channel(256);
         let raw_out = envelopes.clone();
-        let direct = opts.direct;
+        let (direct, files, also_read) = (opts.direct, opts.received.clone(), opts.also_read);
+        if let Some(r) = &opts.received {
+            tokio::spawn(r.clone().watch());
+        }
         tokio::spawn(async move {
             let mut seen = revisions::Revisions::default();
             let _ = tx.send(BackendEvent::Connection { connected: true });
@@ -340,14 +368,20 @@ impl SignalCliBackend {
                     break;
                 }
                 let Some(env) = raw.get("envelope") else { continue };
+                let mapped = parse::envelope(env, &me2);
+                let changed = seen.to_read(&mapped);
+                let events: Vec<BackendEvent> = mapped.events.into_iter().chain(mapped.direct.into_iter().filter(|_| direct)).collect();
+                // Before anyone hears of them.
+                if let Some(r) = &files {
+                    r.came(env, &events, also_read.is_some_and(|reads| reads(env)));
+                }
                 if raw_out.receiver_count() > 0 {
                     let _ = raw_out.send(env.clone());
                 }
-                let mapped = parse::envelope(env, &me2);
                 // The group's new state first, so the envelope's messages
                 // are taken by the group as it now is (an announcement-only
                 // group's rule; see DESIGN.md, Announcement-only groups).
-                for (g, marked) in seen.to_read(&mapped) {
+                for (g, marked) in changed {
                     match fetch_group(&rpc2, &g).await {
                         Ok(Some(info)) if info.members.contains(&me2) || info.pending.contains(&me2) => {
                             let _ = tx.send(BackendEvent::GroupUpdated { info });
@@ -365,7 +399,7 @@ impl SignalCliBackend {
                         Err(e) => tracing::warn!("could not refresh group: {e}"),
                     }
                 }
-                for ev in mapped.events.into_iter().chain(mapped.direct.into_iter().filter(|_| direct)) {
+                for ev in events {
                     if let BackendEvent::Message { group, attachments, .. } = &ev {
                         let mut m = ag.lock().unwrap();
                         for a in attachments {
@@ -384,6 +418,7 @@ impl SignalCliBackend {
             events: tokio::sync::Mutex::new(rx),
             installed_packs: Mutex::new(BTreeSet::new()),
             attachment_groups,
+            received: opts.received,
             envelopes,
             room: Arc::new(uploads::Room::new(opts.files_each)),
             uploads: Default::default(),
@@ -411,7 +446,12 @@ impl SignalCliBackend {
     /// results) have no place in [`Backend`]; guild-admind's dev bot needs
     /// both, through the one signal-cli that holds the account.
     pub async fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, BackendError> {
-        self.rpc.call_for(method, params, timeout).await
+        let file = params.get("id").and_then(Value::as_str).filter(|_| method == "getAttachment").map(String::from);
+        let r = self.rpc.call_for(method, params, timeout).await;
+        if let (Some(id), Some(files), Ok(_)) = (file, &self.received, &r) {
+            files.was_read(&id);
+        }
+        r
     }
 
     /// Every envelope from here on, raw, before the backend maps it. A
@@ -774,7 +814,10 @@ impl Backend for SignalCliBackend {
         });
         let mpath = dir.join("manifest.json");
         std::fs::write(&mpath, serde_json::to_vec_pretty(&manifest).expect("json")).map_err(|e| BackendError::Other(e.to_string()))?;
-        let r = self.rpc.call("uploadStickerPack", json!({"path": mpath.to_string_lossy()})).await;
+        // One picture goes up after the other.
+        let size = upload.stickers.iter().map(|(b, _)| b.len() as u64).sum();
+        let time = time_to_send(self.rpc.timeout, size) + Duration::from_secs(upload.stickers.len() as u64);
+        let r = self.rpc.call_for("uploadStickerPack", json!({"path": mpath.to_string_lossy()}), time).await;
         let _ = std::fs::remove_dir_all(&dir);
         let v = r?;
         let url = v.get("url").and_then(Value::as_str).unwrap_or_default();
@@ -796,7 +839,7 @@ impl Backend for SignalCliBackend {
         if let Some(g) = group {
             p["groupId"] = json!(g.to_base64());
         }
-        let v = self.rpc.call("getAttachment", p).await?;
+        let v = self.call("getAttachment", p, self.rpc.timeout).await?;
         let data = v.get("data").and_then(Value::as_str).ok_or_else(|| BackendError::NotFound("attachment".into()))?;
         B64.decode(data).map_err(|e| BackendError::Other(e.to_string()))
     }

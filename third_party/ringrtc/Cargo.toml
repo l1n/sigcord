@@ -18,5 +18,5 @@ members = [
 unnecessary_wraps = "warn"
 
 [workspace.package]
-version = "2.78.1"
+version = "2.78.2"
 authors = ["Calling Team <callingteam@signal.org>"]

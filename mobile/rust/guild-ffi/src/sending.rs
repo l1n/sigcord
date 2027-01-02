@@ -65,10 +65,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
     Ok(match req {
         Req::StartText { group, text, reply_to } => {
             let g = group_id(&group)?;
-            let r = match reply_to {
-                Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
-                None => None,
-            };
+            let r = super::replied(g, reply_to)?;
             json!(s.rt.block_on(c.start_text(&g, &text, r.as_ref()))?)
         }
         Req::StartInThread { server, id, text, group, reply_to } => {
@@ -91,10 +88,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
             for p in &paths {
                 super::check_attachment_path(p)?;
             }
-            let r = match reply_to {
-                Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
-                None => None,
-            };
+            let r = super::replied(g, reply_to)?;
             json!(s.rt.block_on(c.start_attachments_at(&g, &paths, &caption, r.as_ref(), photos))?)
         }
         Req::StartAttachmentsInThread { server, id, paths, caption, group, reply_to, photos } => {

@@ -36,6 +36,8 @@ if [ -z "${FORCE:-}" ] && [ -f "$DEST/LibRingRTCFfi.xcframework/Info.plist" ] &&
    [ "$(cat "$DEST/.ringrtc-built" 2>/dev/null)" = "$sum" ]; then
   exit 0
 fi
+frameworks="${DEST#"$ROOT"/}"
+if [ -z "${FORCE:-}" ] && "$ROOT/scripts/from-another.sh" "$frameworks/.ringrtc-built" "$sum" "$frameworks/LibRingRTCFfi.xcframework"; then exit 0; fi
 
 # protoc (PROTOC) from the repo's flake: RingRTC's protobuf crate runs it.
 # shellcheck source=../../scripts/env.sh

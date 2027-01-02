@@ -323,6 +323,7 @@ impl Client {
     }
 
     async fn fetch_weather(&self, lat: f64, lon: f64) {
+        // Not translated: for the log.
         let got = match self.inner.backend.http_get(&fm::weather::url(lat, lon), fm::weather::MAX).await {
             Ok(b) => fm::weather::parse(&b).ok_or_else(|| "unexpected answer".to_string()),
             Err(e) => Err(e.to_string()),
@@ -370,10 +371,11 @@ impl Client {
             .categories
             .iter()
             .flat_map(|c| c.channels.iter())
-            .filter(|c| c.kind == "dm" && !c.request && !c.blocked)
+            .filter(|c| c.kind == "dm" && !c.blocked)
             .filter_map(|c| {
-                let peer = crate::ids::dm_peer(&crate::client::group_id(&c.group).ok()?)?;
-                (&peer != e.me()).then(|| fm::Person { aci: peer, name: c.name.clone() })
+                let g = crate::client::group_id(&c.group).ok()?;
+                let peer = crate::ids::dm_peer(&g)?;
+                (&peer != e.me() && !e.is_request(&g)).then(|| fm::Person { aci: peer, name: c.name.clone() })
             })
             .collect();
         let m = self.inner.map.map.lock().unwrap();
@@ -498,10 +500,10 @@ impl Client {
     /// With what holds for them (friend_map::gates), as their editor saves it.
     pub async fn map_share_as(&self, friend: &Aci, share: Share, person: Option<fm::gates::PersonRules>) -> CResult<()> {
         if friend == &self.me() {
-            return Err(ClientError::Invalid(word!("that's you", in "why your location can't be shared with somebody").into()));
+            return Err(ClientError::Invalid(word!("That's you.", in "why your location can't be shared with somebody").into()));
         }
         if share.mode.is_some() && self.inner.engine.lock().unwrap().is_blocked(friend) {
-            return Err(ClientError::Invalid(word!("you've blocked them").into()));
+            return Err(ClientError::Invalid(refusals::BLOCKED.into()));
         }
         let outs = self.inner.map.map.lock().unwrap().set_share_as(friend, share, person, now_ms()).map_err(|e| ClientError::Invalid(e.into()))?;
         self.map_run(outs).await;
@@ -567,14 +569,14 @@ impl Client {
     pub async fn map_place_sticker(&self, at: fm::stickers::At, art: fm::stickers::Art, to: BTreeSet<Aci>, size: u16) -> CResult<u32> {
         if let fm::stickers::Art::Sticker(s) = &art {
             if !self.installed_sticker_packs().await.iter().any(|p| p.pack == s.pack) {
-                return Err(ClientError::Invalid(word!("add its pack to your stickers first", in "why a sticker can't be put on the friend map").into()));
+                return Err(ClientError::Invalid(word!("Add its pack to your stickers first.", in "why a sticker can't be put on the friend map").into()));
             }
         }
         let (id, outs) = {
             let e = self.inner.engine.lock().unwrap();
             let aimed = if let fm::stickers::At::Friend(f) = &at { Some(f) } else { None };
             if to.iter().chain(aimed).any(|a| e.is_blocked(a)) {
-                return Err(ClientError::Invalid(word!("you've blocked them").into()));
+                return Err(ClientError::Invalid(refusals::BLOCKED.into()));
             }
             self.inner.map.map.lock().unwrap().place_sticker(at, art, to, size, now_ms()).map_err(|e| ClientError::Invalid(e.into()))?
         };

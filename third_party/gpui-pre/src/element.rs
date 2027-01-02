@@ -463,6 +463,9 @@ impl<E: Element> Drawable<E> {
                                     .get(&window.current_view())
                                     .copied();
                                 let source_location = self.element.source_location();
+                                let within = window.a11y.within().map(|w| {
+                                    [w.left(), w.top(), w.right(), w.bottom()].map(|l| l.0 * scale)
+                                });
                                 window.a11y.nodes.record_node_info(
                                     node_id,
                                     crate::window::a11y::debug::NodeDebugInfo {
@@ -470,6 +473,7 @@ impl<E: Element> Drawable<E> {
                                         view,
                                         element_id: global_id.last().map(|id| format!("{id:?}")),
                                         source_location,
+                                        within,
                                     },
                                 );
                             }

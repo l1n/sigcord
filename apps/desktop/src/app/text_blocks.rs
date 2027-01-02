@@ -37,7 +37,7 @@ impl GuildApp {
     /// A message's blocks, each as wide as its row, and what stands after
     /// its text on the last line.
     pub(super) fn text_blocks(&mut self, m: &MessageView, mut looks: Vec<Look>, mut after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (mut out, mut quoted) = (vec![], vec![]);
+        let (mut out, mut quoted, mut right) = (vec![], vec![], false);
         let end = m.blocks.len() - 1;
         for (i, b) in m.blocks.iter().enumerate() {
             if let Some((.., emoji)) = sizes(b.shape) {
@@ -49,12 +49,17 @@ impl GuildApp {
                 out.push(el);
                 continue;
             }
-            // One bar beside all that's quoted in a row.
+            // One bar beside all that's quoted in a row, where the first of
+            // it starts: at the right of one that reads from there.
+            if quoted.is_empty() {
+                right = b.right_to_left.first() == Some(&true);
+            }
             quoted.push(el);
             if !m.blocks.get(i + 1).is_some_and(|n| n.quote) {
-                let bar = div().flex_none().w(px(4.)).rounded(px(2.)).bg(t::faint());
+                let bar = div().debug_selector(|| "quote-bar".into()).flex_none().w(px(4.)).rounded(px(2.)).bg(t::faint());
                 let words = div().flex_1().min_w(px(0.)).flex().flex_col().children(std::mem::take(&mut quoted));
-                out.push(div().w_full().my(px(2.)).flex().gap(px(10.)).child(bar).child(words).into_any_element());
+                let row = div().w_full().my(px(2.)).flex().gap(px(10.));
+                out.push(if right { row.child(words).child(bar) } else { row.child(bar).child(words) }.into_any_element());
             }
         }
         if !after.is_empty() {

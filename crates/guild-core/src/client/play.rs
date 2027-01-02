@@ -18,7 +18,7 @@ impl Client {
     /// `a` as a file the platform's player can open. Only videos (Signal's
     /// GIFs are videos); an error leaves nothing behind.
     pub async fn play_file(&self, a: &Attachment) -> CResult<PathBuf> {
-        let ext = crate::media::player_ext(&a.content_type).ok_or_else(|| ClientError::Invalid(word!("that isn't a video").into()))?;
+        let ext = crate::media::player_ext(&a.content_type).ok_or_else(|| ClientError::Invalid(word!("That isn't a video.").into()))?;
         let dir = self.play_dir().ok_or_else(|| ClientError::Io(tr!("no private folder to play it from", in "why a video can't be played").into()))?;
         let path = dir.join(played_name(&a.id, ext));
         if crate::files::is_file(&path) {

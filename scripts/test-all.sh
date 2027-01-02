@@ -27,6 +27,12 @@
 #   ./dev test-all --mac
 #       only what GitHub's Linux runners can't test, for a release whose tree
 #       passed there (docs/design/ci.md, What's left for a Mac).
+#   ./dev warm [--anyway] [core|desktop|mobile]...
+#       builds what test-all and ./dev shots run, and runs none of it: for
+#       main after a merge, so that new worktrees clone caches that are up
+#       to date (docs/design/build-disk.md, Worktrees). One group after the
+#       other, and not on battery (--anyway: there too). Every build that
+#       waits at the gate goes before it, and in between two of its steps.
 #
 # Builds are incremental, and the desktop's take dev-loop.toml's settings as
 # ./dev shots and ui do (docs/design/build-disk.md, The edit loop).
@@ -46,8 +52,32 @@ source "$root/scripts/env.sh"
 logs="$root/build/logs"
 mkdir -p "$logs"
 
-groups=() filters=()
-if [ "${1:-}" = --changed ] || [ "${1:-}" = --mac ]; then
+groups=() filters=() no_run=()
+if [ "${1:-}" = --warm ]; then
+  shift
+  step="" anyway=()
+  [ "${1:-}" != --step ] || { step=1; shift; }
+  if [ "${1:-}" = --anyway ]; then shift; anyway=(--anyway)
+  elif /usr/bin/pmset -g batt 2>/dev/null | grep -q "'Battery Power'"; then
+    echo "warm: on battery, so not now (--anyway builds all the same)"; exit 0
+  fi
+  [ $# -gt 0 ] || set -- core desktop mobile
+  if [ -z "$step" ]; then
+    for g; do case "$g" in core|desktop|mobile) ;; *) echo "error: no group $g to warm (core, desktop, mobile)" >&2; exit 2 ;; esac; done
+    # Each step is a ./dev of its own: the gate takes its place back when it
+    # ends, and the next one asks again, behind whoever waits by then.
+    bad=0
+    for g; do
+      steps=("$g")
+      # The app too: its tests' build doesn't link it.
+      [ "$g" != desktop ] || steps+=(app)
+      for s in "${steps[@]}"; do "$root/dev" warm --step ${anyway[@]+"${anyway[@]}"} "$s" || { bad=1; break; }; done
+    done
+    exit $bad
+  fi
+  no_run=(--no-run)
+  groups=("$@")
+elif [ "${1:-}" = --changed ] || [ "${1:-}" = --mac ]; then
   [ "$1" = --mac ] || shift
   picked="$(python3 -I "$root/scripts/changed.py" "$@")" || exit 1
   while IFS=$'\t' read -r g f; do
@@ -98,9 +128,9 @@ rust() {
       nice -n 10 cargo nextest archive --config-file "$root/.config/nextest.toml" "$@" --archive-file "$SG_TEST_ARCHIVE"
     fi
   elif [ "$runner" = nextest ]; then
-    nice -n 10 cargo nextest run --config-file "$root/.config/nextest.toml" "$@" ${filter:+--no-tests warn -E "$filter"}
+    nice -n 10 cargo nextest run --config-file "$root/.config/nextest.toml" ${no_run[@]+"${no_run[@]}"} "$@" ${filter:+--no-tests warn -E "$filter"}
   else
-    nice -n 10 cargo test --no-fail-fast "$@"
+    nice -n 10 cargo test --no-fail-fast ${no_run[@]+"${no_run[@]}"} "$@"
   fi
 }
 
@@ -122,8 +152,10 @@ group() {
       # clock), what picks test-changed's tests, the release (stand-ins),
       # what a store's build mustn't carry (made-up builds), the store
       # page (a stand-in for Play), what mustn't become public (made-up
-      # repositories) and the runs on GitHub (a stand-in for it).
-      local r=0 p=0 t pids=() script_tests=(test_gate test_changed test_release test_store_check test_play_listing test_public test_ci)
+      # repositories), the runs on GitHub (a stand-in for it) and the steps
+      # to the phone's pictures, and what ./dev and the build server's
+      # script do before they build (stand-ins).
+      local r=0 p=0 t pids=() script_tests=(test_gate test_changed test_release test_store_check test_play_listing test_public test_ci test_phone_shots test_shots_against test_from_another test_dev)
       for t in "${script_tests[@]}"; do
         python3 -I "$root/scripts/$t.py" > "$logs/.$t.log" 2>&1 & pids+=($!)
       done
@@ -244,11 +276,30 @@ failures() {
     # Didn't compile, or cargo test failed: the errors, else the tail.
     if grep -qE '^error' "$log"; then grep -E -A12 '^error' "$log" | head -120; else tail -60 "$log"; fi
   fi
-  # Of the scripts' own tests (the core group's) those that failed.
-  awk '/^== scripts\// { p = / failed$/ } p' "$log" | head -200
+  # Of the scripts' own tests (the core group's) those that failed: why,
+  # which unittest says after the names of all that ran.
+  awk '
+    function show() { for (i = from ? from : 1; i <= n && i < (from ? from : 1) + 200; i++) print l[i] }
+    /^== scripts\// { show(); n = from = 0; p = / failed$/; if (p) print; next }
+    p { l[++n] = $0; if (!from && /^=====/) from = n }
+    END { show() }' "$log"
 }
 
 t0=$SECONDS
+if [ ${#no_run[@]} -gt 0 ]; then
+  bad=0
+  for g in "${groups[@]}"; do
+    s=$SECONDS log="$logs/warm-$g.log"
+    case "$g" in
+      core)    rust core . "${core_args[@]}" ;;
+      desktop) rust desktop apps/desktop "${desktop_args[@]}" ;;
+      app)     nice -n 10 "$root/apps/desktop/build.sh" build --features screenshot ;;
+      mobile)  rust mobile mobile/rust "${mobile_args[@]}" ;;
+    esac > "$log" 2>&1 && mark="✓" || { mark="✗"; bad=1; }
+    printf '%s %-8s %4ss  %s\n' "$mark" "$g" $((SECONDS - s)) "$(grep -cE '^ +Compiling ' "$log") crates compiled$(grep -m1 '^error' "$log" | sed 's/^/; /')"
+  done
+  exit $bad
+fi
 pids=()
 for g in "${groups[@]}"; do
   ( s=$SECONDS; group "$g" > "$logs/test-$g.log" 2>&1; rc=$?; echo "$rc $((SECONDS - s))" > "$logs/test-$g.rc" ) &

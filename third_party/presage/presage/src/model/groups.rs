@@ -38,6 +38,9 @@ pub struct Group {
     /// stored before presage kept it: fetch the group to learn it.
     #[serde(default)]
     pub announcements_only: Option<bool>,
+    /// sigcord: an admin ended the group, for good. `None` as above.
+    #[serde(default)]
+    pub terminated: Option<bool>,
 }
 
 impl Group {
@@ -102,6 +105,7 @@ impl From<libsignal_service::groups_v2::Group> for Group {
             description: val.description_text,
             // sigcord: kept, where upstream drops it.
             announcements_only: Some(val.announcements_only),
+            terminated: Some(val.terminated),
         }
     }
 }

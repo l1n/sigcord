@@ -62,6 +62,7 @@ pub mod inbox_words;
 pub mod story_compose;
 pub mod present;
 pub mod menu_words;
+pub mod message_line;
 pub mod name_tag;
 pub mod report_words;
 pub mod server_folders;

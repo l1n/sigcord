@@ -14,15 +14,19 @@
                          the same and what failed, and takes ci/NAME off GitHub
   log [BRANCH] [GROUP]   the failed groups' output (or GROUP's), once more
   passed [REF]           whether the whole suite passed there for exactly REF's
-                         tree (default: this commit's), as `wait` saw it; which
-                         run, and when
+                         tree (default: this commit's), as `wait` saw it or, if
+                         nobody waited, as GitHub says now; which run, and when
   off [BRANCH]           takes ci/NAME off GitHub now: a push nobody waited for
-  shots BRANCH ['GLOB,...'] [--lang CODE] [--min M]
+  shots BRANCH ['GLOB,...'] [--lang CODE] [--min M] [--against DIR]
                          the desktop's pictures (./dev shots' states) drawn on a
                          Linux runner, into build/ci/NAME/shots: pushes the
                          branch's last commit as push does, waits (default: at
                          most 60 min) and fetches. With no GLOB: waits for the
                          last ones asked for, and fetches them (again)
+  shots --phone BRANCH ['NAME,...'] [--lang CODE] [--size WxH|small] [--text N]
+        [--theme NAME] [--min M] [--against DIR]
+                         the same with the phone app's (./dev shot --phone's
+                         states, or `all`), into build/ci/NAME/phone
   history                the private list, looked for in everything ever public:
                          run it before a release (public.py --history)
 
@@ -51,6 +55,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -67,6 +72,8 @@ WORKFLOW = ".github/workflows/tests.yml"
 RULES = ["scripts/public.py", "scripts/public_pictures.py", "scripts/ci.py"]
 # The groups of scripts/test-all.sh, a job or more each.
 GROUPS = ["core", "desktop", "mobile", "flutter"]
+# And those jobs, in parts: the whole suite is all of them.
+JOBS = {"core", "mobile", "flutter 1/2", "flutter 2/2", "desktop build", "desktop 1/3", "desktop 2/3", "desktop 3/3"}
 # What can be run: the branches it goes by there, and its workflow's name.
 KINDS = {"tests": ("ci", "Tests"), "shots": ("ci-shots", "Shots")}
 # How often to ask GitHub, in seconds.
@@ -264,6 +271,19 @@ def send(branch, kind, asked="", **more):
     git("-c", "push.gpgSign=false", "-c", "push.followTags=false", "push", "-q", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", REMOTE, f"+{ours}:refs/heads/{ref}")
     save(record(name, kind), {"commit": ours, "of": commit, "tree": tree, "at": time.time(), **more})
     print(f"✓ {branch} ({commit[:8]}, {n} files) is {ref} on GitHub\n  https://github.com/{SLUG}/actions?query=branch%3A{ref.replace('/', '%2F')}", flush=True)
+    in_line(ref)
+
+
+def in_line(ref):
+    """Says what of ours GitHub has in hand already: it runs only so many jobs
+    at once, and a release once waited behind four branches that could."""
+    try:
+        runs = json.loads(gh("run", "list", "-R", SLUG, "--limit", "30", "--json", "headBranch,status"))
+    except Stop:
+        return  # it's pushed all the same
+    ahead = [f"{r['headBranch']} ({r['status'].replace('_', ' ')})" for r in runs if r["status"] != "completed" and r["headBranch"] != ref]
+    if ahead:
+        print(f"  {len(ahead)} before it: {', '.join(ahead)}. GitHub runs only so many of our jobs at once", flush=True)
 
 
 # --- what GitHub says --------------------------------------------------------------
@@ -347,15 +367,47 @@ def result(run, groups):
     return 1 if any(verdict(j) == "✗" for j in groups.values()) or run["conclusion"] == "failure" else 2
 
 
+def whole(run, groups):
+    """Whether all of test-all passed in it: no job missing or skipped."""
+    return result(run, groups) == 0 and {j["name"] for jobs in groups.values() for j in jobs} >= JOBS
+
+
+def know(tree, url, at):
+    """Keeps that the whole suite passed for a tree, for `passed`."""
+    known = load(record(".passed"))
+    known[tree] = {"url": url, "at": at}
+    save(record(".passed"), dict(sorted(known.items(), key=lambda x: -x[1]["at"])[:50]))
+    return known[tree]
+
+
 def keep(mine, run, groups):
     """The exit code of a run that's over; and its tree is kept, when the
-    whole suite passed for it (`passed`)."""
-    code = result(run, groups)
-    if code == 0 and not mine.get("only") and set(groups) >= set(GROUPS) and mine.get("tree"):
-        known = load(record(".passed"))
-        known[mine["tree"]] = {"url": run["url"], "at": time.time()}
-        save(record(".passed"), dict(sorted(known.items(), key=lambda x: -x[1]["at"])[:50]))
-    return code
+    whole suite passed for it."""
+    if not mine.get("only") and mine.get("tree") and whole(run, groups):
+        know(mine["tree"], run["url"], time.time())
+    return result(run, groups)
+
+
+def asked_github(tree):
+    """The same of a run nobody waited for, from GitHub, which has each run's
+    tree. Nothing it says of a branch or a commit is gone by. Without such a
+    run it's said what there is instead."""
+    ref, title = KINDS["tests"]
+    runs = [r for r in json.loads(gh("api", f"repos/{SLUG}/actions/runs?event=push&per_page=100"))["workflow_runs"]
+            if r["name"] == title and r["head_branch"].startswith(f"{ref}/") and (r["head_commit"] or {}).get("tree_id") == tree]
+    there = []
+    for r in runs:
+        if r["status"] != "completed":
+            there.append(f"it's still at it: {r['html_url']}")
+            continue
+        groups = jobs_of({"databaseId": r["id"]})
+        if whole(r, groups):
+            return know(tree, r["html_url"], datetime.fromisoformat(r["updated_at"].replace("Z", "+00:00")).timestamp())
+        code = result(r, groups)
+        there.append(f"{r['html_url']} " + ("ran only a part of it" if code == 0 or r["conclusion"] == "success" else "failed" if code == 1 else "never ended"))
+    waits = any(t.startswith("it's still") for t in there)
+    raise Stop(f"GitHub hasn't passed the whole suite for this tree ({'; '.join(there) or 'none of its last runs has it'}): "
+               + ("./dev ci wait" if waits else "./dev ci push --all, then ./dev ci wait"))
 
 
 def passed(args):
@@ -364,9 +416,8 @@ def passed(args):
     ref = args[0] if args else "HEAD"
     if not args and git("status", "--porcelain"):
         raise Stop("this checkout has changes that aren't committed, and only commits are tested")
-    run = load(record(".passed")).get(git("rev-parse", "--verify", f"{ref}^{{tree}}"))
-    if not run:
-        raise Stop("GitHub hasn't passed the whole suite for this tree: ./dev ci push --all, then ./dev ci wait")
+    tree = git("rev-parse", "--verify", f"{ref}^{{tree}}")
+    run = load(record(".passed")).get(tree) or asked_github(tree)
     print(f"✓ GitHub passed the whole suite for this tree on {time.strftime('%Y-%m-%d at %H:%M', time.localtime(run['at']))}: {run['url']}")
     return 0
 
@@ -510,30 +561,50 @@ def report(job):
     return m[0].rstrip() if m else failures(job["name"], job)
 
 
+# How a phone's pictures can look, as ./dev shot --phone takes it.
+LOOKS = {"size": (r"\d{3,4}x\d{3,4}|small", "WIDTHxHEIGHT, or small"), "text": (r"\d(\.\d+)?", "a number: 2 is twice as big"), "theme": (r"[a-z]+", "a theme's name")}
+
+
 def shots(args):
+    phone = "--phone" in args
+    args = [a for a in args if a != "--phone"]
     lang = option(args, "--lang", r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?", "a language's code")
+    look = {k: v for k, (shape, what) in LOOKS.items() if phone and (v := option(args, f"--{k}", shape, what))}
     most = minutes(args, 60)
-    if len(args) not in (1, 2) or lang and len(args) == 1:
-        raise Stop("usage: ./dev ci shots BRANCH ['GLOB[,GLOB...]'] [--lang CODE] [--min M]")
+    was = option(args, "--against", r"(?s).+", "a folder of pictures")
+    if was and not os.path.isdir(was):
+        raise Stop(f"--against: no folder {was}")
+    if len(args) not in (1, 2) or (lang or look) and len(args) == 1:
+        raise Stop("usage: ./dev ci shots BRANCH ['GLOB[,GLOB...]'] [--lang CODE] [--min M] [--against DIR]\n"
+                   "       ./dev ci shots --phone BRANCH ['NAME[,NAME...]'] [--lang CODE] [--size WxH] [--text N] [--theme NAME] [--min M] [--against DIR]")
     name = name_of(args[0])
     if len(args) == 2:
-        if not re.fullmatch(r"[a-z0-9*?-]+(,[a-z0-9*?-]+)*", args[1]):
+        if phone and not re.fullmatch(r"[a-z0-9-]+(,[a-z0-9-]+)*", args[1]):
+            raise Stop("the states as ./dev shot --phone takes them: 'members,call', or all")
+        if not phone and not re.fullmatch(r"[a-z0-9*?-]+(,[a-z0-9*?-]+)*", args[1]):
             raise Stop("the states as ./dev shots --only takes them: '83*,05-create-channel-dialog'")
-        send(args[0], "shots", f"only: {args[1]}" + (f"\nlang: {lang}" if lang else ""))
-    return pictures(name, "shots", most)
+        asked = {"phone" if phone else "only": args[1], "lang": lang, **look}
+        send(args[0], "shots", "\n".join(f"{k}: {v}" for k, v in asked.items() if v), phone=phone)
+    return pictures(name, "shots", most, was)
 
 
-def pictures(name, kind, most):
-    """Waits for a run that takes pictures, and brings them here."""
+def pictures(name, kind, most, was=None):
+    """Waits for a run that takes pictures, and brings them here; and which
+    of them aren't as in the folder `was`."""
     mine, run = over(name, kind, most)
-    groups = jobs_of(run)
+    # (The other of its two jobs, the desktop's and the phone's, is skipped.)
+    groups = {g: jobs for g, jobs in jobs_of(run).items() if any(j["conclusion"] != "skipped" for j in jobs)}
     for jobs in groups.values():
         for j in jobs:
             if j["conclusion"] in ("success", "failure"):
                 print(report(j))
-    into = os.path.join(ROOT, "build/ci", name, kind)
+    into = os.path.join(ROOT, "build/ci", name, "phone" if mine.get("phone") else kind)
     got = fetch(run, kind, into)
     print("\n".join(f"  {os.path.join(into, f)}" for f in got if f.endswith(".png")))
+    if was and got:
+        sys.stdout.flush()
+        # (A process of its own: nothing but the check runs in the push's.)
+        subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts/shots_against.py"), was, into, *got], check=False)
     print(f"  {run['url']}")
     take_off(name, mine["commit"], kind)
     return result(run, groups)
@@ -568,7 +639,7 @@ def history(_):
 
 def main(argv):
     commands = {"push": push, "status": status, "wait": wait, "log": log, "passed": passed, "off": off, "history": history, "shots": shots}
-    options = {"push": ["--all"], "wait": ["--min"], "shots": ["--min", "--lang"]}
+    options = {"push": ["--all"], "wait": ["--min"], "shots": ["--min", "--lang", "--against", "--phone", *(f"--{k}" for k in LOOKS)]}
     if not argv or argv[0] not in commands or any(a.startswith("-") and a not in options.get(argv[0], []) for a in argv[1:]):
         print(__doc__.split("\n\n")[1])
         return 2

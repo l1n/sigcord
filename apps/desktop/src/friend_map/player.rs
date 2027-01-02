@@ -178,9 +178,9 @@ impl MapScreen {
             .child(face)
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(view.title.clone()))
             .when(n > 0, |d| {
-                d.child(button("map-play-back", "chevron-left").says("Previous").on_click(cx.listener(|s, _, _, cx| s.play_step(-1, cx))))
-                    .child(button("map-play-pause", if paused { "play" } else { "pause" }).says(if paused { "Play" } else { "Pause" }).on_click(cx.listener(move |s, _, _, cx| s.pause(!paused, cx))))
-                    .child(button("map-play-on", "chevron-right").says("Next").on_click(cx.listener(|s, _, _, cx| s.play_step(1, cx))))
+                d.child(button("map-play-back", "chevron-left").says(P.previous.text()).on_click(cx.listener(|s, _, _, cx| s.play_step(-1, cx))))
+                    .child(button("map-play-pause", if paused { "play" } else { "pause" }).says(if paused { P.play } else { P.pause }.text()).on_click(cx.listener(move |s, _, _, cx| s.pause(!paused, cx))))
+                    .child(button("map-play-on", "chevron-right").says(P.next.text()).on_click(cx.listener(|s, _, _, cx| s.play_step(1, cx))))
             })
             .child(button("map-play-close", "x").says_tip(WORDS.close.text()).on_click(cx.listener(|s, _, _, cx| {
                 s.stop_playing(cx);

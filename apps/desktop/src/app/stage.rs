@@ -5,6 +5,7 @@
 //! asks any listener who talks to mute.
 
 use super::*;
+use guild_core::chat_pages::calls::WORDS;
 use guild_core::stage_words as sw;
 use guild_core::calls::CallInput;
 use guild_core::{ChannelId, ChannelKind, Visibility};
@@ -100,7 +101,7 @@ impl GuildApp {
             round("stage-hand", "hand", up, false).says_tip(if up { sw::LOWER_HAND.text() } else { sw::RAISE_HAND.text() }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
         });
         let mute = if speaking {
-            round("call-mic", if muted { "mic-off" } else { "mic" }, false, muted).says_tip(if muted { "Unmute" } else { "Mute" }).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))).into_any_element()
+            round("call-mic", if muted { "mic-off" } else { "mic" }, false, muted).says_tip(if muted { WORDS.unmute.text() } else { WORDS.mute.text() }).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))).into_any_element()
         } else {
             div()
                 .id("call-mic")

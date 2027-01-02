@@ -1,7 +1,7 @@
 //! The phone's way to the pages' lines with a name or a number in them: by
 //! the line's key, with its parts.
 
-use super::{bots, composer, emoji, gifs, group, home, media, message, posts, stickers, voice};
+use super::{bots, calls, composer, emoji, gifs, group, home, location, map, media, message, posts, stickers, stories, voice};
 use crate::emoji_use::QuickSource;
 use crate::lang;
 use serde::Deserialize;
@@ -35,8 +35,13 @@ pub enum Line {
     Files { n: usize },
     NotOpened { link: String },
     NamedThere { name: String },
-    /// As spans, the name bold.
-    Replying { name: String },
+    /// As spans, the name bold. `text`: what stands for their message
+    /// (`MessageView::in_a_line`).
+    Replying {
+        name: String,
+        #[serde(default)]
+        text: String,
+    },
     NotPasted { why: Option<String> },
     VoiceSized { size: String },
     VoiceSizedSaid { size: String },
@@ -55,6 +60,34 @@ pub enum Line {
     /// An activity's card.
     Activity { app: String, site: String },
     UnderThread { channel: String, archived: bool },
+    /// The phone in a 1:1 chat.
+    Call { name: String },
+    IsMuted { name: String },
+    TheirScreen { name: String },
+    StartingCall { members: usize },
+    InCall { n: usize },
+    InVoice { n: usize, short: bool },
+    OnStage { speaking: usize, listening: usize },
+    /// A voice channel nobody is in, or a stage.
+    NoOneThere { stage: bool },
+    /// The bar that leads back to a call, for a screen reader.
+    BackToCall { call: String, status: String },
+    StartedBy { name: String, site: String },
+    CallNotJoined { why: String },
+    CallNeedsMic { ios: bool },
+    CallNeedsCamera { ios: bool },
+    /// The button to the stories: how many have one you haven't seen.
+    Stories { unseen: usize },
+    /// Under a story; none for none.
+    StoryReplies { n: usize },
+    StoryTextBackground { now: String },
+    StoryNotSent { why: String },
+    StoryNotReplied { why: String },
+    StoryNotReacted { why: String },
+    StoryNotDeleted { why: String },
+    MapVisit { when: String, minutes: Option<u64> },
+    MapCounted { heading: String, n: usize },
+    WhereWhileOpen { demo: bool },
 }
 
 impl Line {
@@ -80,7 +113,7 @@ impl Line {
             Line::Files { n } => json!(media::files(*n)),
             Line::NotOpened { link } => json!(message::not_opened(link)),
             Line::NamedThere { name } => json!(message::named_there(name)),
-            Line::Replying { name } => json!(composer::replying(name)),
+            Line::Replying { name, text } => json!(composer::replying(name, text)),
             Line::NotPasted { why } => json!(composer::not_pasted(why.as_deref())),
             Line::VoiceSized { size } => json!(voice::sized(size)),
             Line::VoiceSizedSaid { size } => json!(voice::sized_said(size)),
@@ -96,6 +129,30 @@ impl Line {
             Line::FormIn { channel } => json!(bots::form_in(channel)),
             Line::Activity { app, site } => json!(bots::activity(app, site)),
             Line::UnderThread { channel, archived } => json!(posts::under_thread(channel, *archived)),
+            Line::Call { name } => json!(calls::call(name)),
+            Line::IsMuted { name } => json!(calls::is_muted(name)),
+            Line::TheirScreen { name } => json!(calls::their_screen(name)),
+            Line::StartingCall { members } => json!(calls::starting(*members)),
+            Line::InCall { n } => json!(calls::in_call(*n)),
+            Line::InVoice { n, short: true } => json!(calls::in_voice_short(*n)),
+            Line::InVoice { n, short: false } => json!(calls::in_voice(*n)),
+            Line::OnStage { speaking, listening } => json!(calls::on_stage(*speaking, *listening)),
+            Line::NoOneThere { stage } => json!(calls::empty(*stage)),
+            Line::BackToCall { call, status } => json!(calls::back_to_it(call, status)),
+            Line::StartedBy { name, site } => json!(calls::started_by(name, site)),
+            Line::CallNotJoined { why } => json!(calls::not_joined(why)),
+            Line::CallNeedsMic { ios } => json!(calls::needs_mic(*ios)),
+            Line::CallNeedsCamera { ios } => json!(calls::needs_camera(*ios)),
+            Line::Stories { unseen } => json!(stories::button(*unseen)),
+            Line::StoryReplies { n } => json!(stories::replies(*n).unwrap_or_default()),
+            Line::StoryTextBackground { now } => json!(stories::text_background(now)),
+            Line::StoryNotSent { why } => json!(stories::not_sent(why)),
+            Line::StoryNotReplied { why } => json!(stories::not_replied(why)),
+            Line::StoryNotReacted { why } => json!(stories::not_reacted(why)),
+            Line::StoryNotDeleted { why } => json!(stories::not_deleted(why)),
+            Line::MapVisit { when, minutes } => json!(map::visit(when, *minutes)),
+            Line::MapCounted { heading, n } => json!(map::counted(heading, *n)),
+            Line::WhereWhileOpen { demo } => json!(location::while_open(*demo)),
         }
     }
 }

@@ -71,6 +71,9 @@ void main() {
     await picker();
     expect(line(), ('owls?', false), reason: 'its bar stays away');
     await store.send('two');
+    // It counts once it has left, and core says so then.
+    await until(() => (core.call('acted_in', {'group': general}) as int) > 0);
+    guild.changesOut.add({'type': 'messages', 'group': general});
     await until(() => store.unreadMarker == null);
     await picker();
     expect(line(), (null, false), reason: 'we wrote: it stays gone');

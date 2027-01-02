@@ -1,6 +1,6 @@
 use super::*;
 
-const ALL: [At; 20] = [
+const ALL: [At; 21] = [
     At::Welcome,
     At::Which,
     At::ComputerSend,
@@ -17,6 +17,7 @@ const ALL: [At; 20] = [
     At::Lost,
     At::RanOut,
     At::NoRoom,
+    At::NoNumber,
     At::Offline,
     At::Full,
     At::NotOpen,
@@ -172,6 +173,7 @@ fn every_trouble_has_a_screen() {
         (Trouble::RanOut, At::RanOut),
         (Trouble::Offline, At::Offline),
         (Trouble::NoRoom, At::NoRoom),
+        (Trouble::NoNumber, At::NoNumber),
         (Trouble::Full, At::Full),
         (Trouble::NotOpen, At::NotOpen),
         (Trouble::Other, At::Failed),

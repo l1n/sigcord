@@ -101,6 +101,7 @@ impl GuildApp {
             .child(
                 div()
                     .id(("gif-star", ix * 100 + ai))
+                    .debug_selector(|| "gif-star".into())
                     .mt_1()
                     .size(px(28.))
                     .flex()

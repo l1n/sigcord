@@ -494,6 +494,9 @@ impl Element for UniformList {
                     };
 
                     let content_mask = ContentMask { bounds };
+                    // sigcord: what it cuts off, for the tree's check.
+                    #[cfg(debug_assertions)]
+                    window.a11y_push_within(bounds, (can_scroll_horizontally, true));
                     window.with_content_mask(Some(content_mask), |window| {
                         for (mut item, ix) in items.into_iter().zip(visible_range.clone()) {
                             let item_top = item_height_f64 * ix as f64 - scroll_top;
@@ -535,6 +538,8 @@ impl Element for UniformList {
                             frame_state.decorations.push(decoration);
                         }
                     });
+                    #[cfg(debug_assertions)]
+                    window.a11y.pop_within();
                 }
 
                 hitbox

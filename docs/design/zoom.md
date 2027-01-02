@@ -52,7 +52,7 @@ beside it gets narrower first, down to the least it can be made by hand
 ([navigation.md](navigation.md), The sidebar's width), and then:
 
 * a thread takes the chat's place instead of standing beside it, and what a
-  search found goes over it (under 1072 and 1132);
+  search found goes over it (both under 1072);
 * the member list is put away (under 912), and its button or ⌘U brings it
   over the chat;
 * the channels take turns with the chat, as on a phone (under 712): the
@@ -72,6 +72,14 @@ photo in it covers the pane rather than being scaled by the zoom; message
 cards and their corners are zoomed with the messages (chat-colours.md). The
 preview on the page where it's chosen keeps a message and the composer in view
 in a low window, and leaves out its header.
+
+What has a width of its own in a message (a picture, a video, a GIF with its
+star, a voice message, a link's card, a contact) is no wider than the chat or
+the thread leaves it (`in_message` in `app/narrow.rs`): 360 of a chat's 440,
+279 of a thread's 360, and 24 less on a card. A picture gets smaller, it isn't
+cut, and the box that holds its place while it comes is worked out the same
+way, so the chat doesn't jump. A GIF starts again at its new size when a
+pane's edge is let go, not at each step of the drag.
 
 A word or a link longer than its row breaks at the row's edge, wherever a
 message's words are shown (rich.rs), and doesn't run out of a chat or a card.

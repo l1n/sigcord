@@ -67,7 +67,7 @@ impl World {
     /// if there's one, and gets these reactions from the others in turn: one
     /// each, as Signal allows, so nine at most.
     async fn say(&self, group: &GroupId, name: &str, ago: u64, text: &str, photo: Option<&str>, to: Option<&(MessageRef, String)>, reactions: &[(&str, usize)]) -> anyhow::Result<(MessageRef, String)> {
-        let quote = to.map(|(m, text)| Quote { author: m.author.clone(), sent_at: m.sent_at, text: text.clone(), ranges: vec![] });
+        let quote = to.map(|(m, text)| Quote { author: m.author.clone(), sent_at: m.sent_at, text: text.clone(), ranges: vec![], group: None });
         let attachments = photo.map(|p| self.dir.join("photos").join(format!("{p}.png")).to_string_lossy().into_owned()).into_iter().collect();
         let sent_at = self.now - ago * MIN;
         let who = self.who(name);

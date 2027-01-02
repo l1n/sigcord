@@ -560,6 +560,10 @@ mod pb {
         pub author_id: u64,
         #[prost(message, optional, tag = "3")]
         pub text: Option<Text>,
+        /// A private reply's: the group the original is in, if the phone
+        /// still has it.
+        #[prost(uint64, optional, tag = "7")]
+        pub private_reply_group: Option<u64>,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -1186,8 +1190,12 @@ impl Importer {
 
     fn quote(&self, q: pb::Quote) -> Option<Quote> {
         let text = q.text.unwrap_or_default();
+        let group = q.private_reply_group.and_then(|id| match self.recipients.get(&id)? {
+            Who::Group(g) => Some(*g),
+            _ => None,
+        });
         // One whose message the phone couldn't find still shows its text.
-        Some(Quote { author: self.person(q.author_id)?, sent_at: q.target_sent_timestamp.unwrap_or(0), ranges: ranges(&text.body_ranges), text: text.body })
+        Some(Quote { author: self.person(q.author_id)?, sent_at: q.target_sent_timestamp.unwrap_or(0), ranges: ranges(&text.body_ranges), text: text.body, group })
     }
 
     /// Signal lists each option's voters; we keep each voter's choices.
@@ -1371,11 +1379,11 @@ fn attachment(p: Option<&pb::FilePointer>, flag: i32, n: usize) -> Attachment {
 /// presage's).
 pub(crate) async fn attachment_file(m: &Mgr, id: &str) -> Option<anyhow::Result<Vec<u8>>> {
     if id.starts_with(GONE) {
-        return Some(Err(no(word!("your phone didn't send this file with your history (it's still on your phone)")).into()));
+        return Some(Err(no(word!("Your phone didn't send this file with your history (it's still on your phone).")).into()));
     }
     // Core gives those it copied; this one it couldn't.
     if backup::is_local(id) {
-        return Some(Err(no(word!("this file wasn't in your Signal backup")).into()));
+        return Some(Err(no(word!("This file wasn't in your Signal backup.")).into()));
     }
     let rest = id.strip_prefix(TRANSIT)?;
     Some(
@@ -1401,7 +1409,7 @@ pub(crate) async fn attachment_file(m: &Mgr, id: &str) -> Option<anyhow::Result<
 fn open_file(mut data: Vec<u8>, key: [u8; 64], size: u32, hash: &[u8]) -> anyhow::Result<Vec<u8>> {
     decrypt_in_place(key, &mut data)?;
     data.truncate(size as usize); // Signal pads files
-    ensure!(Sha256::digest(&data).as_slice() == hash, no(word!("the file isn't the one your phone had")));
+    ensure!(Sha256::digest(&data).as_slice() == hash, no(word!("The file isn't the one your phone had.")));
     Ok(data)
 }
 
@@ -1695,7 +1703,7 @@ pub(super) mod tests {
         assert_eq!(ada[0].reactions, [react(1, "👍", 1500), react(0, "❤️", 1600)]);
         assert_eq!((ada[1].author.clone(), ada[1].body.as_str()), (aci(0), "hey Ada"));
         assert!(ada[1].reactions.is_empty() && ada[1].previews.is_empty());
-        assert_eq!(ada[1].quote, Some(Quote { author: aci(1), sent_at: 1000, text: "hi there".into(), ranges: vec![] }));
+        assert_eq!(ada[1].quote, Some(Quote { author: aci(1), sent_at: 1000, text: "hi there".into(), ranges: vec![], group: None }));
         assert!(!ada[0].unread && !ada[1].unread, "read there, and ours");
         assert!(ada_at(7500).unread, "not read there");
         // An edit: the latest text, under the first version's time (what
@@ -1744,7 +1752,7 @@ pub(super) mod tests {
         let fire = Special::StoryReaction { author: Some(aci(1)), emoji: "🔥".into(), sent_at: None };
         assert_eq!((ada_at(11300).author.clone(), ada_at(11300).body.as_str(), ada_at(11300).special.clone()), (aci(0), "", Some(fire)));
         // A quote whose message the phone lost keeps its text.
-        assert_eq!(ada_at(11600).quote, Some(Quote { author: aci(1), sent_at: 0, text: "lost".into(), ranges: vec![] }));
+        assert_eq!(ada_at(11600).quote, Some(Quote { author: aci(1), sent_at: 0, text: "lost".into(), ranges: vec![], group: None }));
         // Link previews: the URL, title and description; the image when the
         // phone sent it, fetched as its attachments are.
         let [a] = ada_at(12000).previews.as_slice() else { panic!("{:?}", ada_at(12000).previews) };
@@ -1863,6 +1871,48 @@ pub(super) mod tests {
         };
         assert_eq!(contact(1).await, Some(("Ada L".into(), 2)), "a synced contact is left alone");
         assert_eq!(contact(3).await, Some(("Cy".into(), 0)), "version 0: any timer the phone sends wins");
+    }
+
+    /// A private reply's quote names the group it's from, where the phone
+    /// still has that.
+    #[test]
+    fn a_private_replys_quote_says_which_group() {
+        let recipient = |r| pb::Frame { recipient: Some(r), ..Default::default() };
+        let bytes = |n| Uuid::parse_str(&aci(n).0).unwrap().as_bytes().to_vec();
+        // `privateReplyGroupRecipientId` is field 7 in Signal's backup.proto
+        // (libsignal v0.110.0): written by hand, as a number in the one way
+        // protobuf has.
+        let quote = |group: u8| {
+            let q = pb::Quote { author_id: 2, target_sent_timestamp: Some(3000), ..Default::default() };
+            pb::Quote::decode(&[q.encode_to_vec(), vec![7 << 3, group]].concat()[..]).unwrap()
+        };
+        let item = |at, group| pb::ChatItem {
+            chat_id: 1,
+            author_id: 1,
+            date_sent: at,
+            outgoing: Some(Default::default()),
+            standard_message: Some(pb::StandardMessage { text: Some(pb::Text { body: "just us".into(), ..Default::default() }), quote: Some(quote(group)), ..Default::default() }),
+            ..Default::default()
+        };
+        let frames = [
+            pb::Frame::default(),
+            recipient(pb::Recipient { id: 1, myself: Some(pb::Empty {}), ..Default::default() }),
+            recipient(pb::Recipient { id: 2, contact: Some(pb::Contact { aci: Some(bytes(1)), profile_sharing: true, ..Default::default() }), ..Default::default() }),
+            recipient(pb::Recipient { id: 3, group: Some(pb::Group { master_key: vec![1; 32], ..Default::default() }), ..Default::default() }),
+            pb::Frame { chat: Some(pb::Chat { id: 1, recipient_id: 2, ..Default::default() }), ..Default::default() },
+            pb::Frame { chat_item: Some(item(4000, 3)), ..Default::default() },
+            pb::Frame { chat_item: Some(item(5000, 9)), ..Default::default() },
+        ];
+        let raw: Vec<u8> = frames.iter().flat_map(|f| f.encode_length_delimited_to_vec()).collect();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        import(Frames::new(&raw[..]), aci(0), NOW, &tx).unwrap();
+        let mut from = vec![];
+        while let Ok(ev) = rx.try_recv() {
+            if let BackendEvent::History { items, .. } = ev {
+                from.extend(items.into_iter().map(|i| i.quote.map(|q| (q.author, q.sent_at, q.group))));
+            }
+        }
+        assert_eq!(from, [Some((aci(1), 3000, Some(mapping::group_id_of(&[1; 32])))), Some((aci(1), 3000, None))]);
     }
 
     /// A transit-tier file the phone had downloaded: its MAC and its

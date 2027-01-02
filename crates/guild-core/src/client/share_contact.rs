@@ -39,7 +39,7 @@ impl Client {
         let may = || -> CResult<Option<Quote>> {
             self.may_post_files(group, reply_to.is_some())?;
             self.slowmode_queued(group)?;
-            reply_to.map(|r| self.quote_of(r)).transpose()
+            reply_to.map(|r| self.quote_of(group, r)).transpose()
         };
         may()?;
         let mut pictures = vec![];

@@ -16,6 +16,8 @@ third_party/ringrtc/out/
 *.rej
 # ./dev's outputs (APKs, screenshots, logs, build records).
 /build/
+# The script tests import the scripts.
+__pycache__/
 # Personal settings for ./dev phone (see .dev.local.example).
 /.dev.local
 # The repository is public: keys, signing material and secrets live outside

@@ -80,8 +80,17 @@ fn what_goes_without_the_reply_says_so(cx: &mut TestAppContext) {
         a.close_thread(cx);
         a.reply = Some(Reply { target: to.clone(), author_name: "Ada".into(), text: "owls?".into() });
     });
-    let line = |s: &Sweep| s.see(|a| a.reply_line("Ada", "owls?"));
+    let line = |s: &Sweep| s.see(|a| a.reply_line(a.reply.as_ref().unwrap()).plain());
     assert_eq!(line(&s), "Replying to Ada: owls?");
+
+    // What stands for the message is core's, whatever it is.
+    let of = |s: &Sweep, f: &dyn Fn(&MessageView) -> bool| s.see(|a| Reply::to(to.clone(), a.messages.iter().find(|m| f(m)).unwrap()).line().plain());
+    assert_eq!(of(&s, &|m| m.tag.is_some() && m.body.contains("waving")), "Replying to Dee: waving from the Discord side 👋 the bridge carries #general both ways", "not her host");
+    s.update(|a, _, _| {
+        let m = a.messages.iter_mut().find(|m| m.body == "owls?").unwrap();
+        m.line = Some("■■■■?".into());
+    });
+    assert_eq!(of(&s, &|m| m.body == "owls?"), "Replying to Ada: ■■■■?");
 
     // A poll's dialog.
     s.update(|a, _, cx| a.debug_plus_menu(cx));

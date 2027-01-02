@@ -42,6 +42,7 @@ fn engine(store: Option<Arc<Store>>, limits: Limits) -> Engine {
         disappearing_timer: Some(60),
         access: Default::default(),
         avatar: String::new(),
+        ended: false,
     };
     e.handle(BackendEvent::GroupUpdated { info });
     e

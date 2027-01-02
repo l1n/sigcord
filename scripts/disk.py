@@ -30,12 +30,20 @@ The sweep deletes build outputs only, never sources:
    current and which are slow to rebuild.
 3. Incremental caches and Flutter's per-configuration caches
    (.dart_tool/flutter_build/<hash>: one per build number) not written for
-   UNIT_HOURS, past the newest few. And the published Mac zips past the
-   newest three (KEEP_ZIPS).
+   UNIT_HOURS, past the newest few.
 4. With --idle-hours, the caches of worktrees where nothing has been
    built for that long (never main's). target-signal and target-ffi are
-   never deleted whole, anywhere: they get only 1 to 3.
-gate.py passes shorter ages and idle hours when a build can't fit and
+   never deleted whole, anywhere: they get only 1 to 3. The same for a
+   finished worktree, all of whose commits are in main, after half an
+   hour.
+5. All checkouts' caches together past CACHES_GB, a block that clones
+   share counted once, or past what leaves ROOM_GB free: 1 to 3 again with
+   an hour's margin, then the caches of whichever worktree has been idle
+   longest (an hour at least), until they're under (hold_to()). Only
+   with --whole-disk, and only main's copy of this script does it.
+Whatever the rule, nothing goes but what's in a cache folder of a checkout
+of ours, nothing of NEVER (may_go()), and only after a line in the log of
+sweeps has said so (note()). gate.py passes shorter ages and idle hours when a build can't fit and
 nothing else will make room (docs/design/build-disk.md, The gate).
 
 Ages are build times (mtime), or a later first read: this volume sets a
@@ -48,8 +56,10 @@ under a build.
 Usage:
   disk.py report [--main MAIN]          who uses what (./dev disk)
   disk.py sweep [--main MAIN] [--only CHECKOUT] [--idle-hours H] [--dry-run] [--quiet]
+  disk.py sweep --whole-disk [--if-due] [--dry-run] [--quiet]   all five rules, over everything (whole_disk())
   disk.py sweep-target DIR --cap-gb N   one cargo target folder, kept under N GB
                                         (the build server's: desktop-port.sh)
+  disk.py after-build CHECKOUT [--main MAIN]   what ./dev does after a build (after_build())
   disk.py measure CHECKOUT              private bytes of a checkout's caches
   disk.py clone SRC DST                 clone a cache folder, leaving out dead profiles
   disk.py source REL ROOT               the checkout to clone cache folder REL from
@@ -105,15 +115,24 @@ LIVE = {
     "mobile/rust/target-ffi/aarch64-apple-ios/release",
     "mobile/rust/target-ffi/aarch64-apple-ios-sim/release",
 }
-# What publish-update.sh leaves: a zip of 87 MB each release.
-MAC_ZIPS = "apps/desktop/target-signal/update"
-KEEP_ZIPS = 3
+# Nothing in these is ever deleted here, by any rule: what a release made
+# (the APKs, the Mac app and its zips), and ./dev's records.
+NEVER = ("build", "apps/desktop/target-signal/update")
 # Profiles where only the Mac app and what goes with it is built.
 ONE_APP = {"apps/desktop/target-signal/debug"}
 UNIT_HOURS = 48
 PROFILE_DAYS = 4
 FLUTTER_KEEP = 3
+LOG_BYTES = 300_000
 IDLE_HOURS = float(os.environ.get("SG_IDLE_HOURS", 24))
+FINISHED_HOURS = 0.5
+# What all the checkouts' caches may take. A clone costs nothing at first,
+# and 10 to 40 GB once its worktree has built for a day.
+CACHES_GB = float(os.environ.get("SG_CACHES_GB", 150))
+HOLD_HOURS = 1
+# And less than that when so much isn't free: a few agents' builds can take
+# 15 GB in a quarter of an hour.
+ROOM_GB = float(os.environ.get("SG_ROOM_GB", 40))
 LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 
 # --- APFS sizes -------------------------------------------------------------
@@ -183,13 +202,15 @@ def gb(n):
 
 # --- checkouts --------------------------------------------------------------
 
+def git(path, *args):
+    return subprocess.run(["/usr/bin/git", "-C", path, *args], capture_output=True, text=True, check=True,
+                          env={k: v for k, v in os.environ.items() if k not in ("DEVELOPER_DIR", "SDKROOT")}).stdout.strip()
+
+
 def git_common_main(path):
     """The main checkout of the repository `path` is in."""
     try:
-        out = subprocess.run(["/usr/bin/git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                             capture_output=True, text=True, check=True,
-                             env={k: v for k, v in os.environ.items() if k not in ("DEVELOPER_DIR", "SDKROOT")}).stdout.strip()
-        return os.path.dirname(out)
+        return os.path.dirname(git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     except (OSError, subprocess.CalledProcessError):
         return path
 
@@ -339,11 +360,11 @@ def units(profile):
     return out
 
 
-def read_quietly(path):
+def read_quietly(path, mode="r"):
     """A file's text. Reading may set its access time (the first read after
     a write): put it back, so looking doesn't count as use."""
     st = os.lstat(path)
-    with open(path) as f:
+    with open(path, mode) as f:
         text = f.read()
     if os.lstat(path).st_atime_ns != st.st_atime_ns:
         os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
@@ -534,7 +555,7 @@ class Sweep:
     where no other checkout still holds a clone (main's and a worktree's
     copies of a dead profile go in the same sweep, so mostly they are)."""
 
-    def __init__(self, dry_run=False, quiet=False, unit_hours=UNIT_HOURS, profile_days=PROFILE_DAYS):
+    def __init__(self, dry_run=False, quiet=False, unit_hours=UNIT_HOURS, profile_days=PROFILE_DAYS, main=None, only_in=None, why=""):
         self.dry_run = dry_run
         self.quiet = quiet
         self.unit_hours = unit_hours
@@ -542,27 +563,111 @@ class Sweep:
         self.freed = 0
         self.families = {}
         self.lines = []
+        # Whose build/gate it may write to, and the checkout it's at:
+        # nothing outside that one's `only_in` goes.
+        self.main = main
+        self.only_in = only_in or CARGO + FLUTTER
+        self.at = None
+        # Why, when it's for somebody else's sake: for the log, and for the
+        # next build in a checkout that lost something (lost()).
+        self.why = why
 
     def delete(self, paths, what):
+        """These, if they're a cache of the checkout it's at; written down
+        first, and if that can't be, nothing goes."""
+        ours = [p for p in paths if self.at and may_go(p, self.at, self.only_in)]
+        if len(ours) < len(paths):
+            self.say(f"  left alone, not in a cache folder: {', '.join(p for p in paths if p not in ours)}")
+        if not ours:
+            return
         priv = alloc = 0
-        for path in paths:
-            if not self.quiet:
-                p, a = sizes(path, self.families)
-                priv += p
-                alloc += a
-            if self.dry_run:
-                continue
-            if os.path.isfile(path):
+        for path in ours:
+            p, a = sizes(path, self.families)
+            priv += p
+            alloc += a
+        size = f"{gb(priv)} own, {gb(alloc)} with shared"
+        if not self.dry_run:
+            if self.main and not note(self.main, f"{name_of(self.at, self.main)}: {what}: {size}" + (f" ({self.why})" if self.why else "")):
+                return
+            if self.main and self.why:
                 with contextlib.suppress(OSError):
-                    os.unlink(path)
-            else:
-                shutil.rmtree(path, ignore_errors=True)
+                    os.makedirs(os.path.dirname(lost_path(self.at, self.main)), exist_ok=True)
+                    with open(lost_path(self.at, self.main), "a") as f:
+                        f.write(f"{priv}\t{time.strftime('%H:%M')}\t{self.why}\n")
+            for path in ours:
+                if os.path.isfile(path):
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+                else:
+                    shutil.rmtree(path, ignore_errors=True)
         self.freed += priv
-        self.lines.append((what, priv, alloc))
+        self.lines.append(f"{what}: {size}")
 
     def say(self, msg):
         if not self.quiet:
             print(msg, flush=True)
+
+    def tell(self, name):
+        """What was deleted since the last time, by name."""
+        if self.lines:
+            self.say(f"{name}:")
+        for line in self.lines:
+            self.say(f"  {line}")
+        self.lines = []
+
+
+def may_go(path, checkout, only_in):
+    """Whether the sweep may delete this: it's in one of those folders of
+    the checkout (or is one), not by a link that leads elsewhere, and is
+    none of NEVER nor holds one."""
+    top = os.path.realpath(checkout)
+    real = os.path.join(os.path.realpath(os.path.dirname(os.path.abspath(path))), os.path.basename(path))
+    within = lambda p, d: p == d or p.startswith(d + "/")
+    if any(within(real, os.path.join(top, n)) or within(os.path.join(top, n), real) for n in NEVER):
+        return False
+    return any(within(real, os.path.join(top, d)) for d in only_in)
+
+
+def note(main, text):
+    """One line in the log of sweeps, which run by themselves after anyone's
+    build: when, what started it, what went. False if it can't be written."""
+    path = os.environ.get("SG_SWEEP_LOG") or os.path.expanduser("~/.config/sigcord/notes/sweeps.log")
+    if not os.path.isdir(os.path.dirname(path)):
+        path = os.path.join(main, "build", "gate", "sweeps.log")
+    a = sys.argv
+    said = f"./dev {a[a.index('--what') + 1]}" if "--what" in a[:-1] else " ".join([os.path.basename(a[0]), *a[1:3]])
+    here = os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > LOG_BYTES:
+            with open(path, errors="replace") as f:
+                newest = f.read()[-LOG_BYTES // 2:]
+            with open(path + ".new", "w") as f:
+                f.write(newest.partition("\n")[2])
+            os.replace(path + ".new", path)
+        with open(path, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {said} in {here} ({os.getpid()})  {text}\n")
+        return True
+    except OSError:
+        return False
+
+
+def lost_path(checkout, main):
+    return os.path.join(main, "build", "gate", "lost", record_name(checkout))
+
+
+def lost(checkout, main):
+    """Once, what this checkout's caches lost to others' sake since its last
+    build, in a line for whoever builds there now: or they'd wonder why
+    something builds again. None if nothing."""
+    try:
+        with open(lost_path(checkout, main)) as f:
+            rows = [line.rstrip("\n").split("\t", 2) for line in f]
+        os.unlink(lost_path(checkout, main))
+        whys = list(dict.fromkeys(f"at {at}, {why}" for _n, at, why in rows))
+        return f"{gb(sum(int(n) for n, _at, _why in rows))} of this checkout's old build caches went {'; '.join(whys)}. What they held builds again"
+    except (OSError, ValueError):
+        return None
 
 
 def sweep_target(sw, checkout, rel, now):
@@ -570,8 +675,11 @@ def sweep_target(sw, checkout, rel, now):
     target = os.path.join(checkout, rel)
     for profile in profile_dirs(target):
         prel = os.path.relpath(profile, checkout)
-        # A dry run only reads, so it doesn't hold up builds for its counting.
-        held = [] if sw.dry_run else lock(profile)
+        held = lock(profile)
+        if held and sw.dry_run:
+            # It only reads, so it doesn't hold up builds for its counting.
+            unlock(held)
+            held = []
         if held is None:
             sw.say(f"  {os.path.basename(checkout)}: skipped {prel}, building now")
             continue
@@ -606,7 +714,7 @@ def sweep_target(sw, checkout, rel, now):
     # A triple folder with no profiles left.
     for triple in glob.glob(os.path.join(target, "*-*-*")):
         if os.path.isdir(triple) and not profile_dirs(triple) and not sw.dry_run:
-            if set(os.listdir(triple)) <= {"CACHEDIR.TAG", ".DS_Store"}:
+            if set(os.listdir(triple)) <= {"CACHEDIR.TAG", ".DS_Store"} and may_go(triple, checkout, sw.only_in):
                 shutil.rmtree(triple, ignore_errors=True)
 
 
@@ -619,7 +727,9 @@ def sweep_to_cap(target, cap, hours=24, days=2, quiet=False):
     checkout, rel = os.path.split(os.path.abspath(target))
     before = size = sizes(target)[1]
     for h, d in ((hours, days), (0, days)):
-        sweep_target(Sweep(quiet=True, unit_hours=h, profile_days=d), checkout, rel, time.time())
+        sw = Sweep(quiet=True, unit_hours=h, profile_days=d, only_in=[rel])
+        sw.at = checkout
+        sweep_target(sw, checkout, rel, time.time())
         size = sizes(target)[1]
         if size <= cap:
             break
@@ -642,13 +752,10 @@ def sweep_to_cap(target, cap, hours=24, days=2, quiet=False):
 
 
 def sweep_checkout(sw, checkout, now):
+    sw.at = checkout
     for rel in CARGO:
         if os.path.isdir(os.path.join(checkout, rel)):
             sweep_target(sw, checkout, rel, now)
-    zips = sorted(glob.glob(os.path.join(glob.escape(os.path.join(checkout, MAC_ZIPS)), "sigcord-mac-*.zip")),
-                  key=lambda p: os.lstat(p).st_mtime, reverse=True)[KEEP_ZIPS:]
-    if zips:
-        sw.delete(zips, f"{MAC_ZIPS}: {len(zips)} old Mac updates")
     fb = flutter_builds(checkout, now - sw.unit_hours * 3600)
     if fb:
         sw.delete(fb, f"mobile/app/.dart_tool/flutter_build: {len(fb)} old configurations")
@@ -702,7 +809,8 @@ def record_name(checkout):
 
 def busy(checkout, main):
     """Whether a build runs or waits in this checkout (the gate's records
-    and slots), or any process has its working folder inside it."""
+    and slots), or any process has its working folder inside it or is one
+    of its programs (a test, the app)."""
     real = os.path.realpath(checkout)
     gate = os.path.join(main, "build", "gate", "run")
     for f in glob.glob(os.path.join(gate, "*.json")) + glob.glob(os.path.join(main, "build", "slots", "*")):
@@ -720,10 +828,24 @@ def busy(checkout, main):
         if os.path.realpath(where) == real and alive(pid):
             return True
     try:
-        out = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=30).stdout
+        places = programs()
     except (OSError, subprocess.TimeoutExpired):
         return True
-    return any(line[1:] == real or line[1:].startswith(real + "/") for line in out.splitlines() if line.startswith("n"))
+    return any(p == real or p.startswith(real + "/") for p in places)
+
+
+def programs():
+    """The working folder and the file of every program that runs."""
+    if os.path.isdir("/proc/self"):  # Linux: this file's tests on GitHub
+        found = []
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            for link in ("cwd", "exe"):
+                with contextlib.suppress(OSError):  # gone, or another user's
+                    found.append(os.readlink(f"/proc/{pid}/{link}"))
+        return found
+    folders = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=30).stdout
+    files = subprocess.run(["/bin/ps", "-axo", "comm="], capture_output=True, text=True, timeout=30).stdout
+    return [line[1:] for line in folders.splitlines() if line.startswith("n")] + [os.path.realpath(c) for c in files.splitlines() if c.startswith("/")]
 
 
 def alive(pid):
@@ -736,15 +858,166 @@ def alive(pid):
         return True
 
 
+def finished(checkout, main):
+    """Whether this worktree's work is done: it has made commits, main has
+    them all, and nothing in it is uncommitted."""
+    try:
+        with open(os.path.join(git_dir(checkout) or "", "logs", "HEAD")) as f:
+            made = any("\tcommit" in line for line in f)
+        return (made and git(main, "rev-list", "-1", git(checkout, "rev-parse", "HEAD"), "^HEAD") == ""
+                # Without writing the index: that would count as activity.
+                and git(checkout, "--no-optional-locks", "status", "--porcelain") == "")
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def kept(checkout):
+    """Whether someone keeps this worktree for later (`git worktree lock`):
+    then nothing of it goes, however long it's idle."""
+    return os.path.exists(os.path.join(git_dir(checkout) or "", "locked"))
+
+
 def sweep_idle(sw, main, checkout, now, idle_hours):
-    """Rule 4: an idle worktree's caches, but for target-signal and
-    target-ffi (rules 1 to 3 only) and Flutter's package list."""
-    if os.path.realpath(checkout) == os.path.realpath(main):
+    """Rule 4: an idle worktree's caches, and a finished one's."""
+    if os.path.realpath(checkout) == os.path.realpath(main) or kept(checkout):
         return
     idle = now - last_activity(checkout, main)
-    if idle < idle_hours * 3600 or busy(checkout, main):
+    if idle >= idle_hours * 3600:
+        take_caches(sw, main, checkout, f"idle for {idle / 3600:.0f} hours")
+    elif idle >= FINISHED_HOURS * 3600 and warm(checkout) and finished(checkout, main):
+        take_caches(sw, main, checkout, "all of it is in main")
+
+
+def warm(checkout):
+    """Whether it holds caches that rule 4 would take."""
+    return any(os.path.isdir(os.path.join(checkout, rel)) for rel in CARGO if rel not in KEEP)
+
+
+def held_by(checkout):
+    """(own bytes, {clone family: bytes}) of a checkout's caches."""
+    families = {}
+    return sum(sizes(os.path.join(checkout, c), families)[0] for c in CACHES if os.path.isdir(os.path.join(checkout, c))), families
+
+
+def together(parts):
+    """What several checkouts' caches (held_by) take on the disk: a block
+    they share is there once, and isn't freed until the last lets go."""
+    shared = {}
+    for _own, families in parts:
+        for f, n in families.items():
+            shared[f] = max(shared.get(f, 0), n)
+    return sum(own for own, _f in parts) + sum(shared.values())
+
+
+def whole_disk_on(main):
+    """Whether this copy of the script may sweep by rule 5 for real: main's
+    own, not one still being worked on in a worktree (or with
+    SG_WHOLE_DISK=1)."""
+    here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    return here == os.path.realpath(main) or os.environ.get("SG_WHOLE_DISK") == "1"
+
+
+def whole_disk(main, dry_run=False, quiet=False, if_due=False):
+    """All rules, over all checkouts. turn.py asks for it after each build;
+    `if_due`: hourly, and every ten minutes while less than ROOM_GB is free.
+    No build in a worktree does this, only ever its own."""
+    if not dry_run and not whole_disk_on(main):
+        print("the whole disk is swept by main's disk.py only (--dry-run works here; SG_WHOLE_DISK=1 does it all the same)")
         return
-    sw.say(f"  {name_of(checkout, main)}: idle for {idle / 3600:.0f} hours, so its caches go")
+    short = shutil.disk_usage(main).free < ROOM_GB * 1e9
+    if if_due and not once_in(600 if short else 3600, main, "whole-disk"):
+        return
+    sweep(main, None, IDLE_HOURS, dry_run, quiet, why="the sweep of the whole disk")
+    hold_to(main, CACHES_GB * 1e9, ROOM_GB * 1e9, dry_run, quiet)
+
+
+def hold_to(main, limit, room=0, dry_run=False, quiet=True):
+    """Rule 5: all checkouts' caches within `limit` bytes, and within what
+    leaves `room` free. Returns what they take then."""
+    dry_run = dry_run or not whole_disk_on(main)
+    now = time.time()
+    parts = {c: held_by(c) for c in checkouts(main)}
+    take = together(parts.values())
+    short = room - shutil.disk_usage(main).free
+    limit = min(limit, take - short) if short > 0 else limit
+    sw = Sweep(dry_run, quiet, unit_hours=HOLD_HOURS, main=main, why=f"all caches together were over {gb(max(limit, 0))}")
+    sw.say(f"all caches together: {gb(take)}, of {gb(max(limit, 0))} they may take"
+           + (f" (so that {gb(room)} are free)" if short > 0 else ""))
+    idle = {c: now - last_activity(c, main) for c in worktrees(main) if os.path.isdir(c)}
+    less = lambda c: sweep_checkout(sw, c, now)
+    steps = [(c, less) for c in sorted(parts, key=lambda c: -parts[c][0]) if not kept(c)]
+    steps += [(c, lambda c: take_caches(sw, main, c, f"idle longest, for {idle[c] / 3600:.0f} hours"))
+              for c in sorted(idle, key=lambda c: -idle[c]) if idle[c] >= HOLD_HOURS * 3600 and warm(c) and not kept(c)]
+    before = take
+    if take > limit and not dry_run and not note(main, f"whole disk: all caches together {gb(take)}, {gb(limit)} allowed"):
+        return take
+    for c, step in steps:
+        if take <= limit:
+            break
+        with contextlib.suppress(FileNotFoundError):  # removed while we looked
+            step(c)
+        sw.tell(name_of(c, main))
+        # (Of a dry run only what goes whole can be told.)
+        parts[c] = held_by(c) if not dry_run else parts[c] if step is less else (0, {})
+        take = together(parts.values())
+    if before > limit and not dry_run:
+        note(main, f"whole disk: {gb(take)} now")
+    if take > limit:
+        sw.say(f"  still {gb(take)}: the rest is in use, main's, or kept")
+    for c in sorted(idle):
+        if parts[c] != (0, {}) and not sw.quiet:
+            why = ("kept (git worktree lock)" if kept(c) else f"built in {max(0, idle[c]) / 60:.0f} minutes ago" if idle[c] < HOLD_HOURS * 3600
+                   else "something runs in it" if busy(c, main) else "its turn didn't come" if warm(c) else "nothing in it to take")
+            sw.say(f"  {name_of(c, main)} stays, {gb(parts[c][0])} of its own: {why}")
+    return take
+
+
+def once_in(seconds, main, *name):
+    """Whether this wasn't done in that time; then it counts as done now."""
+    stamp = os.path.join(main, "build", "gate", *name)
+    os.makedirs(os.path.dirname(stamp), exist_ok=True)
+    with contextlib.suppress(OSError):
+        if time.time() - os.lstat(stamp).st_mtime < seconds:
+            return False
+    with open(stamp, "a"):
+        os.utime(stamp)
+    return True
+
+
+def after_build(main, checkout):
+    """What ./dev does once a build in `checkout` is over, and turn.py for
+    the ones it runs without ./dev, on that checkout alone: the objects of
+    the build before, at once (a second's work), and all of rules 1 to 3 at
+    most every ten minutes, as the edit loop builds often."""
+    if os.path.realpath(checkout) not in map(os.path.realpath, checkouts(main)):
+        return
+    # (Not idle: turn.py's builds leave no other record.)
+    once_in(0, main, "last", record_name(checkout))
+    sw = Sweep(quiet=True, main=main)
+    sw.at = checkout
+    for rel in CARGO:
+        for profile in profile_dirs(os.path.join(checkout, rel)):
+            held = lock(profile)
+            if held is None:
+                continue
+            try:
+                old = [p for _t, _k, u in units(profile) for p in old_objects(u)]
+                sw.delete(old, f"{os.path.relpath(profile, checkout)}: {len(old)} objects of earlier builds")
+            except FileNotFoundError:
+                pass
+            finally:
+                unlock(held)
+    if once_in(600, main, "swept", record_name(checkout)):
+        sweep(main, only=checkout, quiet=True)
+
+
+def take_caches(sw, main, checkout, why):
+    """A worktree's caches, but for target-signal and target-ffi (rules 1 to
+    3 only) and Flutter's package list. Not while something runs in it."""
+    if busy(checkout, main):
+        return
+    sw.at = checkout
+    sw.say(f"  {name_of(checkout, main)}: {why}, so its caches go")
     for rel in CARGO + FLUTTER:
         path = os.path.join(checkout, rel)
         if rel in KEEP or not os.path.isdir(path):
@@ -762,14 +1035,14 @@ def sweep_idle(sw, main, checkout, now, idle_hours):
                     unlock(h)
             sw.say(f"  skipped {rel}: building now")
             continue
-        sw.delete([path], f"{rel} (idle worktree)")
+        sw.delete([path], f"{rel} ({why})")
         for h in locks:
             unlock(h)
 
 
-def sweep_idle_all(main, idle_hours, dry_run=False, quiet=True):
-    """Rule 4 alone, on every worktree (the gate runs it after builds)."""
-    sw = Sweep(dry_run, quiet)
+def sweep_idle_all(main, idle_hours, dry_run=False, quiet=True, why=""):
+    """Rule 4 alone, on every worktree (the gate's, when a build can't fit)."""
+    sw = Sweep(dry_run, quiet, main=main, why=why)
     now = time.time()
     for checkout in worktrees(main):
         try:
@@ -780,12 +1053,11 @@ def sweep_idle_all(main, idle_hours, dry_run=False, quiet=True):
 
 
 def sweep(main, only=None, idle_hours=None, dry_run=False, quiet=False,
-          unit_hours=UNIT_HOURS, profile_days=PROFILE_DAYS):
+          unit_hours=UNIT_HOURS, profile_days=PROFILE_DAYS, why=""):
     """Sweep main and every worktree (or just `only`); returns bytes freed."""
-    sw = Sweep(dry_run, quiet, unit_hours, profile_days)
+    sw = Sweep(dry_run, quiet, unit_hours, profile_days, main, why=why)
     now = time.time()
-    for checkout in ([only] if only else checkouts(main)):
-        sw.lines = []
+    for checkout in ([only] if only else [c for c in checkouts(main) if not kept(c)]):
         # Another agent's `./dev worktree rm` can take files away while we
         # look; whatever went is nothing to sweep, and never a reason to
         # stop a build at its gate.
@@ -795,10 +1067,7 @@ def sweep(main, only=None, idle_hours=None, dry_run=False, quiet=False,
                 sweep_idle(sw, main, checkout, now, idle_hours)
         except FileNotFoundError:
             pass
-        if sw.lines and not quiet:
-            print(f"{name_of(checkout, main)}:")
-            for what, p, a in sw.lines:
-                print(f"  {what}: {gb(p)} own, {gb(a)} with shared")
+        sw.tell(name_of(checkout, main))
     if not quiet:
         verb = "would free" if dry_run else "freed"
         shared = sum(sw.families.values())
@@ -808,6 +1077,11 @@ def sweep(main, only=None, idle_hours=None, dry_run=False, quiet=False,
 
 
 # --- cloning ----------------------------------------------------------------
+
+# APFS clones, which keep each file's time; elsewhere (this file's tests on
+# GitHub's Linux) what its file system can share, with the times.
+COPY = ["/bin/cp", "-c", "-R"] if sys.platform == "darwin" else ["/bin/cp", "--reflink=auto", "-Rp"]
+
 
 def clone(src, dst):
     """Clone a cache folder for a new worktree (APFS clones: no space until
@@ -821,7 +1095,7 @@ def clone(src, dst):
         if src.rstrip("/").endswith("/" + r):
             rel = r
     if rel is None:
-        subprocess.run(["/bin/cp", "-c", "-R", src, dst], check=True)
+        subprocess.run([*COPY, src, dst], check=True)
         return
     now = time.time()
 
@@ -838,7 +1112,7 @@ def clone(src, dst):
             held = lock(sp)
             if held is not None:
                 try:
-                    subprocess.run(["/bin/cp", "-c", "-R", sp, dp], check=True)
+                    subprocess.run([*COPY, sp, dp], check=True)
                 finally:
                     unlock(held)
                 return
@@ -857,7 +1131,7 @@ def clone(src, dst):
                 if depth == 0 and any(os.path.isdir(os.path.join(sp, x, "build")) for x in os.listdir(sp)):
                     copy_tree(sp, dp, 1)
                     continue
-            subprocess.run(["/bin/cp", "-c", "-R", sp, dp], check=True)
+            subprocess.run([*COPY, sp, dp], check=True)
 
     copy_tree(src, dst, 0)
 
@@ -918,15 +1192,18 @@ def adopt_mtimes(dst, sources):
     cargo rebuilds a crate whose sources are newer than its last build, so
     without this a new worktree's first build compiles, and stores again,
     every one of our own crates and test binaries. A file that differs in
-    any of them keeps its new time, and what uses it rebuilds."""
+    any of them keeps its new time, and what uses it rebuilds. A folder gets
+    its time too, when the same names are in it: a build script that watches
+    one (guild-core-base's words/) goes by that."""
     env = {k: v for k, v in os.environ.items() if k not in ("DEVELOPER_DIR", "SDKROOT")}
     listed = subprocess.run(["/usr/bin/git", "-C", dst, "ls-files", "-z"], env=env,
                             capture_output=True, check=True).stdout
-    n = 0
+    n, folders = 0, set()
     for rel in listed.split(b"\0"):
         if not rel:
             continue
         rel = os.fsdecode(rel)
+        folders.add(os.path.dirname(rel))
         p = os.path.join(dst, rel)
         try:
             st = os.lstat(p)
@@ -949,7 +1226,87 @@ def adopt_mtimes(dst, sources):
         if t and t < st.st_mtime_ns:
             os.utime(p, ns=(st.st_atime_ns, t), follow_symlinks=False)
             n += 1
+    for rel in folders - {""}:
+        p = os.path.join(dst, rel)
+        try:
+            if all(sorted(os.listdir(os.path.join(s, rel))) == sorted(os.listdir(p)) for s in sources):
+                t = max(os.stat(os.path.join(s, rel)).st_mtime_ns for s in sources)
+                st = os.stat(p)
+                if t < st.st_mtime_ns:
+                    os.utime(p, ns=(st.st_atime_ns, t))
+        except OSError:
+            continue
     return n
+
+
+def readdress(data, elsewhere, here):
+    """Cargo's record of the files a unit was built from (fingerprint/dep-*),
+    with those in another checkout (`elsewhere`, a pattern) as this one's.
+    A path stands there after its length, in four bytes. None if one doesn't,
+    so that this isn't the record we know."""
+    out, at = [], 0
+    for m in elsewhere.finditer(data):
+        if m.start() < at:
+            return None
+        size = int.from_bytes(data[max(0, m.start() - 4):m.start()], "little")
+        path = data[m.start():m.start() + size]
+        if m.start() < 4 or not len(m[0]) <= size == len(path) or re.search(rb"[\0-\x1f]", path):
+            return None
+        if m[0] == here:
+            continue
+        new = here + path[len(m[0]):]
+        out += [data[at:m.start() - 4], len(new).to_bytes(4, "little"), new]
+        at = m.start() + size
+    return b"".join([*out, data[at:]])
+
+
+def adopt_units(main, dst):
+    """Make a new worktree's cloned cargo units its own. Cargo writes down
+    the files it read outside a crate's own folder (`#[path = "../…"]`,
+    include_bytes! of an asset) with the whole path, so a cloned unit went by
+    the other checkout's file: an edit to this one's went unseen. They get
+    this checkout's path, and what has the other's compiled into it
+    (env!("CARGO_MANIFEST_DIR"): a test that reads its sources) is forgotten,
+    to be built again. Returns how many of each."""
+    dst = os.path.realpath(dst)
+    here = os.fsencode(dst) + b"/"
+    roots = rb"(?:%s|%s/[^/\0-\x1f]+)/" % (re.escape(os.fsencode(os.path.realpath(main))), re.escape(os.fsencode(os.path.dirname(dst))))
+    elsewhere = re.compile(roots)
+    compiled_in = re.compile(rb"^# env-dep:(?!OUT_DIR=)[^=\n]+=(%s)(?!(?:[^/\n]+/)*target[^/\n]*/)" % roots, re.M)
+    moved = forgotten = 0
+    for rel in CARGO:
+        for profile in profile_dirs(os.path.join(dst, rel)):
+            for _, _, unit in units(profile):
+                fingerprint, out = os.path.join(unit, "fingerprint"), os.path.join(unit, "out")
+                deps = [read_quietly(os.path.join(out, f), "rb") for f in names(out) if f.endswith(".d")]
+                forget = any(m[1] != here for d in deps for m in compiled_in.finditer(d))
+                for f in names(fingerprint):
+                    p = os.path.join(fingerprint, f)
+                    if forget or not f.startswith("dep-"):
+                        continue
+                    data = read_quietly(p, "rb")
+                    new = readdress(data, elsewhere, here)
+                    if new is None:
+                        forget = True
+                    elif new != data:
+                        # Its time is when the unit was built, which cargo
+                        # holds the files' against.
+                        st = os.stat(p)
+                        with open(p, "wb") as out_file:
+                            out_file.write(new)
+                        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+                        moved += 1
+                if forget and os.path.isdir(fingerprint):
+                    shutil.rmtree(fingerprint)
+                    forgotten += 1
+    return moved, forgotten
+
+
+def names(folder):
+    try:
+        return os.listdir(folder)
+    except OSError:
+        return []
 
 
 # --- the report -------------------------------------------------------------
@@ -1011,9 +1368,14 @@ def main():
     s.add_argument("--idle-hours", type=float, default=IDLE_HOURS)
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--quiet", action="store_true")
+    s.add_argument("--whole-disk", action="store_true")
+    s.add_argument("--if-due", action="store_true")
     st = sub.add_parser("sweep-target")
     st.add_argument("target")
     st.add_argument("--cap-gb", type=float, required=True)
+    ab = sub.add_parser("after-build")
+    ab.add_argument("checkout")
+    ab.add_argument("--main")
     m = sub.add_parser("measure")
     m.add_argument("checkout")
     c = sub.add_parser("clone")
@@ -1035,6 +1397,7 @@ def main():
         clone(a.src, a.dst)
     elif a.cmd == "mtimes":
         n = adopt_mtimes(a.dst, a.sources)
+        adopt_units(git_common_main(a.dst), a.dst)
         print(f"  {n} unchanged files keep their build times, so cargo reuses what was built from them")
     elif a.cmd == "source":
         print(source(a.rel, a.root, a.main or git_common_main(a.root)))
@@ -1042,6 +1405,10 @@ def main():
         root = a.main or git_common_main(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         if a.cmd == "report":
             report(root)
+        elif a.cmd == "after-build":
+            after_build(root, os.path.realpath(a.checkout))
+        elif a.whole_disk:
+            whole_disk(root, a.dry_run, a.quiet, a.if_due)
         else:
             sweep(root, a.only, a.idle_hours, a.dry_run, a.quiet)
     return 0

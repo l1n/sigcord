@@ -33,6 +33,8 @@ pub const REMOVE_REACTION: Word = word!("Remove", in "a button: takes back the r
 /// In a message's menu, on one with reactions (Discord's words).
 pub const VIEW_REACTIONS: Word = word!("View Reactions", in "an action on a message: who reacted to it, and how");
 pub const REPLY: Word = word!("Reply", in "an action on a message: answers it");
+/// Signal's words.
+pub const REPLY_PRIVATELY: Word = word!("Reply Privately", in "an action on a message in a group: answers only the person who wrote it, in a chat of the two of you");
 pub const CREATE_THREAD: Word = word!("Create Thread", in "an action on a message: a conversation of its own, beside the channel");
 pub const APPS: Word = word!("Apps", in "a row in a menu: what bots can do with this message or person");
 pub const PIN_MESSAGE: Word = word!("Pin Message", in "an action on a message");
@@ -187,6 +189,7 @@ pub struct Words {
     pub remove_reaction: Word,
     pub view_reactions: Word,
     pub reply: Word,
+    pub reply_privately: Word,
     pub create_thread: Word,
     pub apps: Word,
     pub pin_message: Word,
@@ -232,6 +235,7 @@ pub fn words() -> Words {
         remove_reaction: REMOVE_REACTION,
         view_reactions: VIEW_REACTIONS,
         reply: REPLY,
+        reply_privately: REPLY_PRIVATELY,
         create_thread: CREATE_THREAD,
         apps: APPS,
         pin_message: PIN_MESSAGE,

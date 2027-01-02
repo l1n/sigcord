@@ -121,7 +121,7 @@ pub fn read(of: Language, source: &str) -> Found {
                 // `"x" =>`, `"x" | "y"`, `== "x"`, `case "x"`, `import "x"`, `{"x": …}`.
                 let read = after.is_some_and(|a| a.is('|') || a.is('=') && t[i + 1..].iter().filter(|x| x.kind != Kind::Comment).nth(1).is_some_and(|b| b.is('>')))
                     || inside.is_some_and(|o| o.index)
-                    || p.is_some_and(|p| ["case", "import", "export", "part"].iter().any(|k| p.named(k)) || p.is('|'))
+                    || p.is_some_and(|p| ["case", "import", "export", "part"].iter().any(|k| p.named(k)) || p.is('|') && !closure(&t, i))
                     || p.is_some_and(|p| p.is('=')) && q.is_some_and(|q| q.is('=') || q.is('!'))
                     || after.is_some_and(|a| a.is(':')) && of != Language::Kotlin && inside.is_some() && !p.is_some_and(|p| p.is('?'));
                 if !phrase && !read && !inside.is_some_and(|o| o.quiet) {
@@ -133,6 +133,17 @@ pub fn read(of: Language, source: &str) -> Found {
         i += 1;
     }
     found
+}
+
+/// The string at `i` is what a closure gives: `|| "x"`, `|e| "x"`.
+fn closure(t: &[Token], i: usize) -> bool {
+    let back = |i: usize| before(t, i).map(|b| (b, &t[b]));
+    let Some((end, _)) = back(i) else { return false };
+    match back(end) {
+        Some((_, a)) if a.is('|') => true,
+        Some((a, _)) => matches!((back(a), back(a).and_then(|(b, _)| back(b))), (Some((_, bar)), Some((_, x))) if bar.is('|') && (x.is('(') || x.is(',') || x.is('=') || x.named("move"))),
+        None => false,
+    }
 }
 
 /// The token before, comments aside.
@@ -288,8 +299,9 @@ mod tests {
             #[cfg(not(test))] fn k() { f("In The App") }
             #[test] fn l() { f("In Another") }
             fn m() { f("After It") }
+            fn n() { a.unwrap_or_else(|| "From Nothing".into()); b.map_err(|e| "From One".into()); matches!(s, A | "Not That") }
         "##;
-        assert_eq!(bare(s), ["Hello there", "But this", "people see it", "Comes Too", "In The App", "After It"]);
+        assert_eq!(bare(s), ["Hello there", "But this", "people see it", "Comes Too", "In The App", "After It", "From Nothing", "From One"]);
         assert!(bare(&format!("//! A tool.\n//!\n//! Not translated: for us.\n{s}")).is_empty());
     }
 

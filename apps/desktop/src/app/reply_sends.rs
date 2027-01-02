@@ -11,7 +11,7 @@ impl GuildApp {
     pub(super) fn replying_at(&self, at: Stage) -> Option<MessageRef> {
         match at {
             Stage::Channel => self.reply.as_ref().map(|r| r.target.clone()),
-            Stage::Thread => self.thread.as_ref()?.reply.as_ref().map(|r| r.0.clone()),
+            Stage::Thread => self.thread.as_ref()?.reply.as_ref().map(|r| r.target.clone()),
         }
     }
 

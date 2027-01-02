@@ -99,13 +99,13 @@ impl GuildApp {
         .detach();
     }
 
-    /// Over the chat's box while replying to `who`: that, with `text`, what
-    /// they said; or, with view-once on, that it goes without the reply.
-    pub(super) fn reply_line(&self, who: &str, text: &str) -> String {
+    /// Over the chat's box while replying with `r`: to whom and what; or,
+    /// with view-once on, that it goes without the reply.
+    pub(super) fn reply_line(&self, r: &Reply) -> guild_core::lang::Line {
         if self.view_once && guild_core::staging::view_once_ok(&staged_files(&self.pending_files), guild_core::paste::Composer::Chat) {
-            return attach_menu::no_reply(Alone::ViewOnce, who);
+            return guild_core::lang::Line::marked(&attach_menu::no_reply(Alone::ViewOnce, &r.author_name));
         }
-        composer::replying_to(who, &text.chars().take(80).collect::<String>())
+        r.line()
     }
 
     /// The same of a poll, in its dialog.

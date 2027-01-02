@@ -76,7 +76,7 @@ impl MapScreen {
         }
         let chat = match self.client.open_dm(&who) {
             Ok(g) => g,
-            Err(e) => return self.say(e.to_string()),
+            Err(e) => return self.say(e.user_text(guild_core::ids::now_ms())),
         };
         self.message.update(cx, |i, cx| i.set_value("", window, cx));
         let (c, said) = (self.client.clone(), look::messaged(&self.client.display_name(&who)));
@@ -254,7 +254,7 @@ impl MapScreen {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("play", px(12.)).text_color(t::text_strong()))
-            .says("Play")
+            .says(P.play.text())
             .on_click(cx.listener(move |s, _, _, cx| {
                 let story = s.client.map_story(Some(&who));
                 s.play(story, None, cx);

@@ -74,9 +74,17 @@ fn opt_snowflake<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Erro
     Ok(Option::<W>::deserialize(d)?.map(|w| w.0))
 }
 
+/// Discord's ids have the time since then.
+const EPOCH_MS: u64 = 1_420_070_400_000;
+
 /// When a Discord id was made (ms since 1970).
 pub fn snowflake_ms(id: u64) -> u64 {
-    (id >> 22) + 1_420_070_400_000
+    (id >> 22) + EPOCH_MS
+}
+
+/// The first id of that time.
+pub fn snowflake_at(ms: u64) -> u64 {
+    ms.saturating_sub(EPOCH_MS) << 22
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -162,6 +170,51 @@ pub struct Roles {
     /// Make those again that were deleted on sigcord (an admin asked).
     #[serde(default)]
     pub remake: bool,
+    /// The linked people Fletcher looked up. None: one that doesn't link.
+    #[serde(default)]
+    pub people: Option<Vec<PersonIn>>,
+}
+
+/// Somebody linked, on Discord.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct PersonIn {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    /// In the guild; someone who left has none of its roles.
+    pub here: bool,
+    #[serde(default)]
+    pub roles: Vec<Snowflake>,
+    /// Of the channels that aren't for everyone, those they read, by a role
+    /// or by themselves.
+    #[serde(default)]
+    pub reads: Vec<Snowflake>,
+}
+
+/// `link`: somebody on Discord wants a code (links.rs). No `Debug`, as of
+/// the next two: who's linked stays out of the log.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Link {
+    #[serde(deserialize_with = "snowflake")]
+    pub guild: u64,
+    pub guild_name: String,
+    #[serde(deserialize_with = "snowflake")]
+    pub user: u64,
+    /// The account's own name, which nobody else has.
+    pub user_name: String,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Unlink {
+    #[serde(deserialize_with = "snowflake")]
+    pub guild: u64,
+    #[serde(deserialize_with = "snowflake")]
+    pub user: u64,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Links {
+    #[serde(deserialize_with = "snowflake")]
+    pub guild: u64,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize)]
@@ -320,8 +373,24 @@ pub struct Post {
     /// Not with files: Signal's Android app would hide them.
     #[serde(default)]
     pub card: Option<CardIn>,
+    /// Its stickers. In `content` each is a line in words as well
+    /// (`guild_core::bridge::sticker_words`), for those we can't send.
+    #[serde(default)]
+    pub stickers: Vec<StickerRef>,
     #[serde(default)]
     pub private: Option<bool>,
+}
+
+/// A sticker on a post: any of Discord's.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct StickerRef {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    pub name: String,
+    /// Another guild's picture, a file as a post's are: it goes with the post
+    /// if it isn't a sticker here.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// `edit`: its text, and its card, are now this.
@@ -345,6 +414,9 @@ pub struct Edit {
     /// takes none.
     #[serde(default)]
     pub in_words: Option<String>,
+    /// As in a [`Post`].
+    #[serde(default)]
+    pub stickers: Vec<StickerRef>,
     #[serde(default)]
     pub private: Option<bool>,
 }
@@ -362,6 +434,10 @@ pub struct Target {
     pub user: u64,
     #[serde(default)]
     pub remove: bool,
+    /// `react`: the real emoji to take for a custom one that has no picture
+    /// here. An older Fletcher asks again with that by itself.
+    #[serde(default)]
+    pub near: Option<String>,
 }
 
 /// `persona`: the picture for an author (a local file, ≤ 1 MB).
@@ -487,6 +563,26 @@ pub struct EmojiSync {
     pub emoji: Option<Vec<EmojiIn>>,
     #[serde(default)]
     pub stickers: Option<Vec<StickerIn>>,
+    /// And other guilds' that came up in its messages, all that are wanted,
+    /// the last used first; by itself, without the other two.
+    #[serde(default)]
+    pub guests: Option<Vec<GuestIn>>,
+}
+
+/// An emoji or a sticker of another guild (`emoji_sync`).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct GuestIn {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub sticker: bool,
+    #[serde(default)]
+    pub animated: bool,
+    #[serde(default)]
+    pub fallback: Option<String>,
+    #[serde(flatten)]
+    pub picture: Picture,
 }
 
 /// A file from Signal, written for Fletcher to upload (and then delete).

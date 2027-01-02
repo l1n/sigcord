@@ -112,8 +112,7 @@ def phone_step(w, state):
             shell(f"pm clear {pkg}")
             shell(f"pm grant {pkg} android.permission.POST_NOTIFICATIONS")
             activity = shell(f"cmd package resolve-activity --brief {pkg}").split()[-1]
-            extra = "" if screen == "chat" else f" --es sg_open {screen}"
-            shell(f"am start -W -n {activity}{extra}")
+            ui("start", "-n", activity, *([] if screen == "chat" else ["--es", "sg_open", screen]))
             ui("wait", "Just look around", "120")
             ui("tap", "Just look around")
         case ["wait-for", label]:

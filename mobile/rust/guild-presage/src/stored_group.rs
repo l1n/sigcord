@@ -1,15 +1,15 @@
-//! Announcement-only from presage's stored group (DESIGN.md,
-//! Announcement-only groups).
+//! Announcement-only, and whether an admin ended it, from presage's stored
+//! group (DESIGN.md, Announcement-only groups; docs/design/ended-groups.md).
 //!
-//! Our presage keeps the flag with the rest of the group
+//! Our presage keeps both flags with the rest of the group
 //! (third_party/presage/SIGCORD-PATCH.md): it fetches the whole group
 //! whenever a message names a newer revision, before we see the message,
-//! and our own changes save the group they fetch (admin.rs). So the flag is
+//! and our own changes save the group they fetch (admin.rs). So they're
 //! right as soon as presage's copy is, and on start.
 //!
-//! A group stored before the patch reads it back as unknown. Each such
+//! A group stored before the patch reads them back as unknown. Each such
 //! group is fetched once a run and saved, so from then on presage's copy
-//! has it; until then it shows as not announcement-only, as before.
+//! has them; until then it shows as neither, as before.
 
 use crate::{admin, emit_group, Mgr, State};
 use guild_core::backend::BackendEvent;
@@ -27,10 +27,10 @@ use tokio::sync::mpsc;
 #[derive(Default)]
 pub(crate) struct Tried(RefCell<HashSet<[u8; 32]>>);
 
-/// Whether presage's copy lacks the flag and we can fetch it: only full
+/// Whether presage's copy lacks a flag and we can fetch it: only full
 /// members can (the server refuses someone only invited).
 pub(crate) fn lacks_flag(g: &Group, me: &LAci) -> bool {
-    g.announcements_only.is_none() && g.is_member(me)
+    (g.announcements_only.is_none() || g.terminated.is_none()) && g.is_member(me)
 }
 
 /// Fetch `mk`'s group in the background (once this run), save it, and tell
@@ -47,7 +47,7 @@ pub(crate) fn fill(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, st: &Rc<St
                     emit_group(&m, &ev, &st, mk).await;
                 }
             }
-            Err(e) => tracing::info!("couldn't read a group's announcement-only flag: {e}"),
+            Err(e) => tracing::info!("couldn't read a stored group's flags: {e}"),
         }
     });
 }
@@ -69,7 +69,7 @@ pub(crate) async fn save_unless_older<S: ContentsStore>(store: &S, mk: [u8; 32],
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::mapping::group_info;
     use presage::libsignal_service::groups_v2::{AccessControl, AccessRequired, Member, Role};
@@ -89,7 +89,7 @@ mod tests {
     }
 
     /// A group as the group server gives it (decrypted), at `version`.
-    fn fetched(version: u32, announce: bool) -> Fetched {
+    pub(crate) fn fetched(version: u32, announce: bool) -> Fetched {
         Fetched {
             title: "Notices".into(),
             avatar: String::new(),
@@ -170,6 +170,15 @@ mod tests {
         // The same revision, or newer, is saved.
         assert!(save_unless_older(&s, mk, fetched(8, true)).await);
         assert_eq!(s.group(mk).await.unwrap().unwrap().announcements_only, Some(true));
+        // Stored by the version that knew of announcement-only alone.
+        let mut before: Group = fetched(8, true).into();
+        before.terminated = None;
+        s.save_group(mk, before).await.unwrap();
+        let g = s.group(mk).await.unwrap().unwrap();
+        assert!(lacks_flag(&g, &me()) && !group_info(&mk, &g).ended);
+        assert!(save_unless_older(&s, mk, Fetched { terminated: true, ..fetched(8, true) }).await);
+        let g = s.group(mk).await.unwrap().unwrap();
+        assert!(!lacks_flag(&g, &me()) && group_info(&mk, &g).ended);
     }
 
     /// The flag rides in the access control column's JSON (no migration),

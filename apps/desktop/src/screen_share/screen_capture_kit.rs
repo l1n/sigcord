@@ -37,6 +37,7 @@ impl System for Kit {
 
     fn ask(&self, chosen: Chosen) -> Box<dyn Send> {
         let Some(main) = MainThreadMarker::new() else {
+            // Not translated: for us.
             chosen(Err(ScreenTrouble::Failed("macOS asks only from the main thread.".into())));
             return Box::new(());
         };
@@ -69,9 +70,10 @@ impl System for Kit {
                 (Some(c), None) => {
                     // SAFETY: a property that only reads.
                     let there: Vec<Shareable> = unsafe { c.displays() }.iter().enumerate().map(|(i, d)| screen(i, d, &names)).collect();
-                    if there.is_empty() { Err(ScreenTrouble::Failed("there's no screen to share.".into())) } else { Ok(there) }
+                    if there.is_empty() { Err(ScreenTrouble::Failed(guild_core::capture::NO_SCREEN.text().into())) } else { Ok(there) }
                 }
                 (_, Some(e)) => Err(ScreenTrouble::Failed(e.localizedDescription().to_string())),
+                // Not translated: a cause for us.
                 (None, None) => Err(ScreenTrouble::Failed("macOS gave no answer.".into())),
             })
         });
@@ -95,7 +97,7 @@ fn screen(i: usize, display: Retained<SCDisplay>, names: &[(u32, String)]) -> Sh
     let (w, h) = (CGDisplayMode::pixel_width(mode.as_deref()) as u32, CGDisplayMode::pixel_height(mode.as_deref()) as u32);
     // SAFETY: a new filter, of a display that was listed.
     let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &NSArray::new()) };
-    let name = names.iter().find(|n| n.0 == id).map_or_else(|| format!("Screen {}", i + 1), |n| n.1.clone());
+    let name = names.iter().find(|n| n.0 == id).map_or_else(|| guild_core::capture::numbered(i + 1), |n| n.1.clone());
     Shareable {
         choice: ShareChoice::screen(name, w, h, names.first().is_some_and(|n| n.0 == id)),
         source: Arc::new(Picked { filter, size: (w, h), window: false }),
@@ -258,6 +260,7 @@ impl Taker {
 
 fn words(e: Option<&NSError>) -> String {
     // macOS has been seen to give none.
+    // Not translated: a cause for us.
     e.map_or_else(|| "macOS didn't say why.".into(), |e| e.localizedDescription().to_string())
 }
 

@@ -69,7 +69,7 @@ fn default_dir() -> Option<PathBuf> {
 }
 
 /// signal-cli's folder: `config`, or its default.
-pub(super) fn folder(config: Option<&Path>) -> io::Result<PathBuf> {
+pub(crate) fn folder(config: Option<&Path>) -> io::Result<PathBuf> {
     config.map(Path::to_path_buf).or_else(default_dir).ok_or_else(|| io::Error::other("signal-cli's folder isn't known"))
 }
 
@@ -79,6 +79,13 @@ async fn accounts(config: Option<&Path>) -> io::Result<(Vec<Entry>, PathBuf)> {
     let dir = folder(config)?.join("data");
     let all: Accounts = json(dir.join("accounts.json")).await?;
     Ok((all.accounts.into_iter().filter(Entry::real).collect(), dir))
+}
+
+/// How many accounts the signal-cli folder `config` has, those on Signal's
+/// servers for testing too.
+pub(crate) async fn accounts_in(config: Option<&Path>) -> io::Result<usize> {
+    let all: Accounts = json(folder(config)?.join("data/accounts.json")).await?;
+    Ok(all.accounts.len())
 }
 
 fn no_account() -> io::Error {

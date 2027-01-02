@@ -7,7 +7,9 @@
 use crate::Session;
 use guild_core::at_rest::words::{self, Do, Os};
 use guild_core::at_rest::KeyStore;
-use serde_json::{json, Value};
+#[cfg(feature = "presage")]
+use serde_json::json;
+use serde_json::Value;
 use std::ffi::{c_char, CStr};
 use std::path::Path;
 use std::sync::{mpsc, Arc};
@@ -133,7 +135,7 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
             // Encrypting under way: show that. Else it's only slow.
             Err(mpsc::RecvTimeoutError::Timeout) if s.opening.lock().unwrap().is_some() => return Ok(()),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!(crate::refusal::no(guild_core::word!("opening the account's files failed; the debug log says why"))),
+            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!(crate::refusal::no(guild_core::word!("Opening the account's files failed; the debug log says why."))),
         }
     }
 }

@@ -35,5 +35,5 @@ pub fn after<T>(what: &str, answer: Result<Result<T, ClientError>, tokio::task::
 
 /// What didn't happen, and why, when it's known at once.
 pub fn because(what: &str, e: &ClientError) -> String {
-    lang::ended(&lang::because(what, &e.user_text(crate::local_time::now_ms())))
+    lang::ended(&lang::because(what, &lang::after_colon(&e.user_text(crate::local_time::now_ms()))))
 }

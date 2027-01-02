@@ -110,7 +110,7 @@ pub(super) fn text_card(t: &TextStory, layout: Option<&TextLayout>, w: f32, h: f
 }
 
 /// A word in the middle of the card while its picture can't be shown.
-pub(super) fn note(text: &'static str, icon: &'static str) -> AnyElement {
+pub(super) fn note(text: impl Into<SharedString>, icon: &'static str) -> AnyElement {
     div()
         .size_full()
         .flex()
@@ -120,6 +120,6 @@ pub(super) fn note(text: &'static str, icon: &'static str) -> AnyElement {
         .gap_2()
         .text_color(rgba(0xffffffb3))
         .child(tw::icon(icon, px(28.)).text_color(rgba(0xffffffb3)))
-        .child(text)
+        .child(text.into())
         .into_any_element()
 }

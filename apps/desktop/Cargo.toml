@@ -1,7 +1,8 @@
 [workspace]
 resolver = "2"
 # Calls (RingRTC) build and test here, with the desktop's toolchain setup.
-members = [".", "../../crates/guild-calls", "../../crates/guild-map", "../../crates/guild-keystore"]
+members = ["repo/crates/guild-calls", "repo/crates/guild-map", "repo/crates/guild-keystore"]
+exclude = ["repo"]
 
 [package]
 name = "guild-desktop"
@@ -14,20 +15,20 @@ default-run = "guild-desktop"
 
 [dependencies]
 # `cutout`: Remove background's model, run in core (app/sticker_maker.rs).
-guild-core = { path = "../../crates/guild-core", features = ["cutout"] }
+guild-core = { path = "repo/crates/guild-core", features = ["cutout"] }
 # The friend map's tiles (OpenFreeMap vector tiles into draw lists).
-guild-map = { path = "../../crates/guild-map" }
-guild-video-reactions = { path = "../../crates/guild-video-reactions" }
+guild-map = { path = "repo/crates/guild-map" }
+guild-video-reactions = { path = "repo/crates/guild-video-reactions" }
 # The debug log people can share (src/app/debug_log.rs).
-guild-log = { path = "../../crates/guild-log" }
+guild-log = { path = "repo/crates/guild-log" }
 # Where the key to encrypted files is kept (guild_core::at_rest).
-guild-keystore = { path = "../../crates/guild-keystore", optional = true }
+guild-keystore = { path = "repo/crates/guild-keystore", optional = true }
 # Calls (RingRTC and Signal's prebuilt WebRTC), only with real Signal.
-guild-calls = { path = "../../crates/guild-calls", optional = true }
+guild-calls = { path = "repo/crates/guild-calls", optional = true }
 # Real Signal, linked in-process (libsignal). Off in the dev loop: it adds
 # minutes of C/C++ to a cold build. `./dev signal` builds with it into its
 # own target dir so the demo build's cache is never invalidated.
-guild-presage = { path = "../../mobile/rust/guild-presage", optional = true }
+guild-presage = { path = "repo/mobile/rust/guild-presage", optional = true }
 qrcode = { version = "0.14", default-features = false }
 # Its defaults but web-threads, which needs nightly Rust and a server that
 # sends isolation headers (docs/design/web.md); it only touches wasm builds.
@@ -103,7 +104,7 @@ gpui-pre-macos = { version = "=0.3.16", optional = true }
 
 # In a browser: no processes, and the page's event loop for tokio.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-guild-signalcli = { path = "../../crates/guild-signalcli" }
+guild-signalcli = { path = "repo/crates/guild-signalcli" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 # gpui-kit's icons go in the binary in a debug build too, as in a release:
 # else it reads them from this Mac's ~/.cargo, and the Mac app we hand out,
@@ -111,8 +112,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 rust-embed = { version = "8.7.2", features = ["debug-embed"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-std = { path = "../../crates/web-std" }
-web-tokio = { path = "../../crates/web-tokio" }
+web-std = { path = "repo/crates/web-std" }
+web-tokio = { path = "repo/crates/web-tokio" }
 # The page: its audio element and blobs (src/sound/web.rs), the way in
 # (src/web.rs). All MIT or Apache-2.0, and all in GPUI's web platform.
 wasm-bindgen = "0.2"
@@ -209,7 +210,7 @@ cpal = "0.18"
 zune-jpeg = "0.5"
 # Their video player is core's (src/player/soft.rs): H.264 and HEVC in Rust.
 # cpal plays the sound (src/sound/stream.rs).
-guild-core = { path = "../../crates/guild-core", features = ["cutout", "video"] }
+guild-core = { path = "repo/crates/guild-core", features = ["cutout", "video"] }
 
 # Tests that drive the app in a headless window (GPUI's test platform, with
 # its own clipboard): the same GPUI, with its test support.
@@ -265,35 +266,35 @@ debug = false
 [patch.crates-io]
 # Vendored with a small patch (nothing is cleaned up at exit): see
 # third_party/libsqlite3-sys/SIGCORD-PATCH.md.
-libsqlite3-sys = { path = "../../third_party/libsqlite3-sys" }
+libsqlite3-sys = { path = "repo/third_party/libsqlite3-sys" }
 # Our gpui-pre-windows, vendored with a small patch so it finds fonts under
 # Wine: see third_party/gpui-pre-windows/SIGCORD-PATCH.md. Same version.
-gpui-pre-windows = { path = "../../third_party/gpui-pre-windows" }
+gpui-pre-windows = { path = "repo/third_party/gpui-pre-windows" }
 # Our gpui-pre-linux, vendored with a small patch so files copied in a file
 # manager paste as files: see third_party/gpui-pre-linux/SIGCORD-PATCH.md.
-gpui-pre-linux = { path = "../../third_party/gpui-pre-linux" }
+gpui-pre-linux = { path = "repo/third_party/gpui-pre-linux" }
 # Our gpui-pre, vendored with a small patch for the app's zoom (window.rs and
 # window/zoom.rs): see third_party/gpui-pre/SIGCORD-PATCH.md. Same version.
-gpui-pre = { path = "../../third_party/gpui-pre" }
+gpui-pre = { path = "repo/third_party/gpui-pre" }
 # Our gpui-component, vendored with two small changes for the zoom: where a
 # text field's right-click menu opens, and scrolling in a low dialog: see
 # third_party/gpui-component/SIGCORD-PATCH.md. The version gpui-kit pins.
-gpui-component = { path = "../../third_party/gpui-component" }
+gpui-component = { path = "repo/third_party/gpui-component" }
 
 # Our RingRTC, vendored with a small patch (Deafen): see
 # third_party/ringrtc/SIGCORD-PATCH.md. Same version as guild-calls asks for.
 [patch."https://github.com/signalapp/ringrtc"]
-ringrtc = { path = "../../third_party/ringrtc/src/rust" }
+ringrtc = { path = "repo/third_party/ringrtc/src/rust" }
 
 # Same as mobile/rust: our presage (third_party/presage/SIGCORD-PATCH.md).
 [patch."https://github.com/whisperfish/presage"]
-presage = { path = "../../third_party/presage/presage" }
-presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite" }
+presage = { path = "repo/third_party/presage/presage" }
+presage-store-sqlite = { path = "repo/third_party/presage/presage-store-sqlite" }
 
 # And the libsignal-service under it, so no message is lost to a session set
 # aside: see third_party/presage/libsignal-service/SIGCORD-PATCH.md.
 [patch."https://github.com/whisperfish/libsignal-service-rs"]
-libsignal-service = { path = "../../third_party/presage/libsignal-service" }
+libsignal-service = { path = "repo/third_party/presage/libsignal-service" }
 
 # The friend map turns its ground pixel by pixel (its spin.rs): half a
 # second a frame unoptimised.

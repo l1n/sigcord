@@ -47,7 +47,7 @@ fn handle(s: &Arc<Session>, r: SwitchReq) -> anyhow::Result<Value> {
             Value::Null
         }
         SwitchReq::QuickSwitch { query, open, limit } => {
-            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
+            anyhow::ensure!(query.len() <= 200, no(word!("Search for something shorter.")));
             let open: Vec<&str> = open.iter().map(String::as_str).collect();
             serde_json::to_value(c.quick_switch(&query, &open, limit.unwrap_or(switcher::SHOWN).clamp(1, 100)))?
         }

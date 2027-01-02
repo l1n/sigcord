@@ -159,8 +159,12 @@ untried.
 
 Both build on the Linux build server, not the Mac. `./dev` sends the
 working tree (a git archive, so ignored files stay home) and builds at
-nice 10, waiting while the server is busy and stopping if its memory runs
-low, because other services live there. The server's Rust is our own
+nice 10 with at most six jobs, waiting while the server is busy, because
+other services live there. Each build, test and demo runs in a systemd scope
+that may take 10 GB of memory (`niced`): one without a limit left the server
+2.8 of its 31 GB. Temporary files go to `~/.cache/sigcord/tmp`, emptied at
+each start, since `/tmp` there is memory too; only the X server's, Wine's and
+D-Bus' sockets stay in `/tmp`, whose places aren't ours to choose. The server's Rust is our own
 rustup under `~/sigcord`, pinned to `rust-toolchain.toml`, never the
 system's.
 

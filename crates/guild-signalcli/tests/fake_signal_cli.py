@@ -1,4 +1,9 @@
-"""A stand-in for `signal-cli jsonRpc` speaking the same JSON shapes (0.14.2).
+"""A stand-in for `signal-cli jsonRpc` speaking the same JSON shapes (0.14.11).
+
+signal_cli_shapes.json has them, from its source: a call may have only what
+the command of that name takes, and what we tell or answer only what
+signal-cli's records have, with all that it always writes. A test that plays
+an envelope need only say what it's about.
 
 Only what guild-signalcli uses. Messages that start with "echo:" make a fake
 "Bob" answer in the same group, so tests can see incoming envelopes. Ones
@@ -25,7 +30,7 @@ UPDATE envelope that brings (none if quiet: added while we were away);
 fakeReceive {envelopes, files} delivers envelopes, with files (base64 by
 attachment id) for getAttachment; fakeSent answers every group send so far
 as {"to", "message", "at", and if any "files" (base64), "names", "card",
-"quote", "voice", "edit"}, and fakeDeleted when those deleted were sent; fakeFail
+"quote", "voice", "edit", "sticker"}, and fakeDeleted when those deleted were sent; fakeFail
 {method, n, error, files} makes the next n calls of a method fail (only those
 with files), as signal-cli answers when it can't; fakeRoom {files, each}
 has Signal take so many uploads now and one more each `each` seconds, and
@@ -33,9 +38,15 @@ refuse others as signal-cli says it ({"files": null}: no limit, as at first;
 FAKE_SIGNAL_ROOM=files,each: that from the start).
 FAKE_SIGNAL_SLOW=words: a group send with these, or with a file of such a
 name, is answered 1.5 s after it has gone.
-FAKE_SIGNAL_KEEP=file: the groups are kept there, for the next of us.
+FAKE_SIGNAL_KEEP=file: the groups and sticker packs are kept there, for the
+next of us. fakeActed answers every sendReaction, remoteDelete, updateGroup
+and addStickerPack so far, as {"method", ...its parameters}.
+
+With `--config DIR`, what we receive is kept in DIR/attachments under its
+id, for good, as signal-cli does, and getAttachment has only what's there.
+fakeArgs answers the arguments we were started with.
 """
-import base64, json, os, sys, time, uuid
+import base64, json, os, re, sys, time, uuid
 
 ME_NUM = "+15550000001"
 ME = "00000000-0000-4000-8000-000000000001"
@@ -45,8 +56,10 @@ CAROL = "00000000-0000-4000-8000-00000000000c"
 groups = {}
 packs = {}
 files = {}
+FOLDER = os.path.join(sys.argv[sys.argv.index("--config") + 1], "attachments") if "--config" in sys.argv else None
 sent = []
 deleted = []
+acted = []
 clock = [int(time.time() * 1000)]
 conflicts = {"n": 0, "member": None}
 counts = {}
@@ -57,6 +70,25 @@ if os.environ.get("FAKE_SIGNAL_ROOM"):
 if os.environ.get("FAKE_SIGNAL_GROUP"):
     _g = os.environ["FAKE_SIGNAL_GROUP"]
     groups[_g] = {"id": _g, "name": "sigcord updates", "description": "", "members": {ME, CAROL}, "admins": {ME}, "announce": True}
+
+
+def received(name, data):
+    """A file that came with a message, which is there before we say so."""
+    if FOLDER is None:
+        files[name] = data
+        return
+    os.makedirs(FOLDER, mode=0o700, exist_ok=True)
+    part = os.path.join(FOLDER, name + ".1234.tmp")
+    with open(part, "wb") as f:
+        f.write(data)
+    os.replace(part, os.path.join(FOLDER, name))
+
+
+def reached(p):
+    """Who got a message: a group's other members, each by themselves."""
+    gid = as_list(p, "groupId")
+    who = sorted(groups[gid[0]]["members"] - {ME}) if gid and gid[0] in groups else as_list(p, "recipient")
+    return [{"recipientAddress": {"uuid": w, "number": None, "username": None}, "type": "SUCCESS", **({"groupId": gid[0]} if gid else {})} for w in who]
 
 
 def record(to, message, **more):
@@ -127,15 +159,17 @@ def keep():
     path = os.environ.get("FAKE_SIGNAL_KEEP")
     if path:
         with open(path, "w") as f:
-            json.dump(groups, f, default=sorted)
+            json.dump({"groups": groups, "packs": {k: [base64.b64encode(s).decode() for s in v] for k, v in packs.items()}}, f, default=sorted)
 
 
 def kept():
     path = os.environ.get("FAKE_SIGNAL_KEEP")
     if path and os.path.exists(path):
         with open(path) as f:
-            for gid, g in json.load(f).items():
-                groups[gid] = {k: set(v) if isinstance(v, list) else v for k, v in g.items()}
+            had = json.load(f)
+        for gid, g in had["groups"].items():
+            groups[gid] = {k: set(v) if isinstance(v, list) else v for k, v in g.items()}
+        packs.update({k: [base64.b64decode(s) for s in v] for k, v in had["packs"].items()})
 
 
 def handle(method, p):
@@ -156,23 +190,28 @@ def handle(method, p):
         raise IOError(fails[method][1])
     if method == "fakeSent":
         return sent
+    if method == "fakeActed":
+        return acted
+    if method in ("sendReaction", "remoteDelete", "updateGroup", "addStickerPack"):
+        acted.append({"method": method, **p})
+    if method == "fakeArgs":
+        return sys.argv[1:]
     if method == "fakeGroup":
         gid, by = p["id"], p["by"]
         groups[gid] = {"id": gid, "name": p.get("name", ""), "description": p.get("description", ""),
                        "members": set(p["members"]), "admins": set(p["admins"]), "announce": False}
         if not p.get("quiet"):
             ts = tick()
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+            tell({
                 "sourceUuid": by, "sourceNumber": None, "sourceDevice": 1, "timestamp": ts,
                 "dataMessage": {"timestamp": ts, "groupInfo": {"groupId": gid, "groupName": groups[gid]["name"],
-                                                               "revision": 2, "type": "UPDATE"}}},
-                "account": ME_NUM}})
+                                                               "revision": 2, "type": "UPDATE"}}})
         return {}
     if method == "fakeReceive":
         for k, v in (p.get("files") or {}).items():
-            files[k] = base64.b64decode(v)
+            received(k, base64.b64decode(v))
         for env in p.get("envelopes", []):
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": env, "account": ME_NUM}})
+            tell(env)
         return {}
     if method == "listAccounts":
         return [{"number": ME_NUM, "aci": ME}]
@@ -224,17 +263,22 @@ def handle(method, p):
         if "setPermissionSendMessages" in p:
             g["announce"] = p["setPermissionSendMessages"] == "only-admins"
         if made:
-            return {"groupId": gid, "timestamp": tick(), "results": []}
-        return {"timestamp": tick(), "results": []}
+            return {"groupId": gid, "timestamp": tick(), "results": reached(p)}
+        return {"timestamp": tick(), "results": reached(p)}
     if method == "quitGroup":
         meet_another_change(p["groupId"])
         groups[p["groupId"]]["members"].discard(ME)
-        return {"timestamp": tick(), "results": []}
+        return {"timestamp": tick(), "results": reached(p)}
     if method == "listDevices":
         return [{"id": 1, "name": None, "createdTimestamp": 1765000000000, "lastSeenTimestamp": 1765800000000},
                 {"id": 2, "name": "bridge", "createdTimestamp": 1765100000000, "lastSeenTimestamp": 1765800000000}]
     if method == "getAttachment":
-        if p["id"] not in files:
+        name = re.sub(r"[^A-Za-z0-9_.-]", "_", p["id"])
+        there = FOLDER and os.path.join(FOLDER, name)
+        if there and os.path.isfile(there):
+            with open(there, "rb") as f:
+                return {"data": base64.b64encode(f.read()).decode()}
+        if there or p["id"] not in files:
             raise FileNotFoundError(f"Could not find attachment with ID: {p['id']}")
         return {"data": base64.b64encode(files[p["id"]]).decode()}
     if method == "send" and "groupId" not in p:
@@ -244,7 +288,7 @@ def handle(method, p):
         if len(to) != 1:
             raise ValueError("one recipient or noteToSelf")
         record(to[0], p.get("message", ""))
-        return {"timestamp": tick(), "results": [{"type": "SUCCESS"}]}
+        return {"timestamp": tick(), "results": reached(p)}
     if method == "send":
         gid = p["groupId"]
         if ME not in groups[gid]["members"]:
@@ -279,53 +323,54 @@ def handle(method, p):
         for name, of in (("quote", "quoteTimestamp"), ("edit", "editTimestamp")):
             if of in p:
                 sent[-1][name] = p[of]
+        if p.get("sticker"):
+            pack, n = p["sticker"].split(":")
+            packs[pack][int(n)]
+            sent[-1]["sticker"] = p["sticker"]
         if as_list(p, "attachment"):
             sent[-1]["files"] = [base64.b64encode(open(a, "rb").read()).decode() for a in as_list(p, "attachment")]
             sent[-1]["names"] = [os.path.basename(a) for a in as_list(p, "attachment")]
         if msg.startswith("dm-iphone:"):
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+            tell({
                 "sourceUuid": CAROL, "sourceNumber": "+15550000003", "sourceName": "Carol", "timestamp": ts + 1,
-                "dataMessage": {"timestamp": ts + 1, "message": "iphone"}}, "account": ME_NUM}})
+                "dataMessage": {"timestamp": ts + 1, "message": "iphone"}})
         if "dm-say:" in msg:
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+            tell({
                 "source": "+15550000002", "sourceNumber": "+15550000002", "sourceUuid": BOB, "sourceName": "Bob",
                 "sourceDevice": 1, "timestamp": ts + 1, "serverReceivedTimestamp": ts + 2, "serverDeliveredTimestamp": ts + 3,
                 "dataMessage": {"timestamp": ts + 1, "message": msg.split("dm-say:", 1)[1], "expiresInSeconds": 0,
-                                "isExpirationUpdate": False, "viewOnce": False}}, "account": ME_NUM}})
+                                "isExpirationUpdate": False, "viewOnce": False}})
         if msg.startswith("dm-log:"):
-            files["LOG1"] = b"sigcord debug log\nApp:     sigcord 1.0.0 (1001)\n----\n" + msg[7:].encode() + b"\n"
-            files["PIC1"] = b"not a log"
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+            log = b"sigcord debug log\nApp:     sigcord 1.0.0 (1001)\n----\n" + msg[7:].encode() + b"\n"
+            received("LOG1", log)
+            received("PIC1", b"not a log")
+            tell({
                 "sourceUuid": BOB, "sourceNumber": "+15550000002", "timestamp": ts + 1,
                 "dataMessage": {"timestamp": ts + 1, "message": "sigcord debug log 1.0.0 (1001) Android",
                                 "attachments": [{"contentType": "text/plain", "filename": "sigcord-debug-2026-12-15.txt",
-                                                 "id": "LOG1", "size": len(files["LOG1"])}]}},
-                "account": ME_NUM}})
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+                                                 "id": "LOG1", "size": len(log)}]}})
+            tell({
                 "sourceUuid": CAROL, "timestamp": ts + 2,
                 "dataMessage": {"timestamp": ts + 2, "message": "a cat",
-                                "attachments": [{"contentType": "image/jpeg", "filename": "cat.jpg", "id": "PIC1", "size": 9}]}},
-                "account": ME_NUM}})
+                                "attachments": [{"contentType": "image/jpeg", "filename": "cat.jpg", "id": "PIC1", "size": 9}]}})
         if msg.startswith("echo:"):
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+            tell({
                 "source": "+15550000002", "sourceNumber": "+15550000002", "sourceUuid": BOB, "sourceName": "Bob",
                 "sourceDevice": 1, "timestamp": ts + 1, "serverReceivedTimestamp": ts + 2, "serverDeliveredTimestamp": ts + 3,
                 "dataMessage": {"timestamp": ts + 1, "message": msg[5:], "expiresInSeconds": 0, "viewOnce": False,
                                 "groupInfo": {"groupId": gid, "groupName": groups[gid]["name"], "revision": 1, "type": "DELIVER"},
-                                "quote": {"id": ts, "authorNumber": ME_NUM, "authorUuid": ME, "text": msg, "attachments": []}}},
-                "account": ME_NUM}})
-            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+                                "quote": {"id": ts, "authorNumber": ME_NUM, "authorUuid": ME, "text": msg, "attachments": []}}})
+            tell({
                 "sourceUuid": BOB, "timestamp": ts + 4,
                 "dataMessage": {"timestamp": ts + 4, "groupInfo": {"groupId": gid, "type": "DELIVER"},
-                                "reaction": {"emoji": "🔥", "targetAuthorUuid": ME, "targetSentTimestamp": ts, "isRemove": False}}},
-                "account": ME_NUM}})
-        return {"timestamp": ts, "results": []}
+                                "reaction": {"emoji": "🔥", "targetAuthorUuid": ME, "targetSentTimestamp": ts, "isRemove": False}}})
+        return {"timestamp": ts, "results": reached(p)}
     if method == "fakeDeleted":
         return deleted
     if method in ("sendReaction", "remoteDelete", "sendTyping"):
         if method == "remoteDelete":
             deleted.append(p["targetTimestamp"])
-        return {"timestamp": tick(), "results": []}
+        return {"timestamp": tick(), "results": reached(p)}
     if method == "uploadStickerPack":
         path = p["path"]
         man = json.load(open(path))
@@ -334,10 +379,58 @@ def handle(method, p):
         packs[pid] = [open(os.path.join(base, s["file"]), "rb").read() for s in man["stickers"]]
         return {"url": f"https://signal.art/addstickers/#pack_id={pid}&pack_key={key}"}
     if method == "addStickerPack":
+        for uri in as_list(p, "uri"):
+            packs[re.fullmatch(r"https://signal\.art/addstickers/#pack_id=([0-9a-f]{32})&pack_key=[0-9a-f]{64}", uri)[1]]
         return {}
     if method == "getSticker":
         return {"data": base64.b64encode(packs[p["packId"]][int(p["stickerId"])]).decode()}
     raise ValueError(f"Method not implemented: {method}")
+
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "signal_cli_shapes.json")) as _f:
+    SHAPES = json.load(_f)
+NUMBERS, FLAGS = {"int", "long", "Integer", "Long"}, {"boolean", "Boolean"}
+GROUP = {"send", "sendReaction", "remoteDelete", "sendTyping", "updateGroup", "quitGroup", "joinGroup"}
+ANSWERS = {"listAccounts": "List<JsonAccount>", "getUserStatus": "List<JsonUserStatus>", "listContacts": "List<JsonContact>",
+           "listGroups": "List<JsonGroup>", "getAttachment": "JsonAttachmentData", "getSticker": "JsonAttachmentData"}
+
+
+def shaped(v, kind, at):
+    """`v` as signal-cli writes a `kind`, at `at` in what it's in."""
+    kind = kind.rstrip("?")
+    if v is None and kind not in ("int", "long", "boolean"):
+        return v
+    if kind.startswith(("List<", "Set<")):
+        if not isinstance(v, list):
+            raise TypeError(f"{at}: signal-cli gives a list")
+        return [shaped(x, kind[kind.index("<") + 1:-1], f"{at}[{i}]") for i, x in enumerate(v)]
+    want = str if kind == "String" else int if kind in NUMBERS else bool if kind in FLAGS else dict if kind in SHAPES["records"] else None
+    if want and (not isinstance(v, want) or (want is int and isinstance(v, bool))):
+        raise TypeError(f"{at}: signal-cli gives a {kind}")
+    if want is not dict:
+        return v
+    has = SHAPES["records"][kind]
+    if set(v) - set(has):
+        raise TypeError(f"{at}: signal-cli's {kind} has no {sorted(set(v) - set(has))}")
+    none = lambda t: 0 if t in ("int", "long") else False if t == "boolean" else [] if t.startswith(("List<", "Set<")) else None
+    return {k: shaped(v[k], t, f"{at}.{k}") if k in v else none(t) for k, t in has.items() if v.get(k) is not None or not t.endswith("?")}
+
+
+def tell(envelope):
+    d = envelope.get("dataMessage") or {}
+    if d.get("adminDelete") and envelope["sourceUuid"] not in groups[d["groupInfo"]["groupId"]]["admins"]:
+        return  # as signal-cli does
+    out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": shaped(envelope, "JsonMessageEnvelope", "envelope"), "account": ME_NUM}})
+
+
+def takes(method, p):
+    """Only what the command takes, as signal-cli's JsonRpcNamespace finds it."""
+    of = SHAPES["takes"].get(method)
+    for k, v in p.items() if of is not None else ():
+        kind = of.get(k) or (of.get(k[:-1]) if k.endswith("s") and of.get(k[:-1]) == "list" else None)
+        want = {"list": (list, str), "bool": bool, "long": int, "String": (str, list)}.get(kind)
+        if want is None or not isinstance(v, want):
+            raise TypeError(f"signal-cli's {method} doesn't take {k}: {type(v).__name__}")
 
 
 kept()
@@ -347,7 +440,12 @@ for line in sys.stdin:
         continue
     req = json.loads(line)
     try:
+        takes(req["method"], req.get("params") or {})
         result = handle(req["method"], req.get("params") or {})
+        if req["method"] in ANSWERS:
+            result = shaped(result, ANSWERS[req["method"]], req["method"])
+        if req["method"] in GROUP:
+            result["results"] = shaped(result["results"], "List<JsonSendMessageResult>", "results")
         keep()
         out({"jsonrpc": "2.0", "result": result, "id": req["id"]})
     except Exception as e:  # noqa: BLE001

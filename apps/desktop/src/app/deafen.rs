@@ -11,13 +11,14 @@
 
 use super::*;
 use guild_core::calls::MuteState;
+use guild_core::chat_pages::calls::WORDS;
 
 /// The Deafen button: its icon and what it says.
 pub(super) fn deafen_look(deafened: bool) -> (&'static str, &'static str) {
     if deafened {
-        ("headphone-off", "Undeafen")
+        ("headphone-off", WORDS.undeafen.text())
     } else {
-        ("headphones", "Deafen")
+        ("headphones", WORDS.deafen.text())
     }
 }
 

@@ -6,6 +6,7 @@
 //! soundboard's sounds play when they arrive (Signal's apps show the emoji).
 
 use super::*;
+use guild_core::chat_pages::calls::{self, WORDS};
 use guild_core::calls::{GroupCallPhase, VideoFrom};
 use guild_core::capture::{share_heading, share_note};
 use guild_core::soundboard;
@@ -82,6 +83,7 @@ fn fit_picture(pw: f32, ph: f32, w: f32, h: f32) -> (f32, f32) {
 /// on (not for the screenshots).
 fn play_sound(emoji: &str) {
     let Some(ix) = soundboard::SOUNDS.iter().position(|s| s.emoji == emoji) else { return };
+    // Not translated: a file's name.
     play_wav(&format!("sound-{ix}.wav"), || soundboard::wav(emoji));
 }
 
@@ -127,7 +129,7 @@ pub(super) fn live_badge(small: bool) -> Div {
         .text_size(px(if small { 10. } else { 12. }))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(0xffffff))
-        .words("LIVE")
+        .words(WORDS.live.text())
 }
 
 /// How a round call button looks.
@@ -436,39 +438,39 @@ impl GuildApp {
         let mut row = div().flex().items_center().justify_center().gap_3();
         if video {
             row = row
-                .child(round_btn("call-camera", if cam { "video" } else { "video-off" }, if cam { "Turn Off Camera" } else { "Turn On Camera" }, if cam { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))))
+                .child(round_btn("call-camera", if cam { "video" } else { "video-off" }, if cam { WORDS.camera_off.text() } else { WORDS.camera_on.text() }, if cam { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))))
                 .child(
-                    round_btn("call-screen", if screen { "screen-share-off" } else { "screen-share" }, if screen { "Stop Sharing" } else { "Share Your Screen" }, if screen { Look::Lit } else { Look::Plain })
+                    round_btn("call-screen", if screen { "screen-share-off" } else { "screen-share" }, if screen { WORDS.stop_share.text() } else { WORDS.share.text() }, if screen { Look::Lit } else { Look::Plain })
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_screen(cx))),
                 );
         }
         if group {
             row = row
-                .child(round_btn("call-react", "party-popper", "Reactions", if tray == Some(Tray::Reactions) { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Reactions, cx))))
-                .child(round_btn("call-sounds", "music", "Soundboard", if tray == Some(Tray::Sounds) { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Sounds, cx))));
+                .child(round_btn("call-react", "party-popper", WORDS.react.text(), if tray == Some(Tray::Reactions) { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Reactions, cx))))
+                .child(round_btn("call-sounds", "music", WORDS.sounds.text(), if tray == Some(Tray::Sounds) { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Sounds, cx))));
         } else if let Some(r) = guild_core::calls::words::video_react(self.call.state.direct.live.as_ref().is_some_and(|l| l.connected_at.is_some()), video, cam || screen) {
             // Core says when a 1:1 call's reactions are offered, and why
             // they rest.
             row = row.child(match r.hint {
-                None => round_btn("call-react", "party-popper", "Reactions", if tray == Some(Tray::Reactions) { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Reactions, cx))),
+                None => round_btn("call-react", "party-popper", WORDS.react.text(), if tray == Some(Tray::Reactions) { Look::Lit } else { Look::Plain }).on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Reactions, cx))),
                 Some(hint) => round_btn("call-react", "party-popper", hint, Look::Resting),
             });
         }
         row = row.child(
-            round_btn("call-activities", "rocket", "Activities", if tray == Some(Tray::Activities) { Look::Lit } else { Look::Plain })
+            round_btn("call-activities", "rocket", WORDS.activities.text(), if tray == Some(Tray::Activities) { Look::Lit } else { Look::Plain })
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_tray(Tray::Activities, cx))),
         );
         let (hand, mute_btn, leave_btn) = match (group, stage) {
             (true, Some(s)) => (s.hand, s.mute, s.leave),
             _ => {
-                let mute = round_btn("call-mic", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, if muted { Look::Off } else { Look::Plain }).on_click(cx.listener(move |this, _, _, cx| {
+                let mute = round_btn("call-mic", if muted { "mic-off" } else { "mic" }, if muted { WORDS.unmute.text() } else { WORDS.mute.text() }, if muted { Look::Off } else { Look::Plain }).on_click(cx.listener(move |this, _, _, cx| {
                     if group {
                         this.toggle_group_mute(cx)
                     } else {
                         this.toggle_call_mute(cx)
                     }
                 }));
-                let leave = round_btn("call-leave", "phone-off", if group { "Disconnect" } else { "Hang Up" }, Look::Leave).on_click(cx.listener(move |this, _, _, cx| {
+                let leave = round_btn("call-leave", "phone-off", if group { WORDS.leave.text() } else { WORDS.hang_up.text() }, Look::Leave).on_click(cx.listener(move |this, _, _, cx| {
                     if group {
                         this.leave_group_call(cx)
                     } else {
@@ -545,14 +547,14 @@ impl GuildApp {
                             .on_click(cx.listener(move |this, _, _, cx| this.react_in_call(e, cx))),
                     );
                 }
-                card.child(div().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("SOUNDBOARD")).child(grid)
+                card.child(div().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(WORDS.sounds_heading.text())).child(grid)
             }
             Tray::Activities => {
-                let head = |s: &'static str| div().pt_1().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
+                let head = |s: guild_core::chat_pages::Heading| div().pt_1().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s.text());
                 let (offered, running) = self.call.shelf.clone();
                 let mut col = div().w(px(340.)).flex().flex_col().gap_1();
                 if !running.is_empty() {
-                    col = col.child(head("IN THIS CHAT"));
+                    col = col.child(head(WORDS.running));
                     for (i, r) in running.iter().take(3).enumerate() {
                         let url = r.url.clone();
                         col = col.child(
@@ -570,20 +572,20 @@ impl GuildApp {
                                         .flex_1()
                                         .min_w(px(0.))
                                         .child(div().text_sm().text_color(t::text_strong()).words_line(&r.name, px(14.)))
-                                        .child(div().text_xs().text_color(t::muted()).words_line(&format!("Started by {} · {}", r.by_name, r.host), px(13.))),
+                                        .child(div().text_xs().text_color(t::muted()).words_line(&calls::started_by(&r.by_name, &r.host), px(13.))),
                                 )
-                                .child(Button::new(("activity-running", i)).small().primary().label("Join").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
+                                .child(Button::new(("activity-running", i)).small().primary().label(guild_core::chat_pages::bots::WORDS.join.text()).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
                         );
                     }
                 }
-                col = col.child(head("START AN ACTIVITY"));
+                col = col.child(head(WORDS.start));
                 if offered.is_empty() {
                     col = col.child(
                         div()
                             .px_0p5()
                             .text_sm()
                             .text_color(t::muted())
-                            .words("No activities here yet. Apps list theirs in Discover → Apps: add one to this server, or install one that works anywhere."),
+                            .words(WORDS.no_activities.text()),
                     );
                 }
                 for (i, a) in offered.into_iter().enumerate() {
@@ -621,8 +623,7 @@ impl GuildApp {
     pub(super) fn render_call_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.call.state.live.as_ref() else { return div().into_any_element() };
         let g = l.group.clone();
-        let waiting = matches!(l.phase, GroupCallPhase::Waiting).then(|| guild_core::calls::screen::group_status(&l.phase));
-        let connecting = !matches!(l.phase, GroupCallPhase::Joined);
+        let connecting = (l.phase != GroupCallPhase::Joined).then(|| guild_core::calls::screen::group_status(&l.phase));
         let link = self.call.links.get(&g).map(|i| i.link.clone());
         let (name, _, _) = self.call_place(&g);
         let w = self.width_there().max(320.);
@@ -637,7 +638,7 @@ impl GuildApp {
             .gap_2()
             .child(tw::icon(if link.is_some() { "link" } else if stage_kind { "radio-tower" } else { "volume-2" }, px(22.)).text_color(t::faint()))
             .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).text_base().words_line(&name, px(18.)))
-            .when(connecting, |d| d.child(div().text_sm().text_color(rgb(0xf0b232)).child(waiting.unwrap_or("Connecting…"))))
+            .children(connecting.map(|how| div().text_sm().text_color(rgb(0xf0b232)).child(how)))
             .child(div().flex_1())
             .children(self.render_stage_header_tools(&g, cx))
             .child(match link {
@@ -655,11 +656,11 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::selected()))
                     .child(tw::icon("copy", px(16.)).text_color(t::muted()))
-                    .child("Copy link")
-                    .says_tip("Copy the link to share")
+                    .child(guild_core::calls::links::WORDS.copy.text())
+                    .says(guild_core::calls::links::WORDS.copy.text())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         crate::copied::copy(link.clone(), crate::copied::What::Link, cx);
-                        this.show_call_note("Call link copied", cx);
+                        this.show_call_note(guild_core::calls::links::WORDS.copied.text(), cx);
                     }))
                     .into_any_element(),
                 None => {
@@ -674,7 +675,7 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon("message-circle", px(20.)).text_color(t::muted()))
-                        .says_tip("Open Chat")
+                        .says_tip(WORDS.open_chat.text())
                         .on_click(cx.listener(move |this, _, _, cx| this.select_channel(gb.clone(), cx)))
                         .into_any_element()
                 }
@@ -823,7 +824,7 @@ impl GuildApp {
                             .flex()
                             .flex_col()
                             .child(div().flex().items_center().gap_2().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).child(tw::line(&c.name, px(16.)))).when(c.is_main(), |d| {
-                                d.child(div().px_1p5().rounded(px(4.)).bg(t::selected()).text_xs().text_color(t::muted()).child("Main"))
+                                d.child(div().px_1p5().rounded(px(4.)).bg(t::selected()).text_xs().text_color(t::muted()).child(WORDS.main.text()))
                             }))
                             .child(div().text_xs().text_color(t::muted()).truncate().child(SharedString::from(c.detail()))),
                     )
@@ -858,7 +859,7 @@ impl GuildApp {
                         .occlude()
                         // Spoken: what's in it.
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Share your screen"))
+                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(WORDS.pick_screen.text()))
                         .child(div().pt_1().text_sm().text_color(t::muted()).child(share_note(&choices)))
                         .children(crate::app_lock::sharing_note(cx).map(|n| div().pt_1().text_sm().text_color(t::muted()).debug_selector(|| "share-hidden".into()).child(n)))
                         .child(list)
@@ -873,8 +874,8 @@ impl GuildApp {
                                     .text_color(t::text())
                                     .cursor_pointer()
                                     .hover(|s| s.underline())
-                                    .child("Cancel")
-                                    .says("Cancel")
+                                    .child(guild_core::button_words::CANCEL.text())
+                                    .says(guild_core::button_words::CANCEL.text())
                                     .on_click(cx.listener(|this, _, _, cx| this.close_screen_picker(cx))),
                             ),
                         ),
@@ -931,6 +932,7 @@ impl GuildApp {
                 .rounded(px(4.))
                 .bg(t::hover_strong())
                 .text_sm()
+                .whitespace_nowrap()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if on { t::green() } else { t::text() })
                 .cursor_pointer()
@@ -942,9 +944,12 @@ impl GuildApp {
         Some(
             div()
                 .flex()
+                // Two halves, or one under the other where the words are
+                // too long for that.
+                .flex_wrap()
                 .gap_2()
-                .child(btn("panel-video", "video", "Video", cam).tooltip_text(if cam { "Turn Off Camera" } else { "Turn On Camera" }).on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))))
-                .child(btn("panel-screen", "screen-share", "Screen", screen).tooltip_text(if screen { "Stop Sharing" } else { "Share Your Screen" }).on_click(cx.listener(|this, _, _, cx| this.toggle_screen(cx))))
+                .child(btn("panel-video", "video", WORDS.camera.text(), cam).tooltip_text(if cam { WORDS.camera_off.text() } else { WORDS.camera_on.text() }).on_click(cx.listener(|this, _, _, cx| this.toggle_camera(cx))))
+                .child(btn("panel-screen", "screen-share", WORDS.screen.text(), screen).tooltip_text(if screen { WORDS.stop_share.text() } else { WORDS.share.text() }).on_click(cx.listener(|this, _, _, cx| this.toggle_screen(cx))))
                 .into_any_element(),
         )
     }

@@ -266,6 +266,11 @@ pub fn plan_group(ix: &Index, t: &Target, info: Option<&GroupInfo>, me: &Aci, st
     let m = ix.m;
     // Not translated: for the log.
     let Some(info) = info else { return Outcome::Blocked("we are not in this group".into()) };
+    if info.ended {
+        // Signal takes no change to it, now or later.
+        // Not translated: for the log.
+        return Outcome::Blocked("its Signal group has ended".into());
+    }
     let mut change = GroupChange::default();
     for who in t.want.iter() {
         if !info.members.contains(who) && !info.pending.contains(who) {

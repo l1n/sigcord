@@ -184,6 +184,8 @@ fn map_data(author: Aci, client_ts: u64, d: &DataMessage, edit_of: Option<u64>, 
             sent_at: q.id?,
             text: q.text.clone().unwrap_or_default(),
             ranges: ranges_of(&q.body_ranges),
+            // One we can't read isn't in this chat either.
+            group: q.group_id.as_ref().map(|g| GroupId(g[..].try_into().unwrap_or_default())),
         })
     });
     let sticker = d.sticker.as_ref().and_then(sticker_of);
@@ -418,6 +420,7 @@ pub fn group_info(master_key: &[u8; 32], g: &Group) -> GroupInfo {
         disappearing_timer: g.disappearing_messages_timer.as_ref().map(|t| t.duration).filter(|d| *d > 0),
         access: g.access_control.as_ref().map(access_of).unwrap_or_default(),
         avatar: g.avatar.clone(),
+        ended: g.terminated.unwrap_or(false),
     }
 }
 
@@ -506,6 +509,7 @@ mod tests {
             invite_link_password: password,
             description: None,
             announcements_only: Some(false),
+            terminated: Some(false),
         };
         let info = group_info(&mk(), &group(AccessRequired::Administrator, vec![5; 16]));
         assert_eq!(info.requesting, [aci_of(bob)].into());
@@ -722,6 +726,22 @@ mod tests {
         assert_eq!(attachments[0].file_name.as_deref(), Some("cat.png"));
         assert_eq!(pointer_from_id(&attachments[0].id).unwrap(), pointer);
         assert_eq!(*edit_of, None);
+    }
+
+    /// A private reply's quote names its group; one with an id of the wrong
+    /// length still isn't taken for one of this chat.
+    #[test]
+    fn a_private_reply_names_its_group() {
+        let quoted = |group_id: Option<Vec<u8>>| {
+            let quote = data_message::Quote { id: Some(900), author_aci: Some(me().0), text: Some("earlier".into()), group_id, ..Default::default() };
+            let d = DataMessage { body: Some("hello".into()), timestamp: Some(1000), quote: Some(quote), ..Default::default() };
+            let ev = map_content(&me(), aci_of(alice()), 5, &ContentBody::DataMessage(d));
+            let BackendEvent::Message { quote: Some(q), .. } = &ev[0] else { panic!("{ev:?}") };
+            q.group
+        };
+        assert_eq!(quoted(None), None);
+        assert_eq!(quoted(Some(vec![3; 32])), Some(GroupId([3; 32])));
+        assert_eq!(quoted(Some(vec![3; 5])), Some(GroupId([0; 32])));
     }
 
     #[test]

@@ -28,9 +28,20 @@
 //!   Discord ids of channels open to roles, for admins only, whose readers
 //!   were chosen in the server, and that take nothing more; of roles deleted
 //!   there, called otherwise, and out of reach. `leftover` are gone from
-//!   Discord and can't be deleted, as somebody above the bridge has them
+//!   Discord and can't be deleted, as somebody above the bridge has them.
+//!   With `people: [{id, here, roles, reads}]`, each linked person's roles
+//!   on Discord and the channels they read there, those follow them here; the
+//!   answer then has how many it did so for (`linked`), and how many it
+//!   can't change (`above`)
+//! * `link {guild, guild_name, user, user_name}` → `{code, expires, name,
+//!   bridge?, linked}`: for that person's Signal account to send 1:1;
+//!   `unlink {guild, user}` → `{linked}`: whether it was; `links {guild}` →
+//!   `{users}` (links.rs)
 //! * `post {channel, thread?, id, author, content, files, links,
-//!   reply_to?, private?, card?}` → `{sent_at, need_avatar}`. `private`,
+//!   reply_to?, private?, card?, stickers?}` → `{sent_at, need_avatar}`.
+//!   `stickers`, here and in `edit`: `[{id, name}]`, which are words in
+//!   `content` too, for those we haven't got (`stickers.rs`); in `post`
+//!   another guild's has its picture's `path`, for the first time. `private`,
 //!   here, in `edit`, `card_video` and `history`: whether the channel is on
 //!   Discord; then the answer may be `{later: seconds, why}`, to be asked
 //!   again, or `{held}`. `card: {url, title, description, picture?}`, here
@@ -38,9 +49,11 @@
 //! * `card_video {id, url, path, gif?, private?}`: the video of that card,
 //!   once the post has it → `{sent_at}` or `{skipped}`. It runs beside other
 //!   requests: it may wait minutes for Signal
-//! * `edit {id, author, content, card?, in_words?}`, `delete {id}`, `react {id, emoji, user,
-//!   remove}`. Text and reactions may hold the guild's emoji as Discord
-//!   writes them (`<:name:id>`, `<a:name:id>`)
+//! * `edit {id, author, content, card?, in_words?, stickers?}`,
+//!   `delete {id}`, `react {id, emoji, user, remove, near?}`. Text and
+//!   reactions may hold custom emoji as Discord writes them (`<:name:id>`,
+//!   `<a:name:id>`); `near` is the real one to take for that while its picture
+//!   isn't here (`reactions.rs`)
 //! * `reactions {id}` → `{reactions: [{emoji, names}]}`, who on sigcord
 //!   reacted to that message, the first emoji first and each as in a
 //!   `reaction` event; or `{skipped}` if it isn't on sigcord. It changes
@@ -52,7 +65,11 @@
 //!   ours}, need: [ids sent without a picture], failed: [{id, why}],
 //!   unchanged?}`: the guild's emoji and stickers become the server's, in
 //!   sticker packs (`emoji.rs`). A list left out stays as it is. It runs
-//!   beside other requests, one sync at a time
+//!   beside other requests, one sync at a time. Or `emoji_sync {guild, guests:
+//!   [{id, name, animated, sticker, fallback, path | image}]}` → `{guests, packs,
+//!   uploaded, need, failed, out: [ids an admin took off]}`: other guilds' that
+//!   came up in its messages, all that are wanted, the last used first
+//!   (`guests.rs`)
 //! * `history {channel, thread?, items, done}` → `{added, skipped,
 //!   need_avatar: [author names]}`. An item's `files: [{id, filename, size,
 //!   url}]` are those on it: one given before with `file` is an attachment,
@@ -69,10 +86,13 @@
 //!   bridge made there. The whole guild unbridged detaches it
 //! * `status`, `ping`
 //!
-//! Events to Fletcher: `ready {aci, max_file, roles, cards, reactions,
-//! files?: {gap, rate}}`: the biggest file Signal takes, that `roles`, a
-//! `card` and `reactions` are taken, and, if `file` is taken, the seconds from one to
-//! the next and the bytes a second they go at, at best; `message {guild, channel, thread?,
+//! Events to Fletcher: `ready {aci, max_file, roles, links, cards, reactions,
+//! guests, files?: {gap, rate}}`: the biggest file Signal takes, that `roles`,
+//! `link`, a `card`, `reactions` and `guests` are taken, and, if `file` is, the
+//! seconds from one to the next and the bytes a second they go at, at best;
+//! `linked {guild, user, name, server, member}` and `unlinked {guild, user,
+//! by}`, for it to tell that person; `compare {guild}`: somebody linked has
+//! other roles here, so give the picture again; `message {guild, channel, thread?,
 //! author: {aci, name}, content, files, reply_to?}`, answered with the
 //! Discord message's `{id}`; `edit {channel, thread?, id, content}`;
 //! `delete {channel, thread?, id}`; `reaction {channel, thread?, id, emoji,
@@ -97,12 +117,15 @@ mod channels;
 mod emoji;
 mod files;
 mod files_out;
-mod later;
+mod guests;
+pub mod later;
+mod links;
 mod own;
 pub mod proto;
 mod reactions;
 mod refused;
 mod roles;
+mod stickers;
 pub mod store;
 pub mod tap;
 mod tell;
@@ -114,6 +137,7 @@ use guild_core::client::{BridgeCard, BridgeFiles, Client, LayoutCategory, Layout
 use guild_core::control;
 use guild_core::ids::*;
 use guild_core::manifest::{ChannelKind, Permissions, Visibility};
+use guild_signalcli::received::Received;
 use guild_signalcli::uploads::Uploader;
 use proto::*;
 use serde::de::DeserializeOwned;
@@ -155,6 +179,9 @@ pub struct Bridge {
     outbox: PathBuf,
     /// Puts copied messages' files on Signal's servers; None: they're links.
     uploads: Option<Arc<Uploader>>,
+    /// Deletes what signal-cli receives once we're done with it; None: it
+    /// stays (later.rs).
+    received: Option<Arc<Received>>,
     /// Held by the copied message's file that's going up: the same one, asked
     /// for again while it waits its turn, doesn't go twice.
     one_file: tokio::sync::Mutex<()>,
@@ -169,6 +196,14 @@ pub struct Bridge {
     emoji_lock: tokio::sync::Mutex<()>,
     /// Codes out for a server's admins to confirm an attach with.
     codes: Mutex<attach::Codes>,
+    /// Who's linked (links.rs), and the codes out for it.
+    links: Mutex<store::Links>,
+    link_codes: Mutex<links::LinkCodes>,
+    /// Held while links change, and while roles are given by them: who's
+    /// linked no more isn't given one by a picture from before.
+    links_turn: tokio::sync::Mutex<()>,
+    /// What the linked people had when it was last looked at, by guild.
+    settled: Mutex<HashMap<u64, links::Held>>,
     /// What they confirmed (its own store key: it arrives as an event,
     /// beside requests).
     attach_ok: Mutex<AttachOk>,
@@ -183,6 +218,9 @@ pub struct Bridge {
     turn: tokio::sync::Mutex<()>,
     /// How many of Fletcher's requests wait for that or run.
     asked: AtomicU64,
+    /// Emoji have come: some can go where others stood in for them
+    /// (reactions.rs, `swaps`).
+    more_swaps: tokio::sync::Notify,
     /// We're stopping, and take no more of them (tell.rs, `takes`).
     closed: AtomicBool,
 }
@@ -227,7 +265,7 @@ fn kind_of(k: &str) -> Option<(ChannelKind, bool)> {
 }
 
 impl Bridge {
-    pub fn new(client: Client, store: Store, out: mpsc::UnboundedSender<String>, outbox: PathBuf, uploads: Option<Arc<Uploader>>) -> Result<Bridge, String> {
+    pub fn new(client: Client, store: Store, out: mpsc::UnboundedSender<String>, outbox: PathBuf, uploads: Option<Arc<Uploader>>, received: Option<Arc<Received>>) -> Result<Bridge, String> {
         std::fs::create_dir_all(&outbox).map_err(e2s)?;
         // Files Fletcher never took (it was down): gone after a day.
         if let Ok(dir) = std::fs::read_dir(&outbox) {
@@ -240,6 +278,7 @@ impl Bridge {
         let state = store.state()?;
         let emoji = store.emoji_book()?;
         let attach_ok = store.attach_ok()?;
+        let links = store.links()?;
         client.set_there_before(state.there_before());
         Ok(Bridge {
             client,
@@ -251,6 +290,7 @@ impl Bridge {
             sending_videos: Default::default(),
             outbox,
             uploads,
+            received,
             one_file: Default::default(),
             more_later: Default::default(),
             persona_at: tokio::sync::Mutex::new(None),
@@ -258,10 +298,15 @@ impl Bridge {
             emoji: Mutex::new(emoji),
             emoji_lock: tokio::sync::Mutex::new(()),
             codes: Mutex::new(attach::Codes::default()),
+            links: Mutex::new(links),
+            link_codes: Default::default(),
+            links_turn: tokio::sync::Mutex::new(()),
+            settled: Default::default(),
             attach_ok: Mutex::new(attach_ok),
             compared: Mutex::new(HashSet::new()),
             turn: tokio::sync::Mutex::new(()),
             asked: AtomicU64::new(0),
+            more_swaps: Default::default(),
             closed: AtomicBool::new(false),
         })
     }
@@ -327,6 +372,9 @@ impl Bridge {
             "status" => self.status(),
             "mirror" => self.mirror(parse(data)?).await,
             "roles" => self.roles(parse(data)?).await,
+            "link" => self.link(parse(data)?),
+            "unlink" => self.unlink(parse(data)?).await,
+            "links" => self.linked(parse(data)?),
             "post" => self.post(parse(data)?).await,
             "edit" => self.edit(parse(data)?).await,
             "delete" => self.delete(parse(data)?).await,
@@ -812,7 +860,7 @@ impl Bridge {
             Some(p) => p.target(&me),
             None => {
                 let at = self.client.bridge_post(&group, "Discord", &format!("🧵 {}", t.name), vec![], None).await.map_err(e2s)?;
-                self.store.put(&[(t.id, Placed { group, author: None, sent_at: at, channel, thread: Some(t.id), copied: false, deleted: false, instead: None })])?;
+                self.store.put(&[(t.id, Placed { group, author: None, sent_at: at, channel, thread: Some(t.id), copied: false, deleted: false, instead: None, words: None })])?;
                 MessageRef { group, author: me.clone(), sent_at: at }
             }
         };
@@ -839,36 +887,63 @@ impl Bridge {
         };
         let quote = match p.reply_to.map(|r| self.store.placed(r)).transpose()?.flatten() {
             Some(pl) if !pl.deleted && pl.group == group => Some(pl.target(&me)),
-            _ => root,
+            _ => root.clone(),
         };
-        let content = self.text_in(Some(guild), &p.content);
+        let stickers::Told { content, ours: mut stickers, pictures } = self.stickers_in(guild, &p.stickers, &p.content);
         let url = refused::on_discord(guild, p.thread.as_ref().map_or(p.channel, |t| t.id), p.id);
-        let mut files = self.client.bridge_files(p.files.iter().map(|f| f.path.clone()).collect()).await;
-        files.voice = matches!(&p.files[..], [f] if f.voice) && files.left_out.is_empty();
-        let mut went: Vec<FileIn> = p.files.iter().enumerate().filter(|(i, _)| !files.left_out.contains(i)).map(|(_, f)| f.clone()).collect();
-        let mut instead = refused::instead(&files.left_out.iter().map(|i| &p.files[*i]).collect::<Vec<_>>(), &url);
+        // Its files, and then the stickers' pictures: one of those that can't go
+        // is words.
+        let all: Vec<FileIn> = p.files.iter().chain(pictures.iter().map(|(f, _)| f)).cloned().collect();
+        let mut files = self.client.bridge_files(all.iter().map(|f| f.path.clone()).collect()).await;
+        files.voice = matches!(&all[..], [f] if f.voice) && files.left_out.is_empty();
+        let mut went: Vec<FileIn> = all.iter().enumerate().filter(|(i, _)| !files.left_out.contains(i)).map(|(_, f)| f.clone()).collect();
+        let mut instead = refused::instead(&files.left_out.iter().filter_map(|i| p.files.get(*i)).collect::<Vec<_>>(), &url);
+        let mut seen: Vec<&(FileIn, String)> = pictures.iter().filter(|(f, _)| went.contains(f)).collect();
+        let text_of = |seen: &[&(FileIn, String)]| self.text_in(Some(guild), &seen.iter().fold(content.clone(), |c, (_, words)| stickers::without(&c, words)));
         let with = |instead: &Option<LinkIn>| p.links.iter().chain(instead).cloned().collect::<Vec<_>>();
-        let card = p.card.filter(|_| p.files.is_empty()).map(BridgeCard::from);
-        let mut text = with_links(&content, &with(&instead));
-        let mut sent = self.client.bridge_post_card(&group, &p.author.name, &text, &files, quote.as_ref(), card.as_ref()).await;
-        if let Some(e) = sent.as_ref().err().filter(|e| refused::refused(e)) {
+        let card = p.card.filter(|_| all.is_empty()).map(BridgeCard::from);
+        let mut text = with_links(&text_of(&seen), &with(&instead));
+        // Nothing but a sticker: that's the message.
+        let only = (text.trim().is_empty() && all.is_empty() && !stickers.is_empty()).then(|| stickers.remove(0));
+        let mut is_one = false;
+        let mut sent = match &only {
+            Some(s) => self.post_sticker(&group, &p.author.name, s, quote.as_ref()).await.map(|(at, is)| {
+                is_one = is;
+                at
+            }),
+            None => self.client.bridge_post_card(&group, &p.author.name, &text, &files, quote.as_ref(), card.as_ref()).await,
+        };
+        if let Some(e) = sent.as_ref().err().filter(|e| only.is_none() && refused::refused(e)) {
             tracing::warn!("bridge: a post goes as words with a link: {e}");
             went.clear();
+            seen.clear();
             instead = refused::instead(&p.files.iter().collect::<Vec<_>>(), &url);
-            text = refused::words_only(&p.author.name, &content, &with(&instead), url);
+            text = refused::words_only(&p.author.name, &text_of(&seen), &with(&instead), url);
             sent = self.client.bridge_post_card(&group, &p.author.name, &text, &BridgeFiles::default(), quote.as_ref(), card.as_ref()).await;
         }
         let at = sent.map_err(e2s)?;
-        let placed = Placed { group, author: None, sent_at: at, channel: p.channel, thread: p.thread.as_ref().map(|t| t.id), copied: false, deleted: false, instead };
+        let placed = Placed { group, author: None, sent_at: at, channel: p.channel, thread: p.thread.as_ref().map(|t| t.id), copied: false, deleted: false, instead, words: None };
+        // First this: what's placed isn't posted again.
+        if let Some(s) = only.as_ref().filter(|_| is_one) {
+            self.store.add_sticker(p.id, &group, s.id, at)?;
+        }
         self.store.put(&[(p.id, placed)])?;
         self.keep().await;
         self.keep_card(p.id, card.as_ref(), &text)?;
+        for id in seen.iter().filter_map(|(f, _)| f.id) {
+            self.store.add_sticker(p.id, &group, id, 0)?;
+        }
         // The post is out, whatever becomes of this.
         if let Err(e) = self.ours_later(&MessageRef { group, author: me.clone(), sent_at: at }, p.id, &went) {
             tracing::warn!("bridge: a post's files won't be there for who joins later: {e}");
         }
+        let this = MessageRef { group, author: me, sent_at: at };
         if let Some(t) = starts {
-            self.add_thread(guild, p.channel, &MessageRef { group, author: me, sent_at: at }, t).await?;
+            self.add_thread(guild, p.channel, &this, t).await?;
+        }
+        let thread = root.as_ref().or(starts.map(|_| &this));
+        if let Err(e) = self.stickers_after(p.id, &p.author.name, &stickers, &group, thread).await {
+            tracing::warn!("bridge: a post goes without a sticker: {e}");
         }
         let need_avatar = p.author.avatar.as_ref().is_some_and(|k| gs.personas.get(&p.author.name) != Some(k));
         Ok(json!({"sent_at": at, "need_avatar": need_avatar}))
@@ -883,7 +958,7 @@ impl Bridge {
     }
 
     async fn edit(&self, e: Edit) -> Result<Value, String> {
-        let Some(p) = self.store.placed(e.id)? else { return Ok(json!({"skipped": "not bridged"})) };
+        let Some(mut p) = self.store.placed(e.id)? else { return Ok(json!({"skipped": "not bridged"})) };
         if p.author.is_some() || p.deleted {
             return Ok(json!({"skipped": "not ours to edit"}));
         }
@@ -894,17 +969,26 @@ impl Bridge {
         links.extend(p.instead.clone());
         let guild = self.state().guild_of(p.channel);
         let card = e.card.filter(|_| !p.copied).map(BridgeCard::from);
-        let content = self.text_in(guild, e.in_words.as_deref().filter(|_| p.copied).unwrap_or(&e.content));
+        let content = self.without_sent(e.id, &e.stickers, e.in_words.as_deref().filter(|_| p.copied).unwrap_or(&e.content))?;
+        let content = self.text_in(guild, &content);
         let mut text = with_links(&content, &links);
+        if text.trim().is_empty() && self.is_sticker(e.id, &p)? {
+            self.unsay(e.id, p).await?;
+            return Ok(json!({}));
+        }
         self.video_goes(e.id, &p, card.as_ref().filter(|c| c.fits(&text)).map(|c| c.url.as_str())).await?;
-        let mut sent = self.client.bridge_edit_card(&p.group, p.sent_at, &e.author.name, &text, card.as_ref()).await;
+        let mut sent = self.say(e.id, &p, &e.author.name, &text, card.as_ref()).await;
         if let (Some(why), Some(guild)) = (sent.as_ref().err().filter(|e| refused::refused(e)), guild) {
             tracing::warn!("bridge: an edit goes cut short, with a link: {why}");
             text = refused::words_only(&e.author.name, &content, &links, refused::on_discord(guild, p.thread.unwrap_or(p.channel), e.id));
             self.video_goes(e.id, &p, card.as_ref().filter(|c| c.fits(&text)).map(|c| c.url.as_str())).await?;
-            sent = self.client.bridge_edit_card(&p.group, p.sent_at, &e.author.name, &text, card.as_ref()).await;
+            sent = self.say(e.id, &p, &e.author.name, &text, card.as_ref()).await;
         }
-        sent.map_err(e2s)?;
+        let at = sent.map_err(e2s)?;
+        if at != p.said_at() {
+            p.words = Some(at);
+            self.store.put(&[(e.id, p)])?;
+        }
         self.keep().await;
         self.keep_card(e.id, card.as_ref(), &text)?;
         Ok(json!({}))
@@ -922,6 +1006,7 @@ impl Bridge {
                 if let Err(e) = self.video_goes(d.id, &p, None).await {
                     tracing::warn!("bridge: a card's video stays: {e}");
                 }
+                self.stickers_go(d.id, &p).await;
                 self.client.delete_message(&p.group, p.sent_at).await
             }
             // In a server the bridge was let into, its members' messages
@@ -951,27 +1036,6 @@ impl Bridge {
             self.video_goes(d.id, &p, None).await?;
         }
         r.map(|_| json!({})).map_err(e2s)
-    }
-
-    async fn react(&self, r: Target) -> Result<Value, String> {
-        let Some(p) = self.store.placed(r.id)? else { return Ok(json!({"skipped": "not bridged"})) };
-        // Kept under the emoji, or a guild emoji's id (its name can change).
-        let Some((key, emoji)) = self.reaction_in(self.state().guild_of(p.channel), &r.emoji) else {
-            return Ok(json!({"skipped": "not an emoji Signal takes"}));
-        };
-        let mut who = self.store.reactors(r.id, "d", &key)?;
-        let was = !who.is_empty();
-        let user = r.user.to_string();
-        who.retain(|u| u != &user);
-        if !r.remove {
-            who.push(user);
-        }
-        if was != !who.is_empty() {
-            let target = p.target(&self.client.me());
-            self.client.react(&target, emoji, !who.is_empty()).await.map_err(e2s)?;
-        }
-        self.store.set_reactors(r.id, "d", &key, &who)?;
-        Ok(json!({}))
     }
 
     async fn persona(&self, p: Persona) -> Result<Value, String> {
@@ -1049,7 +1113,7 @@ impl Bridge {
                 let at = slot(snowflake_ms(t.id))?;
                 let body = guild_core::bridge::body("Discord", &format!("🧵 {}", t.name));
                 items.push(guild_core::history::HistoryItem { author: me.clone(), sent_at: at, body, ..Default::default() });
-                placed.push((t.id, Placed { group, author: None, sent_at: at, channel: h.channel, thread: Some(t.id), copied: true, deleted: false, instead: None }));
+                placed.push((t.id, Placed { group, author: None, sent_at: at, channel: h.channel, thread: Some(t.id), copied: true, deleted: false, instead: None, words: None }));
                 root = Some(MessageRef { group, author: me.clone(), sent_at: at });
             }
         }
@@ -1071,7 +1135,7 @@ impl Bridge {
             let quote = target.map(|r| {
                 let text = if r.author == me { here.values().find(|(t, _)| *t == r.sent_at).map(|(_, b)| b.clone()) } else { None };
                 let text = text.or_else(|| self.client.message_text(&r)).unwrap_or_default();
-                Quote { author: r.author, sent_at: r.sent_at, text, ranges: vec![] }
+                Quote { author: r.author, sent_at: r.sent_at, text, ranges: vec![], group: None }
             });
             let (on, mut links) = self.files_on(it.id, &it.files)?;
             links.extend(it.links.iter().cloned());
@@ -1082,7 +1146,7 @@ impl Bridge {
             if !it.files.is_empty() {
                 files.push((it.id, on));
             }
-            placed.push((it.id, Placed { group, author: None, sent_at: at, channel: h.channel, thread: h.thread.as_ref().map(|t| t.id), copied: true, deleted: false, instead: None }));
+            placed.push((it.id, Placed { group, author: None, sent_at: at, channel: h.channel, thread: h.thread.as_ref().map(|t| t.id), copied: true, deleted: false, instead: None, words: None }));
             if h.thread.as_ref().is_some_and(|t| t.id == it.id) {
                 root = Some(MessageRef { group, author: me.clone(), sent_at: at });
             }
@@ -1176,9 +1240,15 @@ impl Bridge {
     /// What sigcord members do in bridged channels, to Fletcher, in order.
     pub async fn events(&self, mut rx: mpsc::UnboundedReceiver<BackendEvent>) {
         while let Some(ev) = rx.recv().await {
+            // (A control message's are the client's to read.)
+            let files: Vec<String> = match &ev {
+                BackendEvent::Message { body, attachments, .. } if !control::is_control_body(body) => attachments.iter().map(|a| a.id.clone()).collect(),
+                _ => vec![],
+            };
             if let Err(e) = self.on_event(ev).await {
                 tracing::warn!("bridge: {e}");
             }
+            self.done_with(&files);
         }
     }
 
@@ -1194,7 +1264,10 @@ impl Bridge {
                     return self.on_control(&st, &group, &author, &body);
                 }
                 if edit_of.is_none() && dm_peer(&group).as_ref() == Some(&author) {
-                    return self.confirm_attach(&author, &body).await;
+                    if !self.confirm_attach(&author, &body).await? {
+                        self.about_a_link(&author, &body).await?;
+                    }
+                    return Ok(());
                 }
                 let Some((guild, channel)) = st.by_group(&group) else { return Ok(()) };
                 // Disappearing and view-once messages stay on Signal.
@@ -1204,12 +1277,15 @@ impl Bridge {
                 if edit_of.is_none() && self.is_card_video(&MessageRef { group, author: author.clone(), sent_at }, &body, quote.as_ref(), &attachments) {
                     return Ok(());
                 }
-                let text = guild_core::rich::plain(&body, &meta.ranges, &|a: &Aci| self.client.name_in(&group, a));
-                let mut text = self.text_out(guild, &text);
+                let (mut text, mut marked) = self.text_out(guild, &group, &body, &meta.ranges);
                 if let Some(orig) = edit_of {
                     if let Some(id) = self.store.discord_of(&group, orig, Some(&author))? {
                         let thread = self.store.placed(id)?.and_then(|p| p.thread);
-                        self.emit("edit", json!({"channel": id_str(channel), "thread": thread.map(id_str), "id": id_str(id), "content": text}));
+                        let mut data = json!({"channel": id_str(channel), "thread": thread.map(id_str), "id": id_str(id), "content": text});
+                        if !marked.is_empty() {
+                            data["markdown"] = json!(marked);
+                        }
+                        self.emit("edit", data);
                     }
                     return Ok(());
                 }
@@ -1219,10 +1295,14 @@ impl Bridge {
                 }
                 let mut discord_sticker = None;
                 if let Some(s) = &sticker {
-                    text = format!("[sticker {}]", s.emoji);
+                    // (signal-cli doesn't say which emoji.)
+                    text = if s.emoji.is_empty() { "[sticker]".into() } else { format!("[sticker {}]", s.emoji) };
                     if let Some((t, d)) = self.sticker_out(guild, s) {
                         (text, discord_sticker) = (t, d);
                     }
+                }
+                if meta.poll.is_some() || sticker.is_some() {
+                    marked.clear();
                 }
                 let out = self.files_out(&attachments).await;
                 let (reply_to, thread) = match &quote {
@@ -1247,6 +1327,9 @@ impl Bridge {
                     "reply_to": reply_to.map(id_str),
                     "sent_at": sent_at,
                 });
+                if !marked.is_empty() {
+                    data["markdown"] = json!(marked);
+                }
                 if let Some(d) = discord_sticker {
                     data["sticker"] = d;
                 }
@@ -1261,7 +1344,7 @@ impl Bridge {
                 let ids: Vec<u64> = answer.as_ref().ok().and_then(|v| v["files"].as_array()).map_or(vec![], |l| l.iter().filter_map(|i| i.as_str()?.parse().ok()).collect());
                 let at = MessageRef { group, author: author.clone(), sent_at };
                 match (id, answer) {
-                    (Some(id), _) => self.store.put(&[(id, Placed { group, author: Some(author), sent_at, channel, thread, copied: false, deleted: false, instead: None })])?,
+                    (Some(id), _) => self.store.put(&[(id, Placed { group, author: Some(author), sent_at, channel, thread, copied: false, deleted: false, instead: None, words: None })])?,
                     (None, Err(e)) => tracing::warn!("bridge: Fletcher didn't post a message: {e}"),
                     (None, Ok(_)) => {}
                 }
@@ -1290,10 +1373,9 @@ impl Bridge {
     }
 
     /// Someone who manages a server, 1:1, with a code an attach is waiting
-    /// on: that guild may bridge into it. Any other 1:1 message is left
-    /// alone.
-    async fn confirm_attach(&self, author: &Aci, body: &str) -> Result<(), String> {
-        let Some((code, p)) = self.codes.lock().unwrap().find(body) else { return Ok(()) };
+    /// on: that guild may bridge into it. Whether it was that.
+    async fn confirm_attach(&self, author: &Aci, body: &str) -> Result<bool, String> {
+        let Some((code, p)) = self.codes.lock().unwrap().find(body) else { return Ok(false) };
         let reply = match self.client.manifest(&p.server) {
             _ if now_ms() >= p.expires => "That code has run out: run the bridge command on Discord again for a new one.".to_string(),
             None => "The bridge's account isn't in that server any more.".into(),
@@ -1316,10 +1398,11 @@ impl Bridge {
         };
         let dm = dm_group(author).ok_or("not a person's chat")?;
         self.client.send_text(&dm, &reply, None).await.map_err(e2s)?;
-        Ok(())
+        Ok(true)
     }
 
     fn deleted(&self, st: &State, group: &GroupId, sent_at: u64, author: &Aci) -> Result<(), String> {
+        self.never_later(&MessageRef { group: *group, author: author.clone(), sent_at })?;
         let Some((_, channel)) = st.by_group(group) else { return Ok(()) };
         let Some(id) = self.store.discord_of(group, sent_at, Some(author))? else { return Ok(()) };
         let Some(mut p) = self.store.placed(id)? else { return Ok(()) };
@@ -1350,9 +1433,13 @@ pub async fn run(bridge: std::sync::Arc<Bridge>, mut out: mpsc::UnboundedReceive
     let b = bridge.clone();
     tokio::spawn(async move { b.events(events).await });
     let b = bridge.clone();
+    tokio::spawn(async move { b.watch_linked().await });
+    let b = bridge.clone();
     tokio::spawn(async move { b.upload_later().await });
     let b = bridge.clone();
     tokio::spawn(async move { b.tell_again().await });
+    let b = bridge.clone();
+    tokio::spawn(async move { b.swaps().await });
     // Requests run one at a time, in order, an emoji sync, a file, an
     // author's picture and who reacted beside them; answers to ours don't wait.
     let (tx, mut rx) = mpsc::unbounded_channel::<(Option<u64>, String, Value)>();
@@ -1365,8 +1452,9 @@ pub async fn run(bridge: std::sync::Arc<Bridge>, mut out: mpsc::UnboundedReceive
         while let Some((id, op, data)) = rx.recv().await {
             // A sync may upload packs for minutes, and a file or a picture
             // waits its turn on Signal's servers: posts don't wait for them.
-            // And who asks who reacted doesn't wait for posts.
-            if matches!(op.as_str(), "emoji_sync" | "file" | "persona" | "card_video" | "reactions") {
+            // Nor does whoever asked for a code wait for a server being
+            // bridged, or who asks who reacted for posts.
+            if matches!(op.as_str(), "emoji_sync" | "file" | "persona" | "card_video" | "link" | "reactions") {
                 b.asked.fetch_sub(1, Ordering::SeqCst);
                 let b = b.clone();
                 tokio::spawn(async move {

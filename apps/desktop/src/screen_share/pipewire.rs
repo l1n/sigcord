@@ -7,6 +7,8 @@
 //!
 //! Frames are asked for in shared memory, which every compositor can
 //! give; graphics memory (DMA-BUF) would need a GPU context to read.
+//!
+//! Not translated: PipeWire's own properties, and causes for us.
 
 use super::spa::{self, May, Value};
 use super::Grab;

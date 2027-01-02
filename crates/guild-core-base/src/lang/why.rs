@@ -4,8 +4,8 @@
 use super::{english, now, Word};
 use std::fmt;
 
-/// Why, in words of ours (`ClientError::Invalid`): `word!("no such
-/// channel").into()`, or [`Why::said`] where it has parts. To code that
+/// Why, in words of ours (`ClientError::Invalid`): `word!("There's no
+/// such channel.").into()`, or [`Why::said`] where it has parts. To code that
 /// reads it, it's what people are told.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Why(Said);

@@ -150,8 +150,8 @@ fn markup_at(s: &str) -> Option<(DiscordEmoji, usize)> {
 /// A Discord message's text as ours: each `<:name:id>` the guild's that
 /// we have becomes `:ours:` (our apps draw it, official Signal shows the
 /// name between colons), and any other (another guild's, or one not
-/// synced yet) `:name:`, which is what Discord itself shows when it
-/// can't draw one.
+/// synced yet) `:name:`, as Discord itself shows one it can't draw, and as
+/// it'll be called here if its picture comes: then our apps draw it.
 pub fn to_signal_text(text: &str, ours: impl Fn(u64) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -160,7 +160,7 @@ pub fn to_signal_text(text: &str, ours: impl Fn(u64) -> Option<String>) -> Strin
         match markup_at(&rest[i..]) {
             Some((e, n)) => {
                 out.push(':');
-                out.push_str(&ours(e.id).unwrap_or(e.name));
+                out.push_str(&ours(e.id).unwrap_or_else(|| base_name(&e.name)));
                 out.push(':');
                 rest = &rest[i + n..];
             }
@@ -374,7 +374,7 @@ mod tests {
         }
 
         let ours = |id: u64| (id == 42).then(|| "dance_2".to_string());
-        assert_eq!(to_signal_text("hi <a:dance:42> and <:PogChamp:7>!", ours), "hi :dance_2: and :PogChamp:!");
+        assert_eq!(to_signal_text("hi <a:dance:42> and <:PogChamp:7>!", ours), "hi :dance_2: and :pogchamp:!");
         assert_eq!(to_signal_text("a < b, <@123> and <:x:1", ours), "a < b, <@123> and <:x:1");
         let theirs = |n: &str| (n == "dance_2").then(|| dance.clone());
         assert_eq!(to_discord_text(":dance_2: at 10:30 :dance_2::dance_2:", theirs), "<a:dance:42> at 10:30 <a:dance:42><a:dance:42>");

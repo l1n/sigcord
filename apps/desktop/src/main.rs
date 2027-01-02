@@ -25,6 +25,8 @@ mod appearance;
 mod both_ways;
 mod bridge;
 mod copied;
+#[cfg(any(test, feature = "screenshot"))]
+mod cut_off;
 mod demo_bot;
 mod dialogs;
 mod discovery;

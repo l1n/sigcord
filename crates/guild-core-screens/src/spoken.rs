@@ -209,6 +209,11 @@ pub fn emoji(e: &crate::control::ReactionEmoji) -> String {
     }
 }
 
+/// A line with [`crate::rich::COVER`]s in it as it's said: not four squares.
+pub fn aloud(line: &str) -> String {
+    line.replace(crate::rich::COVER, words().hidden.text())
+}
+
 /// A message's text as it's read: a hidden spoiler as "spoiler", a custom
 /// emoji by its name, and a bare link by its site: the whole address,
 /// read a letter at a time, is noise.
@@ -219,7 +224,7 @@ fn text(spans: &[Span], spoilers: bool) -> String {
         let hidden = s.style.spoiler && !spoilers;
         if hidden {
             if !in_spoiler {
-                out.push_str(tr!("spoiler", in "what a screen reader says in place of words that are hidden until they're tapped"));
+                out.push_str(words().hidden.text());
             }
             in_spoiler = true;
             continue;
@@ -317,9 +322,11 @@ pub fn message(m: &MessageView) -> Said {
             parts.push(tr!("from {channel}", in "where a message in a followed channel was posted first, said by a screen reader", channel = from));
         }
         if let Some(q) = &m.quote {
-            // The start of it, as the line above the message shows.
-            let start = crate::report::cut(&q.text, 80);
-            let cut = start.chars().count() < q.text.trim().chars().count();
+            // The start of it, as the line above the message shows; its
+            // covers as the message's own are said.
+            let text = aloud(&q.text);
+            let start = crate::report::cut(&text, 80);
+            let cut = start.chars().count() < text.trim().chars().count();
             parts.push(if start.is_empty() {
                 tr!("replying to {name}", in "what a screen reader says of a message, before what it says", name = q.author_name)
             } else {
@@ -370,8 +377,9 @@ pub fn message(m: &MessageView) -> Said {
     Said { who, said, shown }
 }
 
-/// The view with its `spoken`, from its own fields.
+/// The view with its `spoken` and its `line`, from its own fields.
 pub fn with_message(mut m: MessageView) -> MessageView {
+    m.line = crate::message_line::of(&m);
     m.spoken = message(&m);
     m
 }
@@ -452,6 +460,8 @@ pub struct Words {
     /// A message's own actions, beside its menu's and [`does`].
     pub go_to_quoted: Word,
     pub show_spoilers: Word,
+    /// In place of words that are covered.
+    pub hidden: Word,
     pub show_picture: Word,
     /// The voice message button: held by others, tapped to start and tapped
     /// to send with a screen reader on, whose taps can't be held.
@@ -481,6 +491,7 @@ pub const fn words() -> Words {
         follow: word!("Follow", in "an action on a channel that can be joined, offered by a screen reader"),
         go_to_quoted: word!("Go to the message replied to"),
         show_spoilers: word!("Show spoilers"),
+        hidden: word!("spoiler", in "what a screen reader says in place of words that are hidden until they're tapped"),
         show_picture: word!("Show the picture"),
         record: word!("Record a voice message"),
         record_hint: word!("start recording", in "what a tap does, after a screen reader's own \"double tap to\""),

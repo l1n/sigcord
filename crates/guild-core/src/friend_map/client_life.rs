@@ -70,7 +70,7 @@ impl Client {
     pub async fn map_ask(&self, friend: &Aci, kind: AskKind) -> CResult<String> {
         let blocked = self.inner.engine.lock().unwrap().is_blocked(friend);
         if blocked || (kind == AskKind::Location && !self.map_talks_to(friend)) {
-            return Err(ClientError::Invalid(word!("only someone you have a chat with can be asked").into()));
+            return Err(ClientError::Invalid(word!("Only someone you have a chat with can be asked.").into()));
         }
         let (name, at) = (self.display_name(friend), now_ms());
         let outs = self.inner.map.map.lock().unwrap().ask(friend, kind, at).map_err(|e| ClientError::Invalid(e.into()))?;
@@ -106,8 +106,8 @@ impl Client {
     /// A 1:1 chat, not a message request, nor blocked.
     fn map_talks_to(&self, who: &Aci) -> bool {
         let e = self.inner.engine.lock().unwrap();
-        who != e.me() && !e.is_blocked(who) && e.channels_view(crate::HOME).categories.iter().flat_map(|c| &c.channels).any(|c| {
-            c.kind == "dm" && !c.request && !c.blocked && crate::client::group_id(&c.group).ok().and_then(|g| crate::ids::dm_peer(&g)).as_ref() == Some(who)
+        who != e.me() && !e.is_blocked(who) && !asks_to_talk(&e, who) && e.channels_view(crate::HOME).categories.iter().flat_map(|c| &c.channels).any(|c| {
+            c.kind == "dm" && !c.blocked && crate::client::group_id(&c.group).ok().and_then(|g| crate::ids::dm_peer(&g)).as_ref() == Some(who)
         })
     }
 

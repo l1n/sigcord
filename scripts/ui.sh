@@ -4,13 +4,16 @@
 #   scripts/ui.sh SERIAL dump               labels on screen, with their centres
 #   scripts/ui.sh SERIAL tap REGEX          tap the first label matching REGEX
 #   scripts/ui.sh SERIAL wait REGEX [SECS]  wait (default 60 s) until a label matches
+#   scripts/ui.sh SERIAL start ARGS...      am start -W ARGS, or what's in front after 90 s:
+#                                           an activity that something came over as it started is
+#                                           never drawn, and am waits for that for good
 #
 # A label is a node's content-desc, else its text (Flutter puts its
 # semantics labels in content-desc). An empty text field is "(text field)":
 # what it says while it's empty isn't in what uiautomator gives. SERIAL is
 # adb's, e.g. emulator-5554.
 set -euo pipefail
-serial="${1:?usage: scripts/ui.sh SERIAL dump|tap REGEX|wait REGEX [SECS]}"
+serial="${1:?usage: scripts/ui.sh SERIAL dump|tap REGEX|wait REGEX [SECS]|start ARGS...}"
 cmd="${2:-dump}"
 adb="${SG_ADB:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb}"
 [[ "$serial" == emulator-* ]] || { echo "ui.sh drives emulators only, not $serial" >&2; exit 2; }
@@ -53,5 +56,13 @@ case "$cmd" in
       sleep 2
     done
     echo "found $re after $((SECONDS - t0))s" ;;
-  *) sed -n '2,11p' "$0"; exit 2 ;;
+  start)
+    shift 2; rc=0
+    said="$("$adb" -s "$serial" shell timeout 90 am start -W "$@" 2>&1)" || rc=$?
+    [ "$rc" != 0 ] || exit 0
+    front="$("$adb" -s "$serial" shell dumpsys window | tr -d '\r' | sed -n 's/.*mCurrentFocus=Window{[^ ]* [^ ]* \([^ }]*\)}.*/\1/p')"
+    [ "$rc" != 124 ] || said="not up after 90 s. $said"
+    echo "am start $*: $said ${front%%$'\n'*} is in front" >&2
+    exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 2 ;;
 esac

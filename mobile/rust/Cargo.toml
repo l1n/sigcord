@@ -1,29 +1,30 @@
 [workspace]
 resolver = "2"
 members = ["guild-presage", "guild-ffi"]
+exclude = ["repo"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 
-# Same patches as presage's own workspace (rev 81815ab): presage-store-sqlite
+# Same patches as presage's own workspace (rev 9702e80): presage-store-sqlite
 # needs whisperfish's libsqlite3-sys fork.
 [patch.crates-io]
 # Vendored with a small patch (nothing is cleaned up at exit): see
 # third_party/libsqlite3-sys/SIGCORD-PATCH.md.
-libsqlite3-sys = { path = "../../third_party/libsqlite3-sys" }
+libsqlite3-sys = { path = "repo/third_party/libsqlite3-sys" }
 
 # Our presage, vendored with a small patch (its stored groups keep
 # announcement-only): see third_party/presage/SIGCORD-PATCH.md.
 [patch."https://github.com/whisperfish/presage"]
-presage = { path = "../../third_party/presage/presage" }
-presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite" }
+presage = { path = "repo/third_party/presage/presage" }
+presage-store-sqlite = { path = "repo/third_party/presage/presage-store-sqlite" }
 
 # And the libsignal-service under it, so no message is lost to a session set
 # aside: see third_party/presage/libsignal-service/SIGCORD-PATCH.md.
 [patch."https://github.com/whisperfish/libsignal-service-rs"]
-libsignal-service = { path = "../../third_party/presage/libsignal-service" }
+libsignal-service = { path = "repo/third_party/presage/libsignal-service" }
 
 # Debug builds keep only line tables for our code (backtraces still name
 # the file and line) and no debug info for dependencies: full debug info

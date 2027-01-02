@@ -121,7 +121,7 @@ impl GuildApp {
                     .justify_end()
                     .gap_2()
                     .pt_3()
-                    .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+                    .child(Button::new("cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
                     .child(Button::new("block").danger().label(ask.block).on_click(press(true)))
                     .child(Button::new("ok").primary().label(ask.remove).on_click(press(false))),
             )

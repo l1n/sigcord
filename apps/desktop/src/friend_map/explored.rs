@@ -113,7 +113,7 @@ impl MapScreen {
                 }
                 col = col.child(heading(v.recap)).child(months);
             }
-            for (id, title, names) in [("countries", "Countries", &v.countries), ("regions", "Regions", &v.regions), ("cities", "Cities", &v.cities)] {
+            for (id, title, names) in [("countries", P.countries, &v.countries), ("regions", P.regions, &v.regions), ("cities", P.cities, &v.cities)] {
                 col = col.children(self.render_names_seen(id, title, names, open == Some(id), cx));
             }
         }
@@ -142,7 +142,7 @@ impl MapScreen {
         if v.empty.is_none() {
             col = col.child(div().flex().child(Button::new("map-forget").small().ghost().label(v.forget).on_click(cx.listener(move |_, _, window, cx| {
                 let map = cx.entity();
-                let q = guild_core::admin_view::Confirm { title: v.forget.into(), body: v.forget_ask.into(), action: "Forget".into(), danger: true, ..Default::default() };
+                let q = guild_core::admin_view::Confirm { title: v.forget.into(), body: v.forget_ask.into(), action: P.forget.to_string(), danger: true, ..Default::default() };
                 crate::forms::confirm_asked(window, cx, q, None, move |_, cx| {
                     map.update(cx, |s, cx| {
                         s.client.map_clear_footprint();
@@ -155,10 +155,11 @@ impl MapScreen {
         col.child(credit(text, url).text_xs())
     }
 
-    fn render_names_seen(&self, id: &'static str, title: &str, names: &[Named], open: bool, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_names_seen(&self, id: &'static str, title: guild_core::lang::Word, names: &[Named], open: bool, cx: &mut Context<Self>) -> Option<Div> {
         if names.is_empty() {
             return None;
         }
+        let title = pages::counted(title.text(), names.len());
         let head = div()
             .id(id)
             .flex()
@@ -167,8 +168,8 @@ impl MapScreen {
             .cursor_pointer()
             .text_color(t::text_strong())
             .child(tw::icon(if open { "chevron-down" } else { "chevron-right" }, px(14.)).text_color(t::muted()))
-            .child(SharedString::from(format!("{title} ({})", names.len())))
-            .says(format!("{title} ({})", names.len()))
+            .child(SharedString::from(title.clone()))
+            .says(title)
             .on_click(cx.listener(move |s, _, _, cx| {
                 if let Some(e) = s.explored.as_mut() {
                     e.open = (!open).then_some(id);

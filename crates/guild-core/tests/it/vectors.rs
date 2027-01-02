@@ -497,6 +497,7 @@ fn refusal(e: &Value) -> ClientError {
         "onboard_first" => ClientError::OnboardFirst,
         "no_send" => ClientError::NoSend,
         "not_joined" => ClientError::NotJoined { server: e["server"].as_bool().unwrap() },
+        "group_ended" => ClientError::GroupEnded { server: e["server"].as_bool().unwrap() },
         "admins_only" => ClientError::AdminsOnly { server: e["server"].as_bool().unwrap() },
         "age_gate" => ClientError::AgeGate,
         "thread_archived" => ClientError::ThreadArchived,

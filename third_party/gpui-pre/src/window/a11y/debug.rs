@@ -43,6 +43,8 @@ pub(crate) struct NodeDebugInfo {
     pub element_id: Option<String>,
     /// Source location where the creating element was constructed.
     pub source_location: Option<&'static core::panic::Location<'static>>,
+    /// sigcord: what cuts it off, in the display's pixels ([`super::A11y::push_within`]).
+    pub within: Option<[f32; 4]>,
 }
 
 #[cfg(debug_assertions)]
@@ -125,6 +127,7 @@ impl A11yDebug {
                     // Only surface synthetic nodes; `false` is the default and
                     // would just be noise on every real node.
                     synthetic: info.synthetic.then_some(true),
+                    within: info.within,
                 })
                 .unwrap_or_default();
             #[cfg(not(debug_assertions))]
@@ -171,6 +174,7 @@ struct NodeProvenance<'a> {
     view: Option<&'a str>,
     source_location: Option<String>,
     synthetic: Option<bool>,
+    within: Option<[f32; 4]>,
 }
 
 fn node_to_json(
@@ -214,6 +218,9 @@ fn node_to_json(
     // sigcord: where it's drawn, in the display's pixels.
     if let Some(at) = node.bounds() {
         map.insert("bounds".into(), json!([at.x0, at.y0, at.x1, at.y1]));
+    }
+    if let Some(within) = provenance.within {
+        map.insert("within".into(), json!(within));
     }
 
     // Accessibility semantics for this node, grouped together.

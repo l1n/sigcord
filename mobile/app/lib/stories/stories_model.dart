@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../pure.dart';
 import '../store.dart';
 
 class StoriesModel extends ChangeNotifier {
@@ -111,7 +112,7 @@ List<Json> stories(Json row) => ((row['stories'] as List?) ?? const []).cast<Map
 String storyKey(Json s) => '${s['author']}:${s['sent_at']}';
 
 /// Ours, played as one row ("My Stories"), starting at [start].
-Json myRow(List<Json> mine, {int start = 0}) => {'chat': '', 'name': 'My Stories', 'is_group': false, 'unviewed': false, 'stories': mine, 'start': start, 'hidden': false};
+Json myRow(List<Json> mine, {int start = 0}) => {'chat': '', 'name': Pure.chat('stories', 'mine'), 'is_group': false, 'unviewed': false, 'stories': mine, 'start': start, 'hidden': false};
 
 /// A story's file, for a photo or video one.
 Json? storyFile(Json s) {

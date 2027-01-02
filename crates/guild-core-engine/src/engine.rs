@@ -32,7 +32,9 @@ pub mod inbox;
 mod code_came;
 mod linked;
 mod new_group;
+mod opened;
 mod person_menu;
+mod private_reply;
 pub mod mark_unread;
 pub mod unread;
 mod special_view;
@@ -51,6 +53,7 @@ pub mod read_at_newest;
 pub mod arrive;
 mod deleted;
 mod announce_only;
+mod ended;
 mod erased;
 pub mod above;
 pub mod files_again;
@@ -81,6 +84,9 @@ mod who_runs;
 pub const MAX_MESSAGES: usize = 5000;
 pub const CLIENT_NAME: &str = concat!("signal-guilds/", env!("CARGO_PKG_VERSION"));
 pub use crate::stored::{Poll, StoredMessage, Vote, HOME};
+
+/// A text and its styles.
+pub type Styled = (String, Vec<rich::BodyRange>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -122,11 +128,11 @@ pub enum Command {
     AutoModAct { server: ServerId, author: Aci, channel: String, why: String, excerpt: String },
     /// Pass a post on from a followed announcement channel: `header` then
     /// the text, with its attachments (downloaded and sent again).
-    Crosspost { target: GroupId, header: String, body: String, attachments: Vec<Attachment>, wait: CrosspostWait, source: MessageRef },
+    Crosspost { target: GroupId, header: String, body: Styled, attachments: Vec<Attachment>, wait: CrosspostWait, source: MessageRef },
     /// A followed post was edited (`edit`: its new text) or deleted
     /// (`None`): do the same to our copy of it in `target`, unless another
     /// of our devices already has. `at`: when the change was made.
-    CrosspostChange { target: GroupId, copy_sent_at: u64, header: String, edit: Option<String>, wait: CrosspostWait, at: u64 },
+    CrosspostChange { target: GroupId, copy_sent_at: u64, header: String, edit: Option<Styled>, wait: CrosspostWait, at: u64 },
     /// Download, check and open a history answer meant for us, keeping
     /// only the channels `sender` may vouch for.
     /// It's `page` of each; `all`: those whose beginning is in it.
@@ -231,6 +237,10 @@ pub enum Hold {
     /// Only its Signal admins post: an announcement channel, or a group
     /// set so (Signal's "Send messages: Only admins").
     AdminsOnly { server: bool },
+    /// An admin ended its Signal group (engine/ended.rs).
+    Ended { server: bool },
+    /// A 1:1 chat with somebody we blocked (engine/opened.rs).
+    Blocked,
     /// Age-restricted, and we haven't said we're old enough.
     AgeGate,
     /// The channel's permissions don't let us react.
@@ -520,6 +530,9 @@ pub struct EngineSnapshot {
     /// only.
     #[serde(default, skip_serializing_if = "crate::chat_style::Styles::is_empty")]
     pub styles: crate::chat_style::Styles,
+    /// Signal groups that were ended, and when (engine/ended.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ended: BTreeMap<GroupId, ended::Ended>,
 }
 
 /// How much message history to keep in memory.
@@ -709,6 +722,8 @@ pub struct Engine {
     saving: saving::Saving,
     pub progress: crate::history_progress::Progress,
     /// Something other than messages changed since the last save.
+    /// Signal groups that were ended (engine/ended.rs).
+    ended: ended::Ends,
     state_dirty: bool,
     reassembler: Reassembler,
     /// Files that came with a piece of a control message, by its sender and
@@ -830,6 +845,7 @@ impl Engine {
             late: Default::default(),
             saving: Default::default(),
             progress: Default::default(),
+            ended: Default::default(),
             state_dirty: false,
             reassembler: Reassembler::default(),
             piece_files: HashMap::new(),
@@ -893,6 +909,7 @@ impl Engine {
             arranged: self.arranged.clone(),
             profiles: self.profiles.clone(),
             files: self.files.kept.clone(),
+            ended: self.ended.groups.clone(),
         }
     }
 
@@ -943,6 +960,7 @@ impl Engine {
         self.arranged = s.arranged;
         self.profiles = s.profiles;
         self.files.kept = s.files;
+        self.ended.groups = s.ended;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
         self.edits_from_save();
         self.clients_from_save();
@@ -1388,6 +1406,7 @@ impl Engine {
                 disappearing_timer: None,
                 access: Default::default(),
                 avatar: String::new(),
+                ended: false,
             },
         );
         self.state_dirty = true;
@@ -1678,7 +1697,7 @@ impl Engine {
         };
         // A non-admin's post in an announcement-only group, which Signal's
         // apps drop (engine/announce_only.rs).
-        if from_blocked || self.not_for_announcements(&ev) {
+        if from_blocked || self.not_for_announcements(&ev) || self.after_the_end(&ev) {
             return (changes, cmds);
         }
         if let Some(cmds) = self.from_deleted(&ev) {
@@ -1883,6 +1902,7 @@ impl Engine {
                 self.forget_styles(&[crate::chat_style::Place::Chat(group)]);
                 changes.push(Change::Servers);
             }
+            BackendEvent::GroupEnded { group, at } => changes.extend(self.group_ended(group, at)),
             BackendEvent::Typing { group, author, started } => {
                 let now = self.now();
                 let t = self.typing.entry(group).or_default();
@@ -2005,6 +2025,7 @@ impl Engine {
                     }
                     return (changes, cmds);
                 }
+                let quote = quote.and_then(|q| self.allowed_quote(&group, &author, q));
                 // Someone came through one of our invite codes.
                 if edit_of.is_none() && author != self.me && dm_peer(&group).is_some() {
                     if let Some(code) = crate::invite_code::claimed_code(&body) {
@@ -2023,7 +2044,7 @@ impl Engine {
                 // The 1:1 keeps its copy too, read and without a notification.
                 let mut quiet = false;
                 if edit_of.is_none() && author != self.me && dm_peer(&group).as_ref() == Some(&author) {
-                    if let Some(q) = quote.as_ref().filter(|q| q.author == self.me && q.sent_at != 0) {
+                    if let Some(q) = quote.as_ref().filter(|q| q.author == self.me && q.sent_at != 0 && q.group.is_none()) {
                         match self.app_answer(&author, q.sent_at, sent_at, &body) {
                             Some((ch, c)) => {
                                 changes.extend(ch);
@@ -2058,7 +2079,7 @@ impl Engine {
                 if let Some(t) = self.typing.get_mut(&group) {
                     t.remove(&author);
                 }
-                if self.ensure_dm(&group) {
+                if self.ensure_dm(&group) || self.becomes_request(&group, &author) {
                     changes.push(Change::Channels { server: HOME.into() });
                 }
                 // Writing to someone accepts their requests, as in Signal.
@@ -2094,11 +2115,12 @@ impl Engine {
                     // Our copies of it, if it's a followed post, found by
                     // its text before the edit.
                     let copies = self.lookup(&r).filter(|m| m.attachments.is_empty()).map(|m| self.crosspost_copies(group, &m)).unwrap_or_default();
-                    let edit = Patch::Edit(body.clone(), meta.ranges, meta.previews);
+                    let text = (!copies.is_empty()).then(|| self.passed_on_text(&group, &r.author, &body, &meta.ranges)).unwrap_or_default();
+                    let edit = Patch::Edit(body, meta.ranges, meta.previews);
                     if self.patch_message(&r, edit.clone()) {
                         changes.push(Change::Messages { group });
                         for (target, copy_sent_at, header, wait) in copies {
-                            cmds.push(Command::CrosspostChange { target, copy_sent_at, header, edit: Some(self.passed_on_text(&group, &r.author, &body)), wait, at: sent_at });
+                            cmds.push(Command::CrosspostChange { target, copy_sent_at, header, edit: Some(text.clone()), wait, at: sent_at });
                         }
                     } else {
                         self.patch_early(r.clone(), edit);
@@ -2123,7 +2145,7 @@ impl Engine {
                 let in_card = self.comes_into_card(&r, &body, quote.as_ref(), sticker.as_ref(), &attachments, &meta);
                 quiet |= in_card;
                 if !in_card && !meta.view_once && meta.timer().is_none() && meta.special.is_none() {
-                    cmds.extend(self.crossposts(group, &author, sent_at, &body, &attachments));
+                    cmds.extend(self.crossposts(group, &author, sent_at, (&body, &meta.ranges), &attachments));
                 }
                 // One of our bot's slash commands.
                 if author != self.me && edit_of.is_none() {
@@ -3009,6 +3031,7 @@ impl Engine {
         self.acting.recording = true;
         let (changes, cmds) = self.handle(ev);
         self.acting.recording = false;
+        self.went(group, sent_at);
         // e.g. passing our own announcement on to servers that follow it
         self.deferred.extend(cmds);
         changes
@@ -3079,8 +3102,12 @@ impl Engine {
                 vec![Command::React { group: target.group, target: target.clone(), emoji: e, remove: !add }],
             ));
         };
-        if let ReactionEmoji::Custom(name) = &emoji {
-            if m.emoji_named(name).is_none() {
+        // One the server has no more can still be taken back by who has it
+        // there. Its usual emoji went with it: what's on Signal says which
+        // that was.
+        let gone = matches!(&emoji, ReactionEmoji::Custom(name) if m.emoji_named(name).is_none());
+        if let (ReactionEmoji::Custom(name), true) = (&emoji, gone) {
+            if add || !self.reaction_mut(target).overlay_of(&me).contains(&emoji) {
                 return Err(not_of_server(name));
             }
         }
@@ -3090,7 +3117,14 @@ impl Engine {
             }
         }
         let state = self.reaction_mut(target);
-        let before = state.signal_projection(&me, Some(&m)).or_else(|| state.signal_of(&me).map(String::from));
+        let on_signal = state.signal_of(&me).map(String::from);
+        // It can also be that of an older one of ours (`swap_reaction`).
+        let stands = |s: &String| state.overlay_of(&me).iter().any(|e| &fallback_for(e, Some(&m)) == s);
+        let before = match on_signal {
+            s if gone => s,
+            Some(s) if stands(&s) => Some(s),
+            s => state.signal_projection(&me, Some(&m)).or(s),
+        };
         state.apply_overlay(&me, emoji.clone(), add, at);
         let after = state.signal_projection(&me, Some(&m));
         let mut cmds = vec![Command::SendControl {
@@ -3107,6 +3141,33 @@ impl Engine {
                 cmds.push(Command::React { group: target.group, target: target.clone(), emoji: old.clone(), remove: true });
             }
             _ => {}
+        }
+        Ok((vec![Change::Messages { group: target.group }], cmds))
+    }
+
+    /// A bridge's reaction to a message in a server takes another's place
+    /// there: `new` is added, then `old` goes. Signal hears of it only if what
+    /// it has from us stands for nothing any more: each change there is news
+    /// to the message's author.
+    pub fn swap_reaction(&mut self, target: &MessageRef, new: Option<ReactionEmoji>, old: Option<ReactionEmoji>) -> Result<(Vec<Change>, Vec<Command>), String> {
+        let (me, at) = (self.me.clone(), self.now());
+        // Not translated: only a bridge does this, and its log has it.
+        let m = self.server_of_group(&target.group).cloned().ok_or("not a server channel")?;
+        if self.store.is_none() {
+            self.state_dirty = true;
+        }
+        let state = self.reaction_mut(target);
+        let mut cmds = vec![];
+        for (emoji, add) in new.map(|e| (e, true)).into_iter().chain(old.map(|e| (e, false))) {
+            state.apply_overlay(&me, emoji.clone(), add, at);
+            cmds.push(Command::SendControl { group: m.control_group.id, event: ControlEvent::Reaction { target: target.clone(), emoji, add } });
+        }
+        let on_signal = state.signal_of(&me).map(String::from);
+        let stands = on_signal.as_ref().is_some_and(|s| state.overlay_of(&me).iter().any(|e| &fallback_for(e, Some(&m)) == s));
+        let to = state.signal_projection(&me, Some(&m));
+        if let Some((emoji, remove)) = to.map(|e| (e, false)).or(on_signal.map(|e| (e, true))).filter(|_| !stands) {
+            state.apply_signal(&me, &emoji, remove, at);
+            cmds.push(Command::React { group: target.group, target: target.clone(), emoji, remove });
         }
         Ok((vec![Change::Messages { group: target.group }], cmds))
     }
@@ -3554,7 +3615,8 @@ impl Engine {
         if msg.view_once {
             return view_once::once_text(msg.once.as_ref()).into();
         }
-        let text = rich::plain(&msg.body, &msg.ranges, &|a| self.display_name(a, manifest));
+        // On a lock screen too: what's behind a spoiler stays there.
+        let text = rich::covered(&msg.body, &msg.ranges, &|a| self.display_name(a, manifest));
         let text = text.trim();
         if !text.is_empty() {
             const MAX: usize = 200;
@@ -3591,6 +3653,7 @@ impl Engine {
         }
         match self.locate(group) {
             Some((s, Some(c))) => crate::lang::facts([format!("#{}", c.name), s.manifest.name.clone()]),
+            // Not translated: a name.
             _ => self.groups.get(group).map(|g| g.title.clone()).unwrap_or_else(|| "Signal".into()),
         }
     }
@@ -3837,9 +3900,10 @@ impl Engine {
                     join_note: None,
                     disappearing: g.disappearing_timer,
                     muted: self.is_muted(&g.group.id),
-                    request: self.is_request(&g.group.id),
+                    request: self.asks_request(&g.group.id),
                     blocked: dm_peer(&g.group.id).is_some_and(|p| self.blocked.contains(&p)),
                     can_call: dm_peer(&g.group.id).is_some_and(|p| p != self.me && !self.blocked.contains(&p)) && !self.is_request(&g.group.id),
+                    ended: g.ended,
                     safety_changed: dm_peer(&g.group.id).is_some_and(|p| self.safety_changed.contains(&p)),
                     tags: vec![],
                     bridged: None,
@@ -3950,6 +4014,7 @@ impl Engine {
                             request: false,
                             blocked: false,
                             can_call: false,
+                            ended: self.has_ended(&c.group.id),
                             safety_changed: false,
                             tags: c.tags.clone(),
                             bridged: self.channel_bridged(m, c),
@@ -4294,13 +4359,16 @@ impl Engine {
         let crosspost = manifest.and_then(|m| self.crosspost_of(m, group, msg));
         // A webhook's post shows the webhook's name, and the post.
         let webhook = manifest.and_then(|m| self.webhook_of(m, group, msg));
+        let said = if webhook.is_some() && msg.sticker.is_some() { crate::bridge::beside_sticker(&msg.body) } else { &msg.body };
+        let headless;
         let (text, ranges): (&str, &[rich::BodyRange]) = if crosspost.is_some() || webhook.is_some() {
-            (msg.body.split_once('\n').map(|x| x.1).unwrap_or(""), &[])
+            headless = crate::discord::after_head(said, &msg.ranges);
+            (&headless.0, &headless.1)
         } else {
             (&msg.body, &msg.ranges)
         };
         // One from Discord is in its markdown, or came with what stands for it.
-        let discord = manifest.filter(|_| !msg.deleted).and_then(|m| Self::discord_post(m, group, &msg.author, &msg.body, &msg.ranges));
+        let discord = manifest.filter(|_| !msg.deleted).and_then(|m| Self::discord_post(m, group, &msg.author, said, &msg.ranges));
         let call = msg.call.as_ref().map(|c| {
             let now = self.wall();
             let line = if c.group { tr!("{name} started a group call", name = self.display_name(&msg.author, manifest)) } else { c.words(now, msg.sent_at) };
@@ -4349,7 +4417,7 @@ impl Engine {
         });
         crate::spoken::with_message(MessageView {
             ephemeral: false,
-            sending: None,
+            sending: self.unheard_view(group, msg),
             call,
             crosspost,
             webhook,
@@ -4375,21 +4443,27 @@ impl Engine {
             group_mentions,
             source: rich::source(&msg.body, &msg.ranges),
             body,
+            line: None,
             quote: msg.quote.as_ref().map(|q| {
+                // A private reply's is another chat's.
+                let (group, manifest) = match &q.group {
+                    Some(g) => (g, self.server_of_group(g)),
+                    None => (group, manifest),
+                };
                 // A quoted webhook or bridged post reads "@Dee …", as it
                 // shows, not "@Ada 🪝 Dee …". What official Signal shows
                 // is untouched: its own quote of Ada's message.
                 let hook = manifest.and_then(|m| Self::webhook_name(m, group, &q.author, &q.text));
-                let (text, ranges): (&str, &[rich::BodyRange]) = match hook {
-                    Some(_) => (q.text.split_once('\n').map(|x| x.1).unwrap_or(""), &[]),
-                    None => (&q.text, &q.ranges),
+                let (text, ranges) = match hook {
+                    Some(_) => crate::discord::after_head(&q.text, &q.ranges),
+                    None => (q.text.clone(), q.ranges.clone()),
                 };
                 // A reply to view-once media never shows it (Signal's
                 // "View-once media"), whatever the quote carries.
                 let once = self.is_view_once(&MessageRef { group: *group, author: q.author.clone(), sent_at: q.sent_at });
                 let mut text = match once {
                     true => view_once::once_text(None).into(),
-                    false => self.discord_quoted(manifest, group, q).unwrap_or_else(|| rich::plain(text, ranges, &name_of)),
+                    false => self.discord_quoted(manifest, group, q).unwrap_or_else(|| rich::covered(&text, &ranges, &name_of)),
                 };
                 // A quoted contact card or payment has no text of its own.
                 if text.is_empty() {
@@ -4402,6 +4476,7 @@ impl Engine {
                     author_name: hook.unwrap_or_else(|| self.display_name(&q.author, manifest)),
                     sent_at: q.sent_at,
                     text,
+                    from: self.quoted_in(q),
                 }
             }),
             sticker: msg.sticker.clone(),
@@ -4514,8 +4589,8 @@ impl Engine {
             preview: root
                 .as_ref()
                 .map(|r| {
-                    let discord = Self::discord_post(m, g, &r.author, &r.body, &r.ranges).map(|d| crate::discord::words(&d));
-                    let body = discord.as_deref().unwrap_or(&r.body);
+                    let discord = Self::discord_post(m, g, &r.author, &r.body, &r.ranges).map(|d| crate::discord::covered(&d));
+                    let body = &*discord.unwrap_or_else(|| rich::covered(&r.body, &r.ranges, &|a| self.display_name(a, Some(m))));
                     match body.split_once('\n') {
                         Some((first, rest)) if first.trim() == t.name.trim() => rest.chars().take(200).collect(),
                         None if body.trim() == t.name.trim() => String::new(),
@@ -4755,12 +4830,13 @@ impl Engine {
             if have {
                 continue;
             }
+            let quote = it.quote.take().and_then(|q| self.allowed_quote(&g, &it.author, q));
             let mut msg = StoredMessage {
                 author: it.author,
                 sent_at: it.sent_at,
                 received_at: it.sent_at,
                 body: it.body,
-                quote: it.quote,
+                quote,
                 sticker: it.sticker,
                 // As live: view-once media is never kept.
                 attachments: if it.view_once { vec![] } else { it.attachments },
@@ -5334,9 +5410,17 @@ impl Engine {
         format!("📢 {source} · {author}")
     }
 
+    /// A passed-on post's text, under its header.
+    pub fn crosspost_text(header: &str, (text, ranges): &Styled) -> Styled {
+        match text.is_empty() {
+            true => (header.into(), vec![]),
+            false => crate::discord::headed(header, text, ranges.clone()),
+        }
+    }
+
     /// A new post in an announcement channel that we pass on into other
     /// servers' channels. Not passed-on posts themselves (no loops).
-    fn crossposts(&self, g: GroupId, author: &Aci, sent_at: u64, body: &str, atts: &[Attachment]) -> Vec<Command> {
+    fn crossposts(&self, g: GroupId, author: &Aci, sent_at: u64, (body, ranges): (&str, &[rich::BodyRange]), atts: &[Attachment]) -> Vec<Command> {
         if body.starts_with("📢 ") || (body.trim().is_empty() && atts.is_empty()) {
             return vec![];
         }
@@ -5357,7 +5441,7 @@ impl Engine {
                 out.push(Command::Crosspost {
                     target: t.group.id,
                     header: Self::crosspost_header(&f.source, &name),
-                    body: self.passed_on_text(&g, author, body),
+                    body: self.passed_on_text(&g, author, body, ranges),
                     attachments: atts.iter().take(4).cloned().collect(),
                     wait: self.follow_wait(f),
                     source: MessageRef { group: g, author: author.clone(), sent_at },
@@ -5401,7 +5485,7 @@ impl Engine {
             .collect();
         let sizes: Vec<u64> = src.attachments.iter().take(4).map(|a| a.size).collect();
         let me = self.me.0.clone();
-        let body = self.passed_on_text(&g, &src.author, &src.body);
+        let (body, _) = self.passed_on_text(&g, &src.author, &src.body, &src.ranges);
         let mut out = vec![];
         for (target, source, wait) in follows {
             self.prepare_view(&target, 100, None);
@@ -5712,6 +5796,7 @@ mod request_tests {
             disappearing_timer: None,
             access: Default::default(),
             avatar: String::new(),
+            ended: false,
         };
         let asks = |cmds: &[Command]| cmds.iter().filter(|c| matches!(c, Command::SendControl { group, event: ControlEvent::SyncRequest { .. } } if *group == control)).count();
         let mut e = Engine::new(me.clone());

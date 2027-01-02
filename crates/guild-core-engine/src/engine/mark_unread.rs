@@ -250,6 +250,7 @@ mod tests {
             disappearing_timer: None,
             access: Default::default(),
             avatar: String::new(),
+            ended: false,
         };
         e.groups.insert(g, info);
         assert!(e.mark_chat_unread(&g));

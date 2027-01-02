@@ -31,6 +31,14 @@ to be a QR code on a phone that can't look at its own screen.
 * **What went wrong** is one of a few things someone can do something about
   (`linking::Trouble`), each a step with its own words. Signal's and the
   library's words for it are in the debug log only.
+* **An account without a phone number** can't be linked yet, and the screen
+  says so (`Trouble::NoNumber`). Signal's server takes them, and
+  Signal-Android 8.40.2 has the screens for it, switched off while they're
+  unfinished. Such an account has no PNI either, and no keys for one.
+  libsignal-service and presage take both for granted, down to what they keep
+  on disk (`RegistrationData`), so it's better done there, once such accounts
+  exist to try it on. Then we also declare `optionalPhoneNumber`, without
+  which the server refuses the link.
 * **No silent wait.** A code that doesn't come says what it waits for after
   5 seconds, and what to do after 30 (`lib/slow_wait.dart`). A button that
   can't do its thing says why.

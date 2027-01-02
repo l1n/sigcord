@@ -18,6 +18,7 @@ import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
 import 'copied.dart';
+import 'core_library.dart';
 import 'pure.dart';
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
@@ -65,7 +66,7 @@ typedef _FreeD = void Function(Pointer<Utf8>);
 /// libguild_ffi's sg_log_* (guild-ffi/src/debug_log.rs).
 class _Lib {
   _Lib() {
-    final lib = Platform.isAndroid ? DynamicLibrary.open('libguild_ffi.so') : DynamicLibrary.process();
+    final lib = coreLibrary();
     info = lib.lookupFunction<_InfoC, _InfoD>('sg_log_info');
     export = lib.lookupFunction<_ReqC, _ReqC>('sg_log_export');
     report = lib.lookupFunction<_ReqC, _ReqC>('sg_log_report');

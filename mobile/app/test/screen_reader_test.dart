@@ -222,11 +222,11 @@ void main() {
       'Search this server | button',
       'Members | button',
       startsWith('Welcome to #general! / '),
-      'Ada, 10:24 PM, evening owls owl eyes emoji | long press | actions: Reply, React with ❤️, Profile of Ada, About the owl eyes emoji',
+      'Ada, 10:24 PM, evening owls owl eyes emoji | long press | actions: Reply, React with ❤️, Reply Privately, Profile of Ada, About the owl eyes emoji',
       startsWith('Dee, from Discord, 10:24 PM, waving from the Discord side 👋'),
       startsWith('You, 10:24 PM, replying to Dee, “waving from the Discord side 👋 the bridge carries #general both ways”, welcome over, Dee 🦉 | long press | actions: Reply, React with ❤️, Go to the message replied to'),
       startsWith('Dee, from Discord, 10:24 PM, replying to You, “welcome over, Dee 🦉”, thanks!'),
-      'Grace, 10:24 PM, who\'s up for the 2am build?, 1 reaction, 😂 | long press | actions: Reply, React with ❤️, View Reactions, React with 😂, Profile of Grace',
+      'Grace, 10:24 PM, who\'s up for the 2am build?, 1 reaction, 😂 | long press | actions: Reply, React with ❤️, View Reactions, Reply Privately, React with 😂, Profile of Grace',
       startsWith('Linus, 10:24 PM, me, unfortunately'),
       startsWith('You, 10:24 PM, replying to Grace, “who\'s up for the 2am build?”, ship it shipit emoji, 5 reactions, party parrot emoji 2, 👍,'),
       'Upload a File, Create a Poll or Send a Contact | button',
@@ -244,7 +244,7 @@ void main() {
     // (Whoever is in voice comes and goes.)
     final voice = RegExp(r'^(Ada|Grace|Linus)$');
     expect([for (final l in heardLines(tester)) if (!voice.hasMatch(l)) l], [
-      'Home, 9 unread messages, from Linus and Grace | button',
+      'Home, 10 unread messages, from Linus and Grace | button',
       'Inbox | button',
       'Night Owls, unread | button | selected | long press | actions: Open the menu',
       'Add a server | button',
@@ -768,7 +768,7 @@ void main() {
     final spot = Pure.mapWord('pick_middle');
     await press(tester, spot);
     await app.settle();
-    hear(tester, 'On my way here');
+    hear(tester, 'On My Way Here');
     hear(tester, 'Name this place');
     await app.close();
   });

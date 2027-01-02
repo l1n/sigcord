@@ -1,6 +1,6 @@
 use super::*;
 use crate::emoji::Segment;
-use crate::rich::{RangeKind, Span};
+use crate::rich::{RangeKind, Span, Style};
 use proptest::prelude::*;
 
 /// A post's blocks as text: a style's letter and brackets round its words,
@@ -259,5 +259,141 @@ proptest! {
             prop_assert!(at <= b.from && b.from <= b.to && b.to <= l.spans.len());
             at = b.to;
         }
+    }
+}
+
+/// What's typed on Signal (our markers say the styles), as a bridge posts it.
+fn there(typed: &str) -> String {
+    let (body, ranges) = crate::rich::compose(typed);
+    posted(&body, &ranges)
+}
+
+fn in_posts(body: &str, ranges: &[BodyRange], most: usize) -> Vec<String> {
+    written(body, ranges, &|_| "Ada".into(), &|n| (n == "snowy_owl").then(|| "<:snowy_owl:12>".into()), most)
+}
+
+fn posted(body: &str, ranges: &[BodyRange]) -> String {
+    let posts = in_posts(body, ranges, 2000);
+    assert!(posts.len() < 2, "{posts:?}");
+    posts.concat()
+}
+
+#[test]
+fn what_goes_to_discord() {
+    for (typed, post) in [
+        // As it stands.
+        ("see you there", "see you there"),
+        ("**b** *i* ~~s~~ ||h|| `c`", "**b** *i* ~~s~~ ||h|| `c`"),
+        ("***both*** and **bold *and italic***", "***both*** and **bold *and italic***"),
+        ("||**the** butler||, sorry", "||**the** butler||, sorry"),
+        ("**two\nlines**", "**two\nlines**"),
+        ("```\nlet x = *p;\nlet y;\n```", "```\nlet x = *p;\nlet y;\n```"),
+        // What would turn into something.
+        ("\\*\\*as typed\\*\\*", "\\*\\*as typed\\*\\*"),
+        ("# no head", "\\# no head"),
+        ("- a\n- b", "\\- a\n\\- b"),
+        ("> no quote\n1. a\n1. b", "\\> no quote\n1\\. a\n1\\. b"),
+        ("[words](https://a.org)", "\\[words](https://a.org)"),
+        (":smile: :a_b: at 10:30:45", "\\:smile: \\:a_b: at 10:30:45"),
+        // Ours are theirs; not in code.
+        (":snowy_owl: **:snowy_owl:** `:snowy_owl:`", "<:snowy_owl:12> **<:snowy_owl:12>** `:snowy_owl:`"),
+        // Links stay whole.
+        ("https://a.org/b_c_d, and **https://a.org/b_c_d**", "https://a.org/b_c_d, and **https://a.org/b_c_d**"),
+    ] {
+        assert_eq!(there(typed), post, "{typed:?}");
+    }
+    for plain in ["2 * 3 = 6, snake_case_name, a || b, C:\\new", "¯\\_(ツ)_/¯", "1.5 or -1", "a > b #c"] {
+        assert_eq!(posted(plain, &[]), plain);
+    }
+    // A space isn't slanted, and would be in the way.
+    assert_eq!(posted("a b c", &[BodyRange { start: 1, length: 3, kind: RangeKind::Italic }]), "a *b* c");
+    // Discord's own markup, typed by hand, is what it says.
+    assert_eq!(posted("<@12> <#3> <:x:1> <t:5:R> a<b", &[]), "\\<@12> \\<#3> \\<\\:x:1> \\<t:5:R> a<b");
+}
+
+/// Each post has its own markers, and ends where a line or a word does.
+#[test]
+fn a_long_text_is_several_posts() {
+    let (body, ranges) = crate::rich::compose("||one two three four|| five");
+    assert_eq!(in_posts(&body, &ranges, 16), ["||one two||", "||three four||", "five"]);
+    let (body, ranges) = crate::rich::compose("```\nlet a;\nlet b;\nlet c;\n```");
+    assert_eq!(in_posts(&body, &ranges, 24), ["```\nlet a;\nlet b;\n```", "`let c;`"]);
+    assert_eq!(in_posts(&"界".repeat(50), &[], 20).iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [20, 20, 10]);
+    assert_eq!(in_posts("\ta\n\tb", &[BodyRange { start: 0, length: 5, kind: RangeKind::Monospace }], 24), ["```\n    a\n    b\n```"]);
+    assert!(in_posts("", &[], 20).is_empty() && in_posts(" \n ", &[], 20).is_empty());
+}
+
+#[test]
+fn nobody_is_called() {
+    assert_eq!(posted("@everyone and @here, all@heretics", &[]), "@\u{200b}everyone and @\u{200b}here, all@\u{200b}heretics");
+}
+
+/// A letter as anybody sees it: of a space, only that it's one.
+fn letters(text: &str, ranges: &[BodyRange]) -> Vec<(char, Style)> {
+    let mut out: Vec<(char, Style)> = vec![];
+    for (c, style) in rich::styled(text, ranges, &|_| "Ada".into()).iter().flat_map(|(t, s)| t.chars().map(|c| (c, *s))).filter(|l| l.0 != '\u{200b}') {
+        // (A hidden link has no bar in it.)
+        if c == 'C' && out.iter().rev().map(|l| l.0).take(2).eq(['7', '%']) {
+            out.truncate(out.len() - 2);
+            out.push(('|', style));
+            continue;
+        }
+        match (c.is_whitespace(), out.last()) {
+            (false, _) => out.push((c, style)),
+            (true, None) => {}
+            (true, Some((' ', _))) => {}
+            (true, _) => out.push((' ', Style::default())),
+        }
+    }
+    while out.last().is_some_and(|l| l.0 == ' ') {
+        out.pop();
+    }
+    out
+}
+
+fn kind() -> impl Strategy<Value = RangeKind> {
+    prop::sample::select(vec![RangeKind::Bold, RangeKind::Italic, RangeKind::Strikethrough, RangeKind::Spoiler, RangeKind::Monospace])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(10000))]
+
+    /// There and back: whatever is typed here, in whatever styles, Discord
+    /// shows the same words, hides the same of them, and has the styles.
+    #[test]
+    fn there_and_back(text in post(), on in prop::collection::vec((0u32..50, 1u32..20, kind()), 0..5)) {
+        let ranges: Vec<BodyRange> = on.into_iter().map(|(start, length, kind)| BodyRange { start, length, kind }).collect();
+        let was = letters(&text, &ranges);
+        let post = posted(&text, &ranges);
+        let (back, on) = shown(&read(&post.replace("<:snowy_owl:12>", ":snowy_owl:"), &[]));
+        let is = letters(&back, &on);
+        let of = |l: &[(char, Style)]| l.iter().map(|l| l.0).collect::<String>();
+        prop_assert_eq!(of(&is), of(&was), "{:?}", post);
+        for (i, (is, was)) in is.iter().zip(&was).enumerate() {
+            prop_assert!(is.1.spoiler || !was.1.spoiler, "{} of {:?}", i, post);
+            // A link is hidden if any of it is. Code may have to be words,
+            // and has no marker in it that would end what it's in; nor has
+            // a link.
+            if !was.1.monospace && !text.contains("http") {
+                prop_assert_eq!(is.1, was.1, "{} of {:?}", i, post);
+            }
+        }
+    }
+
+    /// The same in several posts, wherever they're cut.
+    #[test]
+    fn there_and_back_in_posts(text in post(), on in prop::collection::vec((0u32..50, 1u32..40, kind()), 0..4), most in 40usize..60) {
+        let ranges: Vec<BodyRange> = on.into_iter().map(|(start, length, kind)| BodyRange { start, length, kind }).collect();
+        let posts = in_posts(&text, &ranges, most);
+        let mut is = vec![];
+        for p in &posts {
+            prop_assert!(p.chars().count() <= most, "{:?}", p);
+            let (back, on) = shown(&read(&p.replace("<:snowy_owl:12>", ":snowy_owl:"), &[]));
+            is.extend(letters(&back, &on).into_iter().filter(|l| l.0 != ' '));
+        }
+        let was: Vec<(char, Style)> = letters(&text, &ranges).into_iter().filter(|l| l.0 != ' ').collect();
+        let of = |l: &[(char, Style)]| l.iter().map(|l| l.0).collect::<String>();
+        prop_assert_eq!(of(&is), of(&was), "{:?}", posts);
+        prop_assert!(is.iter().zip(&was).all(|(is, was)| is.1.spoiler || !was.1.spoiler), "{:?}", posts);
     }
 }

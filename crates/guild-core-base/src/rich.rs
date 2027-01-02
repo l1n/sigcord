@@ -18,8 +18,10 @@ use crate::manifest::Manifest;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
+mod cover;
 mod lines;
 mod source;
+pub use cover::{cover, covered, covered_spans, COVER};
 pub use lines::{lines, right_to_left};
 pub use source::source;
 
@@ -261,8 +263,9 @@ pub fn is_aci(s: &str) -> bool {
     s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
-/// Body and ranges → display text with mentions as "@Name" (for previews,
-/// notifications, search, and clients that don't render spans).
+/// Body and ranges → display text with mentions as "@Name" (for search, and
+/// clients that don't render spans). Spoilers are in it: where it stands for
+/// the message somewhere else, [`covered`].
 pub fn plain(body: &str, ranges: &[BodyRange], name_of: &dyn Fn(&Aci) -> String) -> String {
     render_runs(body, ranges, name_of, &[], &[]).into_iter().map(|r| r.text).collect()
 }
@@ -421,6 +424,11 @@ fn render_runs(body: &str, ranges: &[BodyRange], name_of: &dyn Fn(&Aci) -> Strin
         }
     }
     runs
+}
+
+/// [`plain`]'s text, each stretch of it with its style.
+pub(crate) fn styled(body: &str, ranges: &[BodyRange], name_of: &dyn Fn(&Aci) -> String) -> Vec<(String, Style)> {
+    render_runs(body, ranges, name_of, &[], &[]).into_iter().map(|r| (r.text, r.style)).collect()
 }
 
 /// Where the group mention holding the character before `at` starts, so

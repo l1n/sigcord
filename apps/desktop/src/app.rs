@@ -83,6 +83,7 @@ mod mark_unread;
 mod map_person;
 mod map_toast;
 mod mention;
+mod message_buttons;
 pub(crate) mod message_box;
 #[cfg(feature = "screenshot")]
 pub(crate) mod nav_probe;
@@ -117,6 +118,8 @@ mod reaction_notes;
 mod reading;
 mod reorder;
 mod removing;
+mod reply_bar;
+mod reply_privately;
 mod reply_sends;
 mod reports;
 mod rich;
@@ -171,13 +174,15 @@ pub(crate) fn in_front(window: &Window) -> bool {
 
 /// Largest inline image thumbnail.
 const THUMB_MAX: (f32, f32) = (400., 300.);
-/// In the 440 px thread panel, less its avatar column and padding: a
-/// picture or file card any wider would run past the panel's edge.
+/// In a thread, whose panel is usually 440 px. In a narrower one, or a
+/// narrow chat, there's less (app/narrow.rs, `picture_most`).
 const THREAD_THUMB_MAX: (f32, f32) = (340., 300.);
 
+#[derive(Clone)]
 pub struct Reply {
     pub target: MessageRef,
     pub author_name: String,
+    /// What stands for the message (`MessageView::in_a_line`).
     pub text: String,
 }
 
@@ -186,7 +191,7 @@ struct Editing {
     target: MessageRef,
     /// The text as typed (`<@aci>` mentions, formatting markers).
     original: String,
-    /// The text as shown, for the delete question.
+    /// What stands for it, for the delete question.
     shown: String,
     input: Entity<MessageBox>,
     _sub: Subscription,
@@ -1120,6 +1125,7 @@ impl GuildApp {
         self.reload_messages();
         self.open_scroll();
         self.note_visit();
+        self.notification_seen(cx);
         cx.notify();
     }
 
@@ -1277,7 +1283,7 @@ impl GuildApp {
     pub fn debug_confirm_delete_of(&mut self, author: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.messages.iter().rev().find(|m| m.author_name == author && m.body.contains(text) && !m.deleted).cloned() {
             if let Some(r) = self.message_ref(&m) {
-                self.confirm_delete(r, m.author_name.clone(), m.body.clone(), window, cx);
+                self.confirm_delete(r, m.author_name.clone(), m.in_a_line().into(), window, cx);
             }
         }
     }
@@ -1285,6 +1291,10 @@ impl GuildApp {
     pub fn debug_clear_toasts(&mut self, cx: &mut Context<Self>) {
         self.toasts.clear();
         cx.notify();
+    }
+    #[allow(dead_code)]
+    pub fn debug_has_toast(&self) -> bool {
+        !self.toasts.is_empty()
     }
     #[allow(dead_code)]
     pub fn debug_focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1479,7 +1489,7 @@ impl GuildApp {
     pub fn debug_edit_last_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.messages.iter().rev().find(|m| m.is_me && !m.deleted).cloned() {
             if let Some(r) = self.message_ref(&m) {
-                self.start_edit(r, m.source.clone(), m.body.clone(), window, cx);
+                self.start_edit(r, m.source.clone(), m.in_a_line().into(), window, cx);
             }
         }
     }
@@ -1496,7 +1506,7 @@ impl GuildApp {
     pub fn debug_confirm_delete_last_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.messages.iter().rev().find(|m| m.is_me && !m.deleted).cloned() {
             if let Some(r) = self.message_ref(&m) {
-                self.confirm_delete(r, m.author_name.clone(), m.body.clone(), window, cx);
+                self.confirm_delete(r, m.author_name.clone(), m.in_a_line().into(), window, cx);
             }
         }
     }
@@ -1610,7 +1620,7 @@ impl GuildApp {
     pub fn debug_prompt_thread(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.messages.iter().find(|m| m.body.contains(text)).cloned() {
             if let Some(r) = self.message_ref(&m) {
-                self.prompt_create_thread(r, &m.body, window, cx);
+                self.prompt_create_thread(r, threads::named_after(&m), window, cx);
             }
         }
     }
@@ -1807,7 +1817,7 @@ impl GuildApp {
     /// mentions (shown as "@Name" tokens) survive.
     fn start_edit(&mut self, target: MessageRef, source: String, shown: String, window: &mut Window, cx: &mut Context<Self>) {
         self.picker_for = None;
-        let original = if source.is_empty() { shown.clone() } else { source };
+        let original = source;
         let content = self.source_to_content(&original);
         let input = message_box::new("", window, cx);
         message_box::put(&input, content, window, cx);
@@ -2424,9 +2434,9 @@ impl GuildApp {
                 .bg(if on_map { t::green() } else { t::chat() })
                 .cursor_pointer()
                 .hover(|st| st.rounded(px(16.)).bg(t::green()))
-                .tooltip_text("Friend Map")
+                .tooltip_text(guild_core::map_stage::look::WORDS.title.text())
                 .child(tw::icon("map-pinned", px(22.)).text_color(if on_map { t::on_fill() } else { t::green() }))
-                .says_tab("Friend Map", on_map)
+                .says_tab(guild_core::map_stage::look::WORDS.title.text(), on_map)
                 .on_click(cx.listener(|this, _, window, cx| {
                     if this.map.is_some() {
                         return this.leave_map(cx);
@@ -2489,7 +2499,9 @@ impl GuildApp {
             });
         let menu = (in_server && menu_open).then(|| self.render_server_menu(cx));
         let can_channels = self.tree.can.manage_channels;
-        let mut body = div().id("channels").flex_1().overflow_y_scroll().px_2().py_3().flex().flex_col().gap_0p5();
+        // (In a low window it scrolls: as the scroller's own, its rows gave up
+        // their height first.)
+        let mut body = div().w_full().flex_none().flex().flex_col().gap_0p5();
         if tree.can_manage {
             body = body.child(self.render_admin_bar(window, cx));
         }
@@ -2536,8 +2548,8 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
                         .child(tw::icon("link", px(18.)).text_color(t::muted()))
-                        .child(div().font_weight(FontWeight::MEDIUM).child("Call links"))
-                        .says("Call links")
+                        .child(div().font_weight(FontWeight::MEDIUM).child(guild_core::calls::links::WORDS.title.text()))
+                        .says(guild_core::calls::links::WORDS.title.text())
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.open_call_links(w, cx);
                         })),
@@ -2655,7 +2667,7 @@ impl GuildApp {
                         .px_0p5()
                         .when(!selected, |d| d.invisible().group_hover(SharedString::from(format!("chan-{ci}-{chi}")), |s| s.visible()))
                         .child(tw::icon("message-circle", px(16.)).text_color(t::muted()).group_hover("voice-chat", |s| s.text_color(t::text_strong())))
-                        .says_tip("Open Chat")
+                        .says_tip(guild_core::chat_pages::calls::WORDS.open_chat.text())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.select_channel(g.clone(), cx)
@@ -2751,7 +2763,7 @@ impl GuildApp {
                     .when(ch.locked && ch.kind == "announcement", |d| d.child(tw::icon("lock", px(12.)).text_color(t::faint())))
                     .when(ch.age_restricted, |d| d.child(age_mark()))
                     .when(ch.pinned && !in_server, |d| d.child(tw::icon("pin", px(12.)).text_color(t::faint())))
-                    .when(bold, |d| d.child(div().absolute().left(px(-8.)).top(px(13.)).w(px(4.)).h(px(8.)).rounded_r(px(4.)).bg(t::unread())))
+                    .when(bold, |d| d.child(div().debug_selector(|| "chan-unread".into()).absolute().left(px(-8.)).top(relative(0.5)).mt(px(-4.)).w(px(4.)).h(px(8.)).rounded_r(px(4.)).bg(t::unread())))
                     .when_some(badge, |d, badge| {
                         d.child(
                             div()
@@ -2886,7 +2898,7 @@ impl GuildApp {
             }))));
         let call_panel = self.render_call_panel(cx);
         // (The menu is wider than the narrowest sidebar: over the chat.)
-        let pane = div().relative().h_full().flex().flex_col().bg(t::sidebar()).map(t::nest_pane).key_context(Part::Channels.context()).child(self.part(Part::Channels, cx)).child(header).child(body).children(call_panel).child(footer).children(menu.map(deferred));
+        let pane = div().relative().h_full().flex().flex_col().bg(t::sidebar()).map(t::nest_pane).key_context(Part::Channels.context()).child(self.part(Part::Channels, cx)).child(header).child(div().id("channels").flex_1().overflow_y_scroll().px_2().py_3().child(body)).children(call_panel).child(footer).children(menu.map(deferred));
         match self.channels_up() {
             true => pane.flex_1().min_w(px(0.)),
             false => pane.flex_none().w(px(self.pane_width(guild_core::pane_width::Pane::Channels))).child(self.pane_handle(guild_core::pane_width::Pane::Channels, window, cx)),
@@ -3392,37 +3404,14 @@ impl GuildApp {
             .children(popup)
             .children(automod_note)
             .children(scheduled_bar)
-            .when_some(self.reply.as_ref().map(|r| (self.reply_line(&r.author_name, &r.text), name_tag::of_target(&self.messages, &r.target))), |d, (line, tag)| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px_3()
-                        .py_1p5()
-                        .rounded_t(px(8.))
-                        .bg(t::sidebar())
-                        .text_xs()
-                        .text_color(t::muted())
-                        .gap_1()
-                        .children(name_tag::of_replied(tag))
-                        .child(div().flex_1().min_w(px(0.)).debug_selector(|| "reply-line".into()).child(tw::line(&line, px(14.))))
-                        .child(
-                            div()
-                                .id("cancel-reply")
-                                .px_1()
-                                .rounded(px(4.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(t::hover_strong()))
-                                .child(tw::icon("x", px(14.)).text_color(t::muted()))
-                                .says(guild_core::spoken::words().cancel_reply.text())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reply = None;
-                                    cx.notify()
-                                })),
-                        ),
-                )
-            })
+            // Kept behind a gate, for when it's answered.
+            .children(self.reply.as_ref().filter(|_| gate.is_none()).map(|r| {
+                let cancel = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
+                    this.reply = None;
+                    cx.notify()
+                });
+                reply_bar::bar(&self.reply_line(r), name_tag::of_target(&self.messages, &r.target), "cancel-reply", cancel)
+            }))
             .child(if let Some(gate) = gate {
                 gate
             } else if can_send {
@@ -3744,10 +3733,7 @@ impl GuildApp {
         // A bot's message commands, from the Apps button.
         let can_apps = in_server && !m.deleted && self.current_channel().is_some_and(|c| c.can_send) && self.app_commands.iter().any(|c| c.kind == "message");
         let t_react = mref.clone();
-        let t_reply = mref.clone();
-        // "Replying to Dee" for a webhook or bridged post, not its host.
-        let reply_name = m.webhook.clone().unwrap_or_else(|| m.author_name.clone());
-        let reply_text = special::summary(m).filter(|_| m.body.is_empty()).map(|s| s.1).unwrap_or_else(|| m.body.clone());
+        let replied = Reply::to(mref.clone(), m);
         // Out of sight until the mouse or the keyboard is on the message.
         let bar = says::for_now(if focused { says::How::Whole } else { says::How::Not });
         let quick = if can_react { self.quick_bar(ix, &mref, m, cx) } else { vec![] };
@@ -3755,7 +3741,7 @@ impl GuildApp {
         let report = self.report_message_button(ix, &mref, m, cx);
         let actions = div()
             .absolute()
-            .top(px(-14.))
+            .top(self.buttons_top(ix))
             .right(px(16.))
             .flex()
             .gap_0p5()
@@ -3805,11 +3791,11 @@ impl GuildApp {
                         .on_click(cx.listener(move |this, _, w, cx| {
                             if in_thread {
                                 if let Some(t) = this.thread.as_mut() {
-                                    t.reply = Some((t_reply.clone(), reply_name.clone()));
+                                    t.reply = Some(replied.clone());
                                     t.composer.update(cx, |s, cx| s.focus(w, cx));
                                 }
                             } else {
-                                this.reply = Some(Reply { target: t_reply.clone(), author_name: reply_name.clone(), text: reply_text.clone() });
+                                this.reply = Some(replied.clone());
                                 this.composer.update(cx, |s, cx| s.focus(w, cx));
                             }
                             cx.notify();
@@ -3818,7 +3804,7 @@ impl GuildApp {
             })
             .children(forward)
             .when(can_thread, |d| {
-                let (target, body) = (mref.clone(), m.body.clone());
+                let (target, body) = (mref.clone(), threads::named_after(m).to_string());
                 d.child(
                     div()
                         .id(("act-thread", ix))
@@ -3863,7 +3849,7 @@ impl GuildApp {
                 )
             })
             .when(can_edit, |d| {
-                let (target, source, body) = (mref.clone(), m.source.clone(), m.body.clone());
+                let (target, source, body) = (mref.clone(), m.source.clone(), m.in_a_line().to_string());
                 d.child(
                     div()
                         .id(("act-edit", ix))
@@ -3878,7 +3864,7 @@ impl GuildApp {
                 )
             })
             .when(can_delete, |d| {
-                let (target, author, body) = (mref.clone(), m.author_name.clone(), m.body.clone());
+                let (target, author, body) = (mref.clone(), m.author_name.clone(), m.in_a_line().to_string());
                 d.child(
                     div()
                         .id(("act-delete", ix))
@@ -3915,7 +3901,7 @@ impl GuildApp {
         let root_quote = |q: &QuoteView| self.in_thread.as_ref().is_some_and(|r| r.author.0 == q.author && r.sent_at == q.sent_at);
         let in_thread = self.in_thread.is_some();
         let quote = m.quote.clone().filter(|q| !root_quote(q)).map(|q| {
-            let (author, sent_at) = (q.author.clone(), q.sent_at);
+            let (author, sent_at, from) = (q.author.clone(), q.sent_at, q.from.clone());
             // A click goes to the original, as in Discord.
             div()
                 .id(("quote", ix))
@@ -3933,7 +3919,10 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.text_color(t::text()))
                 .says(guild_core::spoken::words().go_to_quoted.text())
-                .on_click(cx.listener(move |this, _, _, cx| this.jump_to_quote(author.clone(), sent_at, in_thread, cx)))
+                .on_click(cx.listener(move |this, _, w, cx| match &from {
+                    Some(f) => this.jump_to_quoted_in(f, author.clone(), sent_at, w, cx),
+                    None => this.jump_to_quote(author.clone(), sent_at, in_thread, cx),
+                }))
                 .child(div().w(px(28.)).h(px(8.)).border_l_2().border_t_2().border_color(t::faint()).rounded_tl(px(6.)).mt_1())
                 .child(
                     div()
@@ -3944,6 +3933,7 @@ impl GuildApp {
                         .child(SharedString::from(format!("@{}", q.author_name))),
                 )
                 .children(name_tag::of_replied(q.tag.as_ref()))
+                .children(reply_privately::from_chat(q.from.as_ref()))
                 .child(div().min_w(px(0.)).child(tw::line(&q.text, px(14.))))
         });
 
@@ -4264,13 +4254,13 @@ impl GuildApp {
 
     /// An image thumbnail (click to open, button to save) or a file card.
     fn render_attachment(&mut self, id: usize, src: AttSrc, cx: &mut Context<Self>) -> AnyElement {
-        let max = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
+        let max = self.picture_most(guild_core::media::Kind::Picture);
         // A video: its poster, played in the viewer; a GIF file loops in
         // place (playback.rs).
         if let AttSrc::Remote(a) = &src {
             let played = match guild_core::media::play_kind(a) {
                 Some(guild_core::media::Play::Video) => self.render_video(id, a.clone(), max, cx),
-                _ if a.content_type.eq_ignore_ascii_case("image/gif") => self.render_gif_image(id, a.clone(), cx),
+                _ if a.content_type.eq_ignore_ascii_case("image/gif") => self.render_gif_image(id, a.clone(), max, cx),
                 _ => None,
             };
             if let Some(el) = played {
@@ -4287,7 +4277,7 @@ impl GuildApp {
             .justify_center()
             .rounded(px(4.))
             .cursor_pointer()
-            .debug_selector(|| format!("att-save-{}{}", if max == THREAD_THUMB_MAX { "thread-" } else { "" }, src.name()))
+            .debug_selector(|| format!("att-save-{}{}", if self.in_thread.is_some() { "thread-" } else { "" }, src.name()))
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("download", px(20.)).text_color(t::text()))
             .says_tip(guild_core::chat_pages::media::save(&src.name()))
@@ -4302,6 +4292,7 @@ impl GuildApp {
                 let open_src = src.clone();
                 div()
                     .id(("att-img", id))
+                    .debug_selector(|| "box-picture".into())
                     .group(group.clone())
                     .relative()
                     .mt_1()
@@ -4328,8 +4319,9 @@ impl GuildApp {
             }
             None => {
                 // Still fetching: hold the space so the chat doesn't jump.
-                let (w, h) = src.dims_hint().map(|d| media::fit(d, max)).unwrap_or((240., 160.));
+                let (w, h) = media::fit(src.dims_hint().unwrap_or((240, 160)), max);
                 div()
+                    .debug_selector(|| "box-picture".into())
                     .mt_1()
                     .w(px(w))
                     .h(px(h))
@@ -4350,9 +4342,10 @@ impl GuildApp {
                     _ => (None, None),
                 };
                 div()
+                    .debug_selector(|| "box-file".into())
                     .mt_1()
-                    .w(px(if max == THREAD_THUMB_MAX { max.0 } else { 420. }))
-                    // Its button is whole in a narrow chat or thread too.
+                    .w(px(self.in_message(if self.in_thread.is_some() { THREAD_THUMB_MAX.0 } else { 420. })))
+                    // (In a link's card there's less.)
                     .max_w_full()
                     .px_3()
                     .py_2p5()

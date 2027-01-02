@@ -5,6 +5,8 @@
 //! a Mac's share has it, and never to be let in again without asking: no
 //! grant is kept (`persist_mode` 0, no restore token), so the next share
 //! asks afresh.
+//!
+//! Not translated: D-Bus names, and causes for us.
 
 use guild_core::capture::ScreenTrouble;
 use std::collections::HashMap;
@@ -174,7 +176,7 @@ impl Portal {
         match code {
             0 => Ok(Some(results)),
             1 => Err(ScreenTrouble::Cancelled),
-            _ => Err(ScreenTrouble::Failed("your desktop refused.".into())),
+            _ => Err(ScreenTrouble::Failed(guild_core::capture::REFUSED.text().into())),
         }
     }
 }

@@ -61,7 +61,7 @@ import 'view_once.dart';
 import 'viewed.dart';
 import 'voice.dart';
 import 'webhook_avatar.dart';
-import 'bold_line.dart';
+import 'reply_bar.dart';
 
 class ChannelView extends StatefulWidget {
   const ChannelView({super.key, required this.store});
@@ -632,27 +632,8 @@ class _ChannelViewState extends State<ChannelView> {
               IconButton(tooltip: Pure.chat('composer', 'cancel_edit'), icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
             ]),
           ),
-        if (store.replyTo != null)
-          Container(
-            color: on.sidebar,
-            padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
-            child: Row(children: [
-              Expanded(
-                // View-once media goes without it (core's attach_menu).
-                child: _viewOnce && pending.isNotEmpty && editing == null
-                    ? EmojiText(Pure.noReply('view_once', replyName(store.replyTo!)),
-                        key: const ValueKey('no-reply'), store: store, style: TextStyle(color: Palette.muted))
-                    : Row(children: [
-                        Flexible(
-                          child: BoldLine(Pure.replying(replyName(store.replyTo!)),
-                              store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
-                        ),
-                        ...afterName(store.replyTo!['tag'], app: false),
-                      ]),
-              ),
-              IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => store.setReply(null)),
-            ]),
-          ),
+        if (store.replyTo case final Json to)
+          ReplyBar(store: store, to: to, viewOnce: _viewOnce && pending.isNotEmpty && editing == null, onCancel: () => store.setReply(null)),
         ComposerListsView(lists: _lists),
         if (canSend && editing == null && pending.isEmpty && !_panelOpen)
           StickerSuggestions(
@@ -1346,7 +1327,7 @@ class MessageTile extends StatelessWidget {
               ExcludeSemantics(child: GestureDetector(
                 key: const ValueKey('quote'),
                 behavior: HitTestBehavior.opaque,
-                onTap: onQuote == null ? null : () => onQuote!(quote),
+                onTap: onQuote == null ? null : () => _toQuoted(context, quote),
                 child: Padding(
                   padding: EdgeInsets.only(left: bare ? 0 : 20, bottom: 4),
                   child: Row(mainAxisSize: wide, children: [
@@ -1366,6 +1347,7 @@ class MessageTile extends StatelessWidget {
                           store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
                     ),
                     ...afterName(quote['tag'], app: false),
+                    ...quotedFrom(quote),
                     const SizedBox(width: 4),
                     Flexible(
                       fit: fit,
@@ -1446,6 +1428,11 @@ class MessageTile extends StatelessWidget {
 
   /// What a screen reader offers beside the menu: all that others reach by
   /// a swipe, two taps, or a tap on one part of the message.
+  /// To the original: here, or for a private reply in its own chat.
+  void _toQuoted(BuildContext context, Json quote) {
+    if (!openQuotedIn(context, store, quote)) onQuote!(quote);
+  }
+
   Map<String, VoidCallback> _spokenActions(BuildContext context, List<Json> reactions, Json? quote, VoidCallback? quickReact) {
     final actions = messageActions(msg);
     void profile(String aci) => openPerson(context, store, aci);
@@ -1455,12 +1442,13 @@ class MessageTile extends StatelessWidget {
     final spans = spansOf(msg);
     return {
       if (actions.canReply) Pure.chatWords['reply'] as String: () => onReply != null ? onReply!(msg) : store.setReply(msg),
+      if (actions.canReplyPrivately) Pure.chatWords['reply_privately'] as String: () => replyPrivately(Navigator.of(context), store, msg),
       if (quickReact != null && !reactions.any((r) => r['label'] == quick)) Pure.spokenDoes('react_with', quick): quickReact,
       if (actions.canReact)
         for (final r in reactions.take(5))
           Pure.spokenDoes(r['me'] == true || r['me_burst'] == true ? 'take_back' : 'react_with', named(r)): () => reactAs(store, msg, r),
       if (reactions.isNotEmpty) Pure.chatWords['view_reactions'] as String: () => showReactors(context, store, msg, reactions.first),
-      if (quote != null && onQuote != null) Pure.spoken('go_to_quoted'): () => onQuote!(quote),
+      if (quote != null && onQuote != null) Pure.spoken('go_to_quoted'): () => _toQuoted(context, quote),
       for (final s in spans)
         if (s['link'] case final String url) Pure.spokenDoes('open_link', Uri.tryParse(url)?.host ?? url): () => openLink(store, url),
       Pure.spokenDoes('profile_of', webhook ?? msg['author_name'] as String? ?? ''): webhook != null
@@ -1598,6 +1586,7 @@ class MessageTile extends StatelessWidget {
                     onReply != null ? onReply!(msg) : store.setReply(msg);
                   },
                 ),
+              if (actions.canReplyPrivately) replyPrivatelyTile(context, ctx, store, msg),
               if (actions.canForward) forwardMessageTile(context, ctx, store, msg),
               if (!store.isHome && msg['deleted'] != true && store.channel?['can_send'] == true)
                 AppsTiles(store: store, kind: 'message', onUse: (name) {

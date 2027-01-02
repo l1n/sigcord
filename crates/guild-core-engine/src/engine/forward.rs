@@ -50,7 +50,7 @@ impl Engine {
         let (body, ranges) = match headed {
             // Discord's as Signal shows it: whoever gets it has no bridge.
             _ if discord.is_some() => discord.map(|d| crate::discord::shown(&d)).unwrap_or_default(),
-            true => (msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(), vec![]),
+            true => crate::discord::after_head(&msg.body, &msg.ranges),
             false => crate::forward::named(&msg.body, &msg.ranges, &|a| self.forwarded_name(a)),
         };
         let card = msg.previews.into_iter().find(|p| body.contains(&p.url));
@@ -66,7 +66,7 @@ impl Engine {
     /// Someone's name in a forwarded message: Signal's, not their nickname
     /// in the server it's from, and for someone we've no name for, not the
     /// piece of their id we show in its place.
-    fn forwarded_name(&self, who: &Aci) -> String {
+    pub(super) fn forwarded_name(&self, who: &Aci) -> String {
         match who == &self.me || self.contacts.get(who).is_some_and(|c| !c.name.is_empty()) {
             true => self.display_name(who, None),
             false => "someone".into(),

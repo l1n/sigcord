@@ -132,8 +132,8 @@ demo() {
   local activity
   activity="$("${adb[@]}" shell cmd package resolve-activity --brief "$pkg" 2>/dev/null | tail -1 | tr -d '\r' || true)"
   [[ "$activity" == */* ]] || { echo "sigcord isn't installed on $serial: ./dev emu $n install" >&2; exit 1; }
-  "${adb[@]}" shell am start -W -n "$activity" >/dev/null
   local ui=("$root/scripts/ui.sh" "$serial")
+  "${ui[@]}" start -n "$activity"
   if "${ui[@]}" wait 'Just look around' 30 >/dev/null; then
     "${ui[@]}" tap 'Just look around'
   else

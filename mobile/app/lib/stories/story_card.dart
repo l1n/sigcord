@@ -60,6 +60,7 @@ BoxDecoration storyBackground(Json? bg) {
 /// A style's font on this platform: no font files of our own.
 ({String? family, List<String>? fallback}) storyFont(String? family) {
   final ios = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
+  // Not translated: fonts' names.
   return switch (family) {
     'serif' => ios ? (family: 'Georgia', fallback: const ['Times New Roman']) : (family: 'serif', fallback: null),
     'script' => ios ? (family: 'Snell Roundhand', fallback: const ['Savoye LET']) : (family: 'cursive', fallback: null),

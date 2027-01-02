@@ -250,21 +250,23 @@ impl Client {
     fn ask_by_itself(&self, id: &str) {
         let Some(mark) = self.inner.backend.file_mark(id) else { return };
         let of = short(id);
-        let nobody = self.store().and_then(|s| s.again(id)).map_or(0, |a| a.nobody);
-        {
+        let was = {
             let mut e = self.inner.engine.lock().unwrap();
+            let was = e.file_asked(&of).is_some();
+            // After the engine: what ended there was kept first (`files_loop`).
+            let nobody = self.store().and_then(|s| s.again(id)).map_or(0, |a| a.nobody);
             if nobody > 0 && now_ms() < nobody.saturating_add(self.inner.opts.files_again.again) {
                 return;
             }
             let Some(server) = e.file_server(&of) else { return };
-            let was = e.file_asked(&of).is_some();
             e.want_file(server, &of, mark, false);
-            if was {
-                return;
-            }
-        }
+            was
+        };
+        // Always: the loop may have seen nothing to wait for just before.
         self.inner.again.due.notify_one();
-        self.file_news(id);
+        if !was {
+            self.file_news(id);
+        }
     }
 
     /// Someone pressed for a file that's gone: our own phone is asked, and

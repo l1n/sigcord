@@ -373,7 +373,7 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             json!(c.map_footprint(x0, y0, x1, y1))
         }
         MapReq::MapStickerShelf { query } => {
-            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
+            anyhow::ensure!(query.len() <= 200, no(word!("Search for something shorter.")));
             json!(rt.block_on(c.map_sticker_shelf(&query)))
         }
         MapReq::MapPlaceSticker { at, art, to, size } => json!(rt.block_on(c.map_place_sticker(at, art, to, size))?),

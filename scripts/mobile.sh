@@ -119,6 +119,7 @@ ringrtc_android() {
     [ -f "$stamps/ringrtc-android" ] || echo "$sum" > "$stamps/ringrtc-android"
     [ "$(cat "$stamps/ringrtc-android")" = "$sum" ] && return 0
   fi
+  "$root/scripts/from-another.sh" build/stamps/ringrtc-android "$sum" third_party/ringrtc-android/out/maven && return 0
   step "RingRTC for Android, from source" ringrtc-android nice -n 5 "$root/third_party/ringrtc-android/build.sh"
   echo "$sum" > "$stamps/ringrtc-android"
 }

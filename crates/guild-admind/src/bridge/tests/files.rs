@@ -57,7 +57,7 @@ async fn old_files_arrive_as_attachments() {
     let account = net.account("Bridge");
     let signal = SignalFiles::start(3, &account.me().0).await;
     let s = start_with(Arc::new(account.clone()), &dir, uploader(&signal, &dir, &account.me()), |_, _| None).await;
-    assert_eq!(s.bridge.hello().await, json!({"aci": account.me().0, "max_file": seal::max_len(), "roles": true, "cards": true, "reactions": true, "files": {"gap": 0.001, "rate": 1u64 << 40}}));
+    assert_eq!(s.bridge.hello().await, json!({"aci": account.me().0, "max_file": seal::max_len(), "roles": true, "links": true, "cards": true, "reactions": true, "guests": true, "files": {"gap": 0.001, "rate": 1u64 << 40}}));
     let r = s.call("mirror", json!({"guild": {"id": 1, "name": "Guild"}, "channels": [{"id": 20, "name": "general"}]})).await;
     let (sid, general) = (ServerId(r["server"].as_str().unwrap().into()), group_of(&r, "20"));
     let ada = Client::start(Arc::new(net.account("Ada")), opts()).await;
@@ -155,7 +155,7 @@ async fn without_a_login_files_are_links() {
     let signal = SignalFiles::start(2, &account.me().0).await;
     let up = Uploader::new(signal.servers(), Some(dir.join("nothing-here")), account.me(), quick()).unwrap();
     let s = start_with(Arc::new(account.clone()), &dir, Some(up), |_, _| None).await;
-    assert_eq!(s.bridge.hello().await.as_object().unwrap().keys().collect::<Vec<_>>(), ["aci", "cards", "max_file", "reactions", "roles"]);
+    assert_eq!(s.bridge.hello().await.as_object().unwrap().keys().collect::<Vec<_>>(), ["aci", "cards", "guests", "links", "max_file", "reactions", "roles"]);
     let r = s.call("mirror", json!({"guild": {"id": 1, "name": "Guild"}, "channels": [{"id": 20, "name": "general"}]})).await;
     let general = group_of(&r, "20");
     let items = json!([{"id": 1001, "author": {"name": "Dee"}, "content": "an owl", "links": [on(71, "owl.png")]}, {"id": 1002, "author": {"name": "Dee"}, "content": "two", "files": [on(72, "owl.png")]}]);
@@ -373,7 +373,7 @@ async fn files_copied_before_can_be_given() {
         let item = guild_core::history::HistoryItem { author: Aci(CLI.into()), sent_at: at, body: "an owl".into(), attachments: vec![on[0].attachment.clone()], ..Default::default() };
         assert_eq!(s.bridge.client.bridge_import(&group, vec![item]).unwrap(), 1);
         ids.push(on[0].attachment.id.clone());
-        s.bridge.store.put(&[(id, Placed { group, author: None, sent_at: at, channel: 20, thread: None, copied: true, deleted: id == 1002, instead: None })]).unwrap();
+        s.bridge.store.put(&[(id, Placed { group, author: None, sent_at: at, channel: 20, thread: None, copied: true, deleted: id == 1002, instead: None, words: None })]).unwrap();
     }
     s.bridge.store.as_before_seals();
     let gives = || ids.iter().map(|id| s.bridge.client.may_give(id)).collect::<Vec<_>>();

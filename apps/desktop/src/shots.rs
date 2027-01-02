@@ -290,6 +290,9 @@ fn capture(handle: AnyWindowHandle, path: PathBuf, cx: &mut AsyncApp) -> anyhow:
         }
     }
     let saved = save(handle, &path, cx);
+    if let Err(e) = &saved {
+        tracing::error!("SGSHOT not rendered, {name}: {e:#}");
+    }
     if let Some(only) = only() {
         let mut done = SAVED.lock().unwrap_or_else(|e| e.into_inner());
         done.push(name);
@@ -307,11 +310,25 @@ fn save(handle: AnyWindowHandle, path: &std::path::Path, cx: &mut AsyncApp) -> a
         let arena = window.draw(cx);
         let img = rendered(window);
         arena.clear(cx);
+        cut_off(path, window, cx);
         img
     })??;
     write_png(&img, path)?;
     tracing::info!("saved {} ({:.3} s in)", path.display(), clock::skipped().as_secs_f64());
     Ok(())
+}
+
+/// What can't be got at in the frame just drawn, in another frame of the
+/// same, drawn as for a screen reader.
+fn cut_off(path: &std::path::Path, window: &mut Window, cx: &mut App) {
+    window.debug_a11y_ask(true);
+    window.refresh();
+    window.draw(cx).clear(cx);
+    let tree = window.debug_a11y_tree_json().unwrap_or_default();
+    window.debug_a11y_ask(false);
+    for c in crate::cut_off::in_tree(&tree) {
+        tracing::error!("SGCUT {}: {c}", path.file_stem().unwrap_or_default().to_string_lossy());
+    }
 }
 
 /// image's own way, `save`, is built with our crates, unoptimised: half a
@@ -684,7 +701,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("16wide"))) {
-            let names = ["16wide-usual", "16wide-by-key", "16wide-held", "16wide-widest", "16wide-narrowest", "16wide-narrowest-menu", "16wide-narrowest-member", "16wide-narrowest-voice", "16wide-thread-narrowest", "16wide-thread-widest", "16wide-narrowest-home", "16wide-narrowest-call", "16wide-small-window"];
+            let names = ["16wide-usual", "16wide-by-key", "16wide-held", "16wide-widest", "16wide-narrowest", "16wide-narrowest-menu", "16wide-narrowest-member", "16wide-narrowest-voice", "16wide-thread-narrowest", "16wide-thread-widest", "16wide-narrowest-home", "16wide-narrowest-call", "16wide-small-window", "16wide-narrowest-pictures", "16wide-thread-narrowest-pictures", "16wide-search-narrowest", "16wide-search-widest"];
             panes::shots(handle, &app, names.map(|n| shot(n)), cx).await;
             finish(&dir, cx);
             return;
@@ -2477,6 +2494,14 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 step("notify", r);
             }
             settle(cx, 700).await;
+            // A chat alerts at most every five seconds, and this one may
+            // just have.
+            for _ in 0..12 {
+                if cx.update(|cx| app.read(cx).debug_has_toast()) {
+                    break;
+                }
+                settle(cx, 500).await;
+            }
             frames(handle, cx).await;
             let _ = capture(handle, shot("38-notification-toast"), cx);
             // A backlog all at once (as after being offline): one per chat,
@@ -5323,7 +5348,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
 }
 
 /// Every screen of the first window, light and dark.
-const LINKING: [(&str, bool, entry::Seen); 15] = [
+const LINKING: [(&str, bool, entry::Seen); 16] = [
     ("82link-code-light", false, entry::Seen::Code),
     ("82link-code-dark", true, entry::Seen::Code),
     ("82link-store-light", false, entry::Seen::Store),
@@ -5335,6 +5360,7 @@ const LINKING: [(&str, bool, entry::Seen); 15] = [
     ("82link-lost-light", false, entry::Seen::At(guild_core::entry::At::Lost)),
     ("82link-ran-out-light", false, entry::Seen::At(guild_core::entry::At::RanOut)),
     ("82link-no-room-dark", true, entry::Seen::At(guild_core::entry::At::NoRoom)),
+    ("82link-no-number-light", false, entry::Seen::At(guild_core::entry::At::NoNumber)),
     ("82link-offline-light", false, entry::Seen::At(guild_core::entry::At::Offline)),
     ("82link-failed-light", false, entry::Seen::At(guild_core::entry::At::Failed)),
     ("82link-hello-light", false, entry::Seen::Hello),
@@ -6172,6 +6198,33 @@ async fn plain_groups(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &im
         both("90k-forward", "90k-forward-light", cx).await;
     }
     close(cx);
+    // Reply Privately, to somebody never written to: the chat with them,
+    // answering; then the reply, which says where its original is.
+    let _ = cx.update_window(handle, |_, _, cx| {
+        app.update(cx, |a, cx| {
+            if let Some(server) = a.debug_server_ids().first().cloned() {
+                a.select_server(server, cx);
+            }
+            a.debug_select_channel("general", cx);
+        })
+    });
+    settle(cx, 300).await;
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_reply_privately("unfortunately", window, cx)));
+    // The box goes over to that chat as it's drawn.
+    draw_awhile(handle, cx).await;
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_type("Only between us: I have a spare ticket", window, cx)));
+    both("90n-reply-privately", "90n-reply-privately-light", cx).await;
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_send(window, cx)));
+    both("90o-private-reply", "90o-private-reply-light", cx).await;
+    // The bar over the box: words with no end, a cover, and from the right.
+    for (who, text, dark, light) in [
+        ("Maximiliane Featherstonehaugh-Cholmondeley 🦉", "the killer is ■■■■, sorry 🦉 and there's more to say about it than fits on a line, however wide the window is, so it ends somewhere", "90p-replying", "90p-replying-light"),
+        ("נועה (ינשוף)", "נפגשים בשעה 19:30 ליד הספרייה (שלושה עמודים)", "90q-replying-hebrew", "90q-replying-hebrew-light"),
+    ] {
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_replying(Some((who, text)), cx)));
+        both(dark, light, cx).await;
+    }
+    let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_replying(None, cx)));
     // A chat's photos, files and links: #memes' GIFs, #announcements' links.
     for (chat, tab, dark, light) in [
         ("memes", guild_core::chat_media::Tab::Media, "90l-chat-photos", "90l-chat-photos-light"),
@@ -6998,7 +7051,8 @@ async fn video_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &imp
         // The frame drawn is at most a few old where the machine is slow.
         if ok(from) || ok(to) || ok(from - 0.3) {
             right += 1;
-        } else {
+        } else if !order.is_empty() || second_of(px).is_some() {
+            // (Until its first frame is there, the chat's own ground is.)
             wrong.push(format!("{px:?} at {from:.2}-{to:.2}"));
         }
         if let Some(s) = second_of(px).filter(|s| order.last() != Some(s)) {

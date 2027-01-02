@@ -41,7 +41,7 @@ fn home(messages: usize) {
     let chats: Vec<GroupId> = (0..500).map(|i| if i % 2 == 0 { dm_group(&person(i)).unwrap() } else { gid(i) }).collect();
     for (i, g) in chats.iter().enumerate() {
         let members = [Aci::new("00000001-0000-4000-8000-000000000000"), person(i)].into();
-        let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id: *g, master_key: None }, title: format!("Group {i}"), description: String::new(), members, admins: BTreeSet::new(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
+        let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id: *g, master_key: None }, title: format!("Group {i}"), description: String::new(), members, admins: BTreeSet::new(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new(), ended: false } });
         for m in 0..messages {
             let _ = e.handle(BackendEvent::Message { group: *g, author: person(i), sent_at: 1_000_000 + (m * chats.len() + i) as u64, body: format!("message {m} with some text :) 👍"), quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
         }
@@ -90,7 +90,7 @@ fn page_of_threads(messages: usize, started: usize) {
     let control = control::encode(&ControlEvent::Manifest { manifest: m.clone() });
     let me = m.owner.clone();
     for (id, description) in [(gid(8), "[signal-guilds control]"), (g, "")] {
-        let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id, master_key: None }, title: "general".into(), description: description.into(), members: [me.clone(), ada.clone()].into(), admins: [me.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
+        let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id, master_key: None }, title: "general".into(), description: description.into(), members: [me.clone(), ada.clone()].into(), admins: [me.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new(), ended: false } });
     }
     for body in control {
         let _ = e.handle(BackendEvent::Message { group: gid(8), author: me.clone(), sent_at: 1, body, quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
@@ -156,7 +156,7 @@ fn main() {
     let mut ops = 0;
     let mut strangers = vec![];
     for target in ix.targets() {
-        let info = GroupInfo { group: GroupRef { id: target.group, master_key: None }, title: target.title.clone(), description: target.description.clone(), members: (*target.want).clone(), admins: [owner.clone()].into(), announcement_only: target.announce, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() };
+        let info = GroupInfo { group: GroupRef { id: target.group, master_key: None }, title: target.title.clone(), description: target.description.clone(), members: (*target.want).clone(), admins: [owner.clone()].into(), announcement_only: target.announce, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new(), ended: false };
         if let planner::Outcome::Change(_) = planner::plan_group(&ix, &target, Some(&info), &owner, &mut strangers) {
             ops += 1;
         }
@@ -173,7 +173,7 @@ fn main() {
     // Engine: accept the server, then a delta.
     let mut e = Engine::new(Aci::new("00000001-0000-4000-8000-000000000000"));
     let control = m.control_group.id;
-    let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: m.control_group.clone(), title: String::new(), description: "[signal-guilds control]".into(), members: everyone.clone(), admins: [owner.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
+    let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: m.control_group.clone(), title: String::new(), description: "[signal-guilds control]".into(), members: everyone.clone(), admins: [owner.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new(), ended: false } });
     let feed = |e: &mut Engine, mf: &Manifest| {
         for body in control::encode(&ControlEvent::Manifest { manifest: mf.clone() }) {
             let _ = e.handle(BackendEvent::Message { group: control, author: owner.clone(), sent_at: 1, body, quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });

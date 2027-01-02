@@ -795,6 +795,12 @@ pub fn held(cx: &mut App) -> (usize, usize) {
     (s.kept.bytes(), s.kept.bytes() - shown)
 }
 
+/// Whether it's been read and decoded, so it's drawn.
+#[cfg(test)]
+pub fn has(cx: &mut App, held: &Held) -> bool {
+    store(cx).borrow().known.get(&held.id).is_some_and(|k| !k.sizes.is_empty())
+}
+
 #[cfg(any(test, feature = "screenshot"))]
 fn size_of(p: &Arc<RenderImage>) -> usize {
     (0..p.frame_count()).filter_map(|i| p.as_bytes(i)).map(<[u8]>::len).sum()

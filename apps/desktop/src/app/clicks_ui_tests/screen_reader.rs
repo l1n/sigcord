@@ -36,7 +36,7 @@ impl Stop {
         self.does.iter().any(|a| a == "Click")
     }
 
-    fn on(&self) -> bool {
+    pub(super) fn on(&self) -> bool {
         self.aria["selected"] == true || self.aria["toggled"] == "True"
     }
 }
@@ -344,6 +344,9 @@ fn read_place(s: &Sweep, place: &str, bad: &mut Vec<String>) {
     // In one go: the tests beside this print too.
     eprintln!("== {place}\n{}", lines.collect::<String>());
     bad.extend(wrong(place, &stops));
+    // And where it can be got at (cut_off.rs).
+    let tree = s.vcx().update(|w, _| w.debug_a11y_tree_json()).expect("the tree");
+    bad.extend(crate::cut_off::in_tree(&tree).into_iter().map(|c| format!("{place}: cut off: {c}")));
 }
 
 #[gpui_kit::test]

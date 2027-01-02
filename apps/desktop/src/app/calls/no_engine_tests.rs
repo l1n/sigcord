@@ -151,7 +151,7 @@ fn nothing_offers_a_call(cx: &mut TestAppContext) {
         show(&w, cx, guild_core::HOME, chat);
         draw(cx);
         assert!(cx.debug_bounds("calls-gap").is_none(), "{chat}");
-        assert!(cx.debug_bounds("call-button-Start call").is_none(), "{chat} offers a call");
+        assert!(cx.debug_bounds("call-button-Start Call").is_none(), "{chat} offers a call");
     }
 
     let server = w.demo.server.0.clone();

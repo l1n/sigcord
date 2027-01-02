@@ -55,7 +55,7 @@ struct Monitor {
 
 impl Monitor {
     fn name(&self) -> String {
-        format!("Screen {}", self.number)
+        guild_core::capture::numbered(self.number as usize)
     }
     fn size(&self) -> (i32, i32) {
         (self.at.right - self.at.left, self.at.bottom - self.at.top)
@@ -104,7 +104,7 @@ pub fn list() -> Result<Vec<Shareable>, ScreenTrouble> {
     real_pixels();
     let screens: Vec<ShareChoice> = monitors().iter().map(|m| ShareChoice::screen(m.name(), m.size().0 as u32, m.size().1 as u32, m.main)).collect();
     if screens.is_empty() {
-        return Err(ScreenTrouble::Failed("no screen was found.".into()));
+        return Err(ScreenTrouble::Failed(guild_core::capture::NO_SCREEN.text().into()));
     }
     Ok(super::listed(screens, window::seen()))
 }

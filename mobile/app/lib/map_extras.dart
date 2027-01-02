@@ -8,6 +8,7 @@ import 'dart:typed_data';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'fit_title.dart';
 import 'map_explored.dart';
 import 'map_gates.dart';
 import 'map_host.dart';
@@ -133,7 +134,7 @@ class _ClosestScreenState extends State<ClosestScreen> {
     if (v == null) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
     final friends = (v['friends'] as List).cast<Json>();
     return Scaffold(
-      appBar: AppBar(title: Text(v['title'] as String)),
+      appBar: AppBar(title: FitTitle(v['title'] as String)),
       body: ListView(children: [
         Padding(padding: const EdgeInsets.all(16), child: Text(v['intro'] as String, style: TextStyle(color: Palette.muted))),
         SwitchListTile(

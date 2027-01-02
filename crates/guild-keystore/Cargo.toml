@@ -6,7 +6,6 @@ license = "AGPL-3.0-only"
 description = "Each system's place for secrets, behind core's at_rest::KeyStore"
 # Built and tested in the desktop's workspace, as guild-map is; the phones'
 # FFI uses it by path.
-workspace = "../../apps/desktop"
 
 [features]
 # Off for the phones, whose lockfile would carry all of D-Bus for nothing.

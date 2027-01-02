@@ -34,5 +34,18 @@ What else the old request carried, and where it comes from now:
   has made a new one (after blocking somebody), and then sealed messages to
   the whole account were refused.
 
+**What the phone alone answers.** A newly linked device asks the others for
+the contacts, the keys and the block list, and takes what comes for the whole
+of it. In Signal's apps only the phone answers. presage answered from any
+device, so a linked sigcord sent its own list of contacts, and its own copy of
+the keys or a message with none. Now a request from our other devices is left
+to the phone; `connect_tests.rs` has the phone ask for all three.
+
+**Deleting the account.** libsignal-service's call for it
+(`DELETE /v1/accounts/me`) is taken out as well: nothing used it, and the
+server takes it from a linked device too. Registering a number is still in the
+library, unused: it's a whole flow in both presage and libsignal-service, and
+taking it out would have to be carried through every update.
+
 Whoever had registration lock on has to switch it off and on again on the
 phone once no older sigcord is linked: only that sends it again for certain.

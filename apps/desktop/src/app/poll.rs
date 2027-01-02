@@ -39,7 +39,6 @@ impl GuildApp {
                 div()
                     .id(("poll-opt", ix * 100 + i))
                     .relative()
-                    .h(px(44.))
                     .rounded(px(8.))
                     .border_1()
                     .border_color(if o.me { t::accent() } else { t::border() })
@@ -57,13 +56,15 @@ impl GuildApp {
                     .child(
                         div()
                             .relative()
-                            .size_full()
+                            .w_full()
+                            .min_h(px(42.))
                             .px_3()
+                            .py_2()
                             .flex()
                             .items_center()
                             .gap_2()
                             .when(open || o.me, |d| d.child(indicator))
-                            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).words_line(&o.text, px(18.)))
+                            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).debug_selector(move || format!("poll-option-{i}")).words_rows(&o.text, px(18.)))
                             .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(o.votes.to_string())))
                             .child(div().w(px(40.)).text_right().text_xs().text_color(t::muted()).child(SharedString::from(format!("{pct}%")))),
                     ),
@@ -90,6 +91,7 @@ impl GuildApp {
                 .on_click(cx.listener(move |this, _, w, cx| this.confirm_end_poll(target.clone(), w, cx)))
         });
         div()
+            .debug_selector(|| "box-poll".into())
             .w(px(440.))
             .max_w_full()
             .mt_1()
@@ -111,7 +113,8 @@ impl GuildApp {
                     .child(tw::icon("chart-bar", px(14.)).text_color(t::muted()))
                     .child(SharedString::from(guild_core::chat_pages::message::WORDS.poll.text().into_owned())),
             )
-            .child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&poll.question, px(20.)))
+            // All of it, as on the phone: nowhere else says the rest.
+            .child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).debug_selector(|| "poll-question".into()).words_rows(&poll.question, px(20.)))
             .child(div().text_xs().text_color(t::muted()).child(SharedString::from(words.hint.clone())))
             .child(options)
             .child(

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, DefiniteLength, Edges, ElementId, Entity, Global, Hsla,
+    AnyElement, App, DefiniteLength, Div, Edges, ElementId, Entity, Global, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Rems, RenderOnce, Role,
     SharedString, StyleRefinement, Styled, TextAlign, TouchPhase, Window, div, px, relative,
 };
@@ -31,6 +31,17 @@ use crate::ThemeStyled as _;
 #[derive(Default)]
 struct NativeTouchSelection(bool);
 impl Global for NativeTouchSelection {}
+
+/// sigcord: the ink of words that are there and not to be seen: an empty
+/// field's own, under [`Input`]'s (`Input::hint`). Nothing of it shows, but
+/// it isn't fully transparent: the text engine takes that for no colour at
+/// all, and draws in the theme's.
+pub const UNSEEN: Hsla = Hsla {
+    h: 0.,
+    s: 0.,
+    l: 0.,
+    a: 1e-6,
+};
 
 /// Let the platform draw the touch selection UI of a focused [`Input`]: the
 /// selection handles and the edit menu a long press leaves behind.
@@ -648,16 +659,57 @@ impl Input {
         input_state: TextInputState,
         gutter_style: GutterStyle,
         search_panel: Option<AnyElement>,
+        hint: Option<Div>,
         _: &Window,
     ) -> impl IntoElement {
         v_flex().size_full().children(search_panel).child(
-            div().relative().flex_1().child(match input_state {
-                TextInputState::Editor(state) => BaseEditor::new(&state)
-                    .with_line_number_renderer(gutter_style)
-                    .into_any_element(),
-                state => state.into_any_element(),
-            }),
+            div()
+                .relative()
+                .flex_1()
+                .child(match input_state {
+                    TextInputState::Editor(state) => BaseEditor::new(&state)
+                        .with_line_number_renderer(gutter_style)
+                        .into_any_element(),
+                    state => state.into_any_element(),
+                })
+                .children(hint),
         )
+    }
+
+    /// sigcord: an empty field's placeholder, over where its text goes. The
+    /// text engine draws one too long for the field cut in the middle of a
+    /// letter; this one ends with "…".
+    fn hint(
+        state: &TextInputState,
+        size: Size,
+        disabled: bool,
+        text_align: TextAlign,
+        cx: &App,
+    ) -> Option<Div> {
+        let p = state.presentation(cx);
+        let words = p.placeholder().clone();
+        if words.is_empty()
+            || words.contains('\n')
+            || p.is_code_editor()
+            || state.text(cx).len() > 0
+        {
+            return None;
+        }
+        let color = cx.theme().muted_foreground;
+        let color = if disabled { color.opacity(0.5) } else { color };
+        let line = div()
+            .w_full()
+            .truncate()
+            .text_align(text_align)
+            .text_color(color)
+            .debug_selector(|| "input-hint".into())
+            .child(words);
+        let over = div().absolute().top_0().left_0().right_0();
+        Some(if p.is_multi_line() {
+            over.px(size.input_px()).pt(size.input_py()).child(line)
+        } else {
+            over.bottom_0().flex().items_center().child(line)
+        })
     }
 }
 
@@ -702,10 +754,16 @@ impl RenderOnce for Input {
         sync_focused_input_registry(&state, window, cx);
 
         state.ensure_highlighter_factory(crate::highlighter::input_highlighter_factory(), cx);
+        // sigcord: drawn over the field, whose own is there unseen.
+        let mut hint = Self::hint(&state, self.size, self.disabled, text_align, cx);
         state.set_editor_style(
             gpui_base::input::InputEditorStyle {
                 foreground: cx.theme().foreground,
-                muted_foreground: cx.theme().muted_foreground,
+                muted_foreground: if hint.is_some() {
+                    UNSEEN
+                } else {
+                    cx.theme().muted_foreground
+                },
                 background: cx.theme().editor_background(),
                 border: cx.theme().border,
                 selection: cx.theme().selection,
@@ -963,11 +1021,24 @@ impl RenderOnce for Input {
                     state.clone(),
                     self.gutter_style,
                     overlays.search,
+                    hint.take(),
                     window,
                 ))
             })
             .when(!presentation.is_multi_line(), |this| {
-                this.child(state.clone().into_any_element())
+                let field = state.clone().into_any_element();
+                this.child(match hint {
+                    Some(hint) => div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_full()
+                        .flex()
+                        .child(field)
+                        .child(hint)
+                        .into_any_element(),
+                    None => field,
+                })
             })
             .when(has_suffix, |this| {
                 this.pe(self.size.input_px(), cx).child(

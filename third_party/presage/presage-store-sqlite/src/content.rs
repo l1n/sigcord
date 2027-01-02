@@ -1097,6 +1097,7 @@ mod test {
             invite_link_password: vec![],
             description: None,
             announcements_only: None,
+            terminated: None,
         };
         store.save_group(master_key, group).await?;
         assert!(!store.is_group_left(master_key).await?);

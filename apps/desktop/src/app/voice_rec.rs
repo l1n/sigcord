@@ -313,7 +313,7 @@ impl GuildApp {
                     return;
                 };
                 let back = t.reply.take();
-                let (server, id, reply) = (t.server.clone(), id.clone(), back.as_ref().map(|r| r.0.clone()));
+                let (server, id, reply) = (t.server.clone(), id.clone(), back.as_ref().map(|r| r.target.clone()));
                 t.scroll.scroll_to_bottom();
                 (self.rt.spawn(async move { c.start_recorded_voice_in_thread(&server, &id, &path, reply.as_ref()).await }), None, back)
             }

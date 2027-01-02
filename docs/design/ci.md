@@ -101,8 +101,11 @@ not deleted.
 
 `wait` keeps the id of each tree the whole suite passed for, and `./dev ci
 passed` says whether this commit's is one of them: the tree, so a merge that
-changes nothing counts, and one line more doesn't. `./dev release-all` asks
-it, and then runs `./dev test-all --mac` in place of all of it: the desktop
+changes nothing counts, and one line more doesn't. Of a tree nobody waited for
+it asks GitHub, which keeps each run's: 102's tests took the long way because
+its run had been watched with `gh`. Only a run with every job of the suite
+passed counts there too. `./dev release-all` asks, says loudly why when the
+answer is no, and when it's yes runs `./dev test-all --mac` in place of all of it: the desktop
 app's tests, since the Mac's app is another one than Linux's, and of core and
 guild-ffi those beside code for Apple's systems (`afinfo` on our voice files,
 the Keychain, the Mac's own version). `scripts/changed.py --mac` finds them
@@ -121,9 +124,17 @@ language; one picture is here in seconds (`./dev shot`).
 * **The same program**, built with the tests' features from the tests' cache,
   on Xvfb with the processor drawing for the GPU (lavapipe). The parts
   `shots.rs` keeps apart each get a display, a home and a session bus of
-  their own, three at once.
+  their own, three at once, and the two that play sound a sound server
+  (`sound-sink.sh`), since a video keeps time by its sound.
 * **What's wrong is said**, as `./dev shots` does: a state that wasn't drawn, a
   wait that gave up, a key that did nothing.
+* **The phone app's too**: `./dev ci shots --phone wt/thing 'members,call'`
+  draws what `./dev shot --phone` does (edit-loop.md, One phone picture), or
+  `all`, and brings it to `build/ci/thing/phone`. It's a job of its own beside
+  the desktop's in `shots.yml`, and a push runs one of the two. An app on
+  Android itself would take a runner RingRTC from source, core for Android,
+  Gradle and an emulator, each time from nothing; system dialogs,
+  notifications and the real keyboard stay with the emulator here.
 * **The pictures are public** for the day GitHub keeps them, so it's the demo
   and nothing else. What comes back is taken only if it's a PNG with a plain
   name.

@@ -4,7 +4,7 @@ members = ["crates/guild-tr", "crates/guild-core-base", "crates/guild-core-files
 # apps/desktop and mobile/rust are separate workspaces (GPUI and presage
 # bring their own dependency pins and [patch] sections). third_party/ringrtc
 # is RingRTC's own workspace (its crates inherit their version from it).
-exclude = ["apps", "mobile", "fuzz", "crates/guild-calls", "third_party"]
+exclude = ["apps", "mobile", "fuzz", "crates/guild-calls", "crates/guild-map", "crates/guild-keystore", "third_party"]
 
 [workspace.package]
 version = "0.1.0"

@@ -525,8 +525,8 @@ fn a_wallpaper_fills_the_chat(cx: &mut TestAppContext) {
 fn a_voice_channel_shows_its_call(cx: &mut TestAppContext) {
     let s = sweep(cx);
     s.zoom_to(200);
-    // Tall enough to have it in view, under the title bar.
-    s.vcx().simulate_resize(size(px(WINDOW.0), px(1200. + 2. * BAR)));
+    // Tall enough to have it in view, under the title bar and over the call.
+    s.vcx().simulate_resize(size(px(WINDOW.0), px(1800. + 2. * BAR)));
     s.draw();
     s.press_at(s.middle("to-channels"), MouseButton::Left);
     s.press_at(s.middle("chan-row-Lounge"), MouseButton::Left);

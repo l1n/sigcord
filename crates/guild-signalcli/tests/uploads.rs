@@ -186,7 +186,7 @@ async fn troubles_say_nothing_private() {
     let changed = up.download(&a.id).await.err().unwrap().to_string();
     net.state().files.clear();
     let gone = up.download(&a.id).await.err().unwrap().to_string();
-    drop(net);
+    net.stop().await;
     let nobody = up.download(&a.id).await.err().unwrap().to_string();
     let none = up.upload(&photo(), noise(10)).await.err().unwrap().to_string();
     assert_eq!([gone, nobody, none], ["downloading: HTTP 404", "downloading: no connection", "asking to upload: no connection"]);

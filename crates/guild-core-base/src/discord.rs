@@ -16,12 +16,14 @@ mod signal;
 #[cfg(test)]
 mod tests;
 mod view;
+mod write;
 
 pub use address::{elsewhere, host, link_words, LinkWords};
 pub use doc::{Block, Doc, Kind, Link, Marker, Piece, Run};
 pub use view::{look, Shape, TextBlock, TextLook};
 
-use crate::rich::BodyRange;
+use crate::ids::Aci;
+use crate::rich::{self, BodyRange};
 
 fn parse(source: &str) -> Doc {
     parse::parse(source)
@@ -46,7 +48,11 @@ pub fn read(text: &str, ranges: &[BodyRange]) -> Doc {
 pub fn after_head(body: &str, ranges: &[BodyRange]) -> (String, Vec<BodyRange>) {
     let Some((head, text)) = body.split_once('\n') else { return Default::default() };
     let head = head.encode_utf16().count() as u32 + 1;
-    let on = ranges.iter().filter(|r| r.start >= head).map(|r| BodyRange { start: r.start - head, ..r.clone() });
+    // One that starts in the line goes on after it: a hidden post stays so.
+    let on = ranges.iter().filter_map(|r| {
+        let (from, to) = (r.start.max(head), r.start.saturating_add(r.length));
+        (from < to).then(|| BodyRange { start: from - head, length: to - from, kind: r.kind.clone() })
+    });
     (text.to_string(), on.collect())
 }
 
@@ -74,6 +80,15 @@ pub fn headed(head: &str, text: &str, ranges: Vec<BodyRange>) -> (String, Vec<Bo
     (format!("{head}\n{text}"), ranges.into_iter().map(|r| BodyRange { start: r.start + on, ..r }).collect())
 }
 
+/// A message from here as Discord's markdown, to post there: the same words
+/// in the same styles, and nothing that was typed plainly turns into a
+/// style, a list, a mention or an emoji of theirs. `theirs`: what one of our
+/// emoji is there (":owl:" is "<:owl:12>"), if it is. In as many posts as it
+/// takes, of at most `most` characters.
+pub fn written(body: &str, ranges: &[BodyRange], name_of: &dyn Fn(&Aci) -> String, theirs: &dyn Fn(&str) -> Option<String>, most: usize) -> Vec<String> {
+    write::posts(&rich::styled(body, ranges, name_of), theirs, most)
+}
+
 /// A post in Signal's styles and without a marker, to quote or pass on: to
 /// where nothing says it's from Discord, or to Signal's own apps.
 pub fn shown(doc: &Doc) -> (String, Vec<BodyRange>) {
@@ -84,4 +99,9 @@ pub fn shown(doc: &Doc) -> (String, Vec<BodyRange>) {
 /// those.
 pub fn words(doc: &Doc) -> String {
     view::words(doc)
+}
+
+/// The same with what's behind a spoiler covered ([`crate::rich::covered`]).
+pub fn covered(doc: &Doc) -> String {
+    view::covered(doc)
 }

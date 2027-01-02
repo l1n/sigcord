@@ -148,6 +148,12 @@ pub trait Words: ParentElement + Sized {
         self.words_as(words, crate::twemoji::line(words, size))
     }
 
+    /// And for words that take as many rows as they need (`twemoji::rows`).
+    #[track_caller]
+    fn words_rows(self, words: &str, size: Pixels) -> Self {
+        self.words_as(words, crate::twemoji::rows(words, size))
+    }
+
     /// `drawn`, which reads as `words`.
     #[track_caller]
     fn words_as(self, words: &str, drawn: Div) -> Self {

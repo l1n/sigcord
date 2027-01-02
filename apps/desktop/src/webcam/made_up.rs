@@ -83,6 +83,7 @@ impl System for MadeUp {
     }
     fn open(&self, id: &str) -> Result<Box<dyn Frames>, CameraTrouble> {
         let mut w = lock(&self.0);
+        // Not translated: for the tests.
         w.log.push(format!("open {id}"));
         if let Some((why, left)) = w.refuses.take().filter(|(_, left)| *left > 0) {
             w.refuses = Some((why.clone(), left - 1));

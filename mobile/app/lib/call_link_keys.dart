@@ -64,6 +64,7 @@ class CallLinkKeys {
 
 /// The move on this phone, with its own preferences (made-up passkeys put
 /// there by hand) and the demo's core, in a folder that goes after.
+// Not translated: for us: `dev` reads it.
 Future<String> linkKeysSelftest(String dir) async {
   if (File('$dir/presage.db').existsSync()) return "FAIL a linked account's passkeys aren't for this";
   Future<Map<String, dynamic>> old() async => jsonDecode(await NativeCalls.invoke<String>('oldLinkKeys') ?? '{}') as Map<String, dynamic>;

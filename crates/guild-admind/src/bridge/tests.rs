@@ -21,13 +21,19 @@ use support::until;
 pub(crate) mod signal_files;
 mod cards;
 mod exchange;
+mod cli_files;
+mod cli_shapes;
 mod files;
+mod guests;
 mod later;
+mod links;
 mod member;
 mod quiet;
 mod reactions;
 mod refused;
 mod roles;
+mod stickers;
+mod styles;
 
 fn opts() -> ClientOptions {
     ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(50), group_retry: Duration::from_millis(50), history_spread: Duration::ZERO, ..Default::default() }
@@ -59,12 +65,17 @@ async fn start_on(backend: Arc<dyn Backend>, dir: &std::path::Path) -> Side {
 /// `uploads`: to Signal's stand-in. `fetch` answers what the bridge asks
 /// Fletcher to fetch again, given the outbox: the path of the file.
 async fn start_with(backend: Arc<dyn Backend>, dir: &std::path::Path, uploads: Option<impl Into<Arc<Uploader>>>, fetch: fn(&std::path::Path, &Value) -> Option<PathBuf>) -> Side {
+    start_tidy(backend, dir, uploads, None, fetch).await
+}
+
+/// `received`: the files of the signal-cli behind `backend`.
+async fn start_tidy(backend: Arc<dyn Backend>, dir: &std::path::Path, uploads: Option<impl Into<Arc<Uploader>>>, received: Option<Arc<Received>>, fetch: fn(&std::path::Path, &Value) -> Option<PathBuf>) -> Side {
     let (tap_tx, tap_rx) = mpsc::unbounded_channel();
     let o = ClientOptions { data_dir: Some(dir.to_path_buf()), save_interval: Duration::from_millis(50), ..opts() };
     let client = Client::start(Arc::new(tap::Tap::new(backend, tap_tx)), o).await;
     let store = Store::open(&dir.join("bridge.redb")).unwrap();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel();
-    let bridge = Arc::new(Bridge::new(client, store, out_tx, dir.join("outbox"), uploads.map(Into::into)).unwrap());
+    let bridge = Arc::new(Bridge::new(client, store, out_tx, dir.join("outbox"), uploads.map(Into::into), received).unwrap());
     bridge.give_files();
     let lines: Lines = Default::default();
     let (l, weak): (Lines, Weak<Bridge>) = (lines.clone(), Arc::downgrade(&bridge));
@@ -88,8 +99,12 @@ async fn start_with(backend: Arc<dyn Backend>, dir: &std::path::Path, uploads: O
     let b = bridge.clone();
     let events = tokio::spawn(async move { b.events(tap_rx).await });
     let b = bridge.clone();
+    let linked = tokio::spawn(async move { b.watch_linked().await });
+    let b = bridge.clone();
     let later = tokio::spawn(async move { b.upload_later().await });
-    Side { bridge, lines, tasks: vec![fletcher, events, later] }
+    let b = bridge.clone();
+    let swaps = tokio::spawn(async move { b.swaps().await });
+    Side { bridge, lines, tasks: vec![fletcher, events, linked, later, swaps] }
 }
 
 impl Side {
@@ -749,6 +764,9 @@ async fn attaches_to_a_server_its_admins_let_it_into() {
     let begins = async |who: &str| {
         let c = Client::start(Arc::new(net.account(who)), opts()).await;
         owen.invite(&hall, &c.me(), true).await.unwrap();
+        // The Signal groups come before the server: until then a channel is a
+        // group like any other, with nothing to ask for.
+        until("they have the server", || c.manifest(&hall).is_some()).await;
         for (g, above) in [(news_group, Above::Start), (general, Above::More)] {
             until("they're in the channel", || c.group_info(&g).is_some_and(|i| i.members.contains(&c.me()))).await;
             c.open_chat(&g);

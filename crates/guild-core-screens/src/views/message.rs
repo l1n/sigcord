@@ -24,6 +24,11 @@ pub struct MessageActions {
     /// started where the composer was closed had nowhere to go.
     #[serde(default)]
     pub can_reply: bool,
+    /// Reply privately: in our 1:1 chat with who wrote it, quoting it there
+    /// (Signal's). Somebody else's message in a group, and not what a
+    /// webhook or a bridge posted. Needs no right here.
+    #[serde(default)]
+    pub can_reply_privately: bool,
     /// Ours, and only text: an edit replaces the text alone, so a message
     /// with files, a sticker, a poll or view-once media stays as sent
     /// ([`crate::client::Client::edit_message`] refuses the rest).

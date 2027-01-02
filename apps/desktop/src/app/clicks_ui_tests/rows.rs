@@ -16,7 +16,7 @@ impl Sweep {
         all.into_iter().filter(|at| self.message_drawn(*at).is_some()).collect()
     }
 
-    fn message_drawn(&self, at: u64) -> Option<Bounds<Pixels>> {
+    pub(super) fn message_drawn(&self, at: u64) -> Option<Bounds<Pixels>> {
         self.vcx().debug_bounds(Box::leak(format!("message-{at}").into_boxed_str()))
     }
 
@@ -64,7 +64,7 @@ impl Sweep {
         self.see(|a| a.scroll.debug_made().1)
     }
 
-    fn to_newest(&self) {
+    pub(super) fn to_newest(&self) {
         self.update(|a, _, cx| {
             a.scroll.scroll_to_bottom();
             cx.notify();

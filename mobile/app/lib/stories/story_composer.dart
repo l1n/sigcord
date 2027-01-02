@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../attachments.dart';
+import '../fit_title.dart';
 import '../pictures.dart';
 import '../player.dart' show Videos;
 import '../pure.dart';
@@ -109,7 +110,7 @@ class StoryComposerState extends State<StoryComposer> {
       final f = await NativeFiles.pick(media: true);
       if (f == null || !mounted) return;
       if (!f.mime.startsWith('image/') && !f.mime.startsWith('video/')) {
-        _say('A story is a photo, a video or text.');
+        _say(Pure.chat('stories', 'kinds'));
         return;
       }
       setState(() {
@@ -139,7 +140,7 @@ class StoryComposerState extends State<StoryComposer> {
     } catch (e) {
       if (mounted) {
         setState(() => sending = false);
-        _say('Couldn’t send: $e');
+        _say(Pure.chatLine('story_not_sent', {'why': '$e'}));
       }
     }
   }
@@ -150,18 +151,18 @@ class StoryComposerState extends State<StoryComposer> {
         appBar: AppBar(
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
-          title: const Text('New story'),
+          title: FitTitle(Pure.chat('stories', 'new')),
           actions: [
             IconButton(
               key: const ValueKey('story-pick-file'),
-              tooltip: 'Photo or video',
+              tooltip: Pure.chat('stories', 'file'),
               icon: choosing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.photo_library_outlined),
               onPressed: choosing ? null : _choose,
             ),
             if (file != null)
               IconButton(
                 key: const ValueKey('story-text-mode'),
-                tooltip: 'Text',
+                tooltip: Pure.chat('stories', 'text'),
                 icon: const Icon(Icons.text_fields_rounded),
                 onPressed: () => setState(() => file = null),
               ),
@@ -196,7 +197,11 @@ class StoryComposerState extends State<StoryComposer> {
           cursorColor: st.color,
           decoration: InputDecoration(
             isCollapsed: true,
+            // On the story's own colour, as it will be.
+            filled: false,
             border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
             // Core's count, as the text nears its end.
             counterText: Pure.storyTextCount(text.text.characters.length) ?? '',
             counterStyle: st.copyWith(fontSize: 12, color: st.color?.withValues(alpha: 0.8)),
@@ -254,20 +259,21 @@ class StoryComposerState extends State<StoryComposer> {
   Widget _tools() => Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
+          // Longer words take a line each.
+          SizedBox(width: double.infinity, child: Wrap(children: [
             TextButton(
               key: const ValueKey('story-style'),
               style: TextButton.styleFrom(foregroundColor: Colors.white),
               onPressed: () => setState(() => style = (style + 1) % _styles.length),
-              child: Text('Aa · ${_styles[style]['label']}'),
+              child: Text(Pure.facts(['Aa', _styles[style]['label'] as String])),
             ),
             TextButton(
               key: const ValueKey('story-text-bg'),
               style: TextButton.styleFrom(foregroundColor: Colors.white),
               onPressed: () => setState(() => textBg = TextBg.values[(textBg.index + 1) % TextBg.values.length]),
-              child: Text('Text background: ${(_w['text_bgs'] as List).cast<Json>().firstWhere((b) => b['mode'] == textBg.name)['label']}'),
+              child: Text(Pure.chatLine('story_text_background', {'now': (_w['text_bgs'] as List).cast<Json>().firstWhere((b) => b['mode'] == textBg.name)['label']})),
             ),
-          ]),
+          ])),
           SizedBox(
             height: 36,
             child: ListView(scrollDirection: Axis.horizontal, children: [
@@ -306,7 +312,7 @@ class StoryComposerState extends State<StoryComposer> {
         child: Row(children: [
           Expanded(
             child: SizedBox(
-              height: 40,
+              height: 20 + 20 * MediaQuery.textScalerOf(context).scale(14) / 14,
               child: ListView(scrollDirection: Axis.horizontal, children: [
                 for (final d in destinations)
                   Padding(
@@ -325,7 +331,7 @@ class StoryComposerState extends State<StoryComposer> {
             listenable: Listenable.merge([text, caption]),
             builder: (context, _) => IconButton.filled(
               key: const ValueKey('story-send'),
-              tooltip: 'Send story',
+              tooltip: Pure.chat('stories', 'send'),
               onPressed: ready ? send : null,
               icon: sending ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send_rounded),
             ),

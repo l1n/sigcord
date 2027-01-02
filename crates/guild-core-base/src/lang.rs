@@ -32,7 +32,7 @@ mod made_up;
 #[allow(dead_code)]
 mod po;
 
-pub use line::{bold, Line, Span};
+pub use line::{bold, not_bold, Line, Span};
 pub use why::{Reason, Why};
 pub use lists::{and_more, and_others, because, commas, facts, headed, in_a_row, list, list_some, said, sentences, Row};
 
@@ -438,8 +438,9 @@ pub fn tenths(tenths: u128) -> String {
     crate::tr!("{whole}.{tenth}", in "a number with one decimal: 3.4")
 }
 
-/// What went wrong, as a sentence: our errors begin small and have no full
-/// stop ("no such channel"), for a line of a log or the end of a longer one.
+/// What went wrong, as a sentence: a library's or a system's error begins
+/// small and has no full stop, as those of ours that end a longer line.
+/// (`ClientError`'s are sentences already.)
 pub fn sentence(words: &str) -> String {
     ended(&begun(words.trim_start()))
 }
@@ -476,11 +477,11 @@ pub fn ended(words: &str) -> String {
 }
 
 /// A sentence of ours that goes on after a colon: "Not sent: you've blocked
-/// Ada." English begins it small, unless it begins with a name that isn't;
-/// every other language has it as it is.
+/// Ada." English begins it small, unless it begins with a name that isn't
+/// or with capitals (GIF); every other language has it as it is.
 pub fn after_colon(sentence: &str) -> String {
     // Not translated: in English only.
-    if now().is_some() || ["Signal", "AutoMod"].iter().any(|name| sentence.starts_with(name)) {
+    if now().is_some() || ["Signal", "AutoMod"].iter().any(|name| sentence.starts_with(name)) || sentence.chars().nth(1).is_some_and(char::is_uppercase) {
         return sentence.into();
     }
     let mut c = sentence.chars();

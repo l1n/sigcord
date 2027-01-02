@@ -1,4 +1,4 @@
-//! Mapping signal-cli's JSON (as of 0.14.2) onto guild-core types. Kept
+//! Mapping signal-cli's JSON (as of 0.14.11) onto guild-core types. Kept
 //! separate and pure so it can be tested against captured JSON.
 
 use guild_core_signal::rich;
@@ -112,8 +112,17 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
         return;
     }
     if let Some(d) = dm.get("remoteDelete") {
-        if let Some(t) = u(d, "timestamp") {
+        // (`timestamp` says the same, and is to go.)
+        if let Some(t) = u(d, "targetTimestamp").or_else(|| u(d, "timestamp")) {
             out.events.push(BackendEvent::Delete { group, author: author.clone(), target_sent_at: t });
+        }
+        return;
+    }
+    // signal-cli passes on only an admin's.
+    if let Some(d) = dm.get("adminDelete") {
+        if let (Some(whose), Some(t)) = (s(d, "targetAuthorUuid"), u(d, "targetTimestamp")) {
+            let target = MessageRef { group, author: Aci(whose.into()), sent_at: t };
+            out.events.push(BackendEvent::AdminDelete { group, author: author.clone(), target });
         }
         return;
     }
@@ -130,6 +139,8 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
+                // A long message's words, which `message` has in full.
+                .filter(|x| s(x, "contentType") != Some("text/x-signal-plain"))
                 .filter_map(|x| {
                     Some(Attachment {
                         id: s(x, "id")?.into(),
@@ -145,7 +156,14 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
                 .collect()
         })
         .unwrap_or_default();
-    if body.is_empty() && sticker.is_none() && attachments.is_empty() {
+    let poll = dm.get("pollCreate").and_then(|p| {
+        Some(PollSpec {
+            question: s(p, "question")?.into(),
+            options: p.get("options")?.as_array()?.iter().filter_map(Value::as_str).map(String::from).collect(),
+            allow_multiple: p.get("allowMultiple").and_then(Value::as_bool).unwrap_or(false),
+        })
+    });
+    if body.is_empty() && sticker.is_none() && attachments.is_empty() && poll.is_none() {
         return;
     }
     let quote = dm.get("quote").and_then(|q| {
@@ -154,14 +172,16 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
             sent_at: u(q, "id")?,
             text: s(q, "text").unwrap_or("").into(),
             ranges: ranges(q),
+            group: None,
         })
     });
     let meta = MessageMeta {
         expire_timer: u(dm, "expiresInSeconds").map(|t| t as u32),
         view_once: dm.get("viewOnce").and_then(Value::as_bool).unwrap_or(false),
         ranges: ranges(dm),
-        // The admin daemon has no use for polls or previews; not mapped.
-        poll: None,
+        // The bridge puts it on Discord in words. Votes aren't mapped.
+        poll,
+        // The admin daemon has no use for these.
         previews: vec![],
         // Calls aren't mapped from signal-cli.
         call: None,
@@ -245,6 +265,7 @@ pub fn group(g: &Value) -> Option<GroupInfo> {
         disappearing_timer: u(g, "messageExpirationTime").map(|t| t as u32).filter(|t| *t > 0),
         access: GroupAccess { details: who_may(g, "permissionEditDetails"), members: who_may(g, "permissionAddMember") },
         avatar: String::new(),
+        ended: g.get("isTerminated").and_then(Value::as_bool).unwrap_or(false),
     };
     for m in g.get("members").and_then(Value::as_array).into_iter().flatten() {
         if let Some(uuid) = s(m, "uuid") {
@@ -386,6 +407,29 @@ mod tests {
         assert_eq!(u.group_changed.len(), 1);
     }
 
+    /// An admin's delete, a poll, and words so long that they came as a file,
+    /// which `message` has too.
+    #[test]
+    fn admin_deletes_polls_and_long_texts() {
+        let me = Aci("me".into());
+        let of = |mut d: Value| {
+            d["timestamp"] = json!(7);
+            d["groupInfo"] = json!({"groupId": G, "groupName": "x", "revision": 3, "type": "DELIVER"});
+            envelope(&json!({"sourceUuid": "a", "timestamp": 7, "dataMessage": d}), &me).events
+        };
+        let d = of(json!({"message": null, "adminDelete": {"targetAuthor": "+1", "targetAuthorNumber": "+1", "targetAuthorUuid": "b", "targetTimestamp": 3, "targetSentTimestamp": 3}}));
+        assert!(matches!(&d[..], [BackendEvent::AdminDelete { author, target, .. }] if author.0 == "a" && target.author.0 == "b" && target.sent_at == 3), "{d:?}");
+        let d = of(json!({"message": null, "remoteDelete": {"targetTimestamp": 3}}));
+        assert!(matches!(&d[..], [BackendEvent::Delete { target_sent_at: 3, .. }]), "{d:?}");
+        let p = of(json!({"message": null, "pollCreate": {"question": "Owls?", "allowMultiple": true, "options": ["yes", "no"]}}));
+        let [BackendEvent::Message { meta, .. }] = &p[..] else { panic!("{p:?}") };
+        assert_eq!(meta.poll, Some(PollSpec { question: "Owls?".into(), options: vec!["yes".into(), "no".into()], allow_multiple: true }));
+        let file = |kind: &str| json!({"contentType": kind, "filename": null, "id": kind, "size": 9, "width": null, "height": null, "caption": null, "uploadTimestamp": null, "isVoiceNote": false});
+        let l = of(json!({"message": "all of it", "attachments": [file("text/x-signal-plain"), file("text/plain")]}));
+        let [BackendEvent::Message { attachments, .. }] = &l[..] else { panic!("{l:?}") };
+        assert_eq!(attachments.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["text/plain"]);
+    }
+
     #[test]
     fn direct_messages_are_apart() {
         let (me, ann) = (Aci("00000000-0000-4000-8000-000000000001".into()), Aci("00000000-0000-4000-8000-00000000000a".into()));
@@ -414,6 +458,9 @@ mod tests {
         assert!(!g.admins.contains(&Aci("b".into())));
         assert!(g.pending.contains(&Aci("c".into())));
         assert!(g.announcement_only);
+        // An older signal-cli doesn't say whether a group has ended.
+        assert!(!g.ended);
+        assert!(group(&json!({"id": G, "name": "x", "members": [], "isTerminated": true})).unwrap().ended);
         assert!(g.requesting.is_empty() && g.invite_link.is_none());
         let g = group(&json!({"id": G, "name": "x", "members": [], "requestingMembers": [{"number": null, "uuid": "d"}],
             "groupInviteLink": "https://signal.group/#CjQK"})).unwrap();

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Every build, test, emulator and install step, in one place. Run from anywhere: ./dev <command>
+# ./dev <command> --help: what's below about that one; nothing runs.
 # Each runs in scripts/env.sh's environment (nix-shell compiler and SDK variables
 # scrubbed; the flake's cmake, protoc and cargo-nextest on PATH). For ad hoc
 # commands in the same environment: source scripts/env.sh
@@ -10,8 +11,12 @@
 #                   build, then draw just those UI states, in seconds, to
 #                   apps/desktop/screenshots/: 29-polls, 29 or polls
 #                   (docs/design/edit-loop.md, One desktop picture)
-#   shots [--only GLOB[,GLOB...] [--walk]] [--out DIR]
-#                   all of them (~5 min); --only: as `shot`; --walk: play every
+#   shot --phone NAME[,NAME...] [--lang en-XA] [--text 2] [--size small] [--theme light] [--ios]
+#                   the phone app's screens, without a phone or an emulator, to
+#                   build/phone-shots/ (--list: which there are; --steps 'tap Members; tap Ada':
+#                   any other; docs/design/edit-loop.md, One phone picture)
+#   shots [--only GLOB[,GLOB...] [--walk]] [--out DIR] [--against DIR]
+#                   all of them (2 to 3 min on a Mac); --only: as `shot`; --walk: play every
 #                   state before those too, as the full run does; --out puts them elsewhere
 #   gifs [phone] [--out DIR] [NAME...]
 #                   the README's GIFs (docs/media/), recorded again on the demo from
@@ -43,6 +48,10 @@
 #                   the same, but only the tests this branch's changes since REF (default
 #                   main) can reach, for the edit loop: it says which and why. The whole of
 #                   test-all still runs before a merge
+#   warm [--anyway] [core|desktop|mobile]...
+#                   builds what test-all and shots run and runs none of it, one after the
+#                   other: for main after a merge, so that new worktrees start warm. It
+#                   goes behind every build that waits, and lets them in between its steps
 #   ci push|status|wait|log|passed|off [BRANCH]
 #                   the same as test-all, on GitHub's runners: the branch's last commit,
 #                   once scripts/public.py has found nothing in it that mustn't be public,
@@ -50,9 +59,11 @@
 #                   runs the groups the branch's changes can reach. Your last push before you
 #                   report is the whole suite, push --all: a merge goes by that one. passed:
 #                   whether the whole suite passed there for this very tree
-#   ci shots BRANCH ['GLOB[,GLOB...]'] [--lang en-XA]
-#                   the desktop's pictures as ./dev shots --only takes them, drawn on a Linux
-#                   runner and brought to build/ci/NAME/shots (docs/design/ci.md, Pictures)
+#   ci shots BRANCH ['GLOB[,GLOB...]'] [--lang en-XA] [--against DIR]
+#   ci shots --phone BRANCH ['NAME[,NAME...]'] [--lang en-XA] [--size small] [--text 2] [--theme light]
+#                   the desktop's pictures as ./dev shots --only takes them, or the phone
+#                   app's as ./dev shot --phone does, drawn on a Linux runner and brought to
+#                   build/ci/NAME/shots, or phone (docs/design/ci.md, Pictures)
 #   ci history      looks for the private list in everything ever public
 #   test-kotlin     the Android app's Kotlin that needs no phone (app/src/test): whom the
 #                   move from the old package trusts. Not in test-all; Gradle, a minute or two
@@ -105,6 +116,7 @@
 #                   Starts only with room on the disk for all that's left of it. Stops at
 #                   the first failure; run again on the same commit, it goes on from there
 #                   (scripts/release.py)
+#   room COMMAND... whether the disk has room for all of these at once (release-all asks)
 #   release         Rust for Android, release + profile APKs, Rust for iOS, then `install`
 #                   unless the Mac app is running (SG_SKIP_INSTALL=1: never)
 #   mobile-run [args]  flutter run on an emulator, for hot reload (Dart-only changes)
@@ -142,11 +154,12 @@
 #                   (git worktrees in ../sg-wt with cloned build caches; see scripts/worktree.sh)
 #   disk            what the build caches really take, per checkout and folder (clones
 #                   counted once, unlike du), and the builds running and waiting
-#   prune [--dry-run] [--idle-hours H]
+#   prune [--dry-run] [--idle-hours H] [--whole-disk]
 #                   delete superseded build copies, profiles unused for days, and the
 #                   caches of worktrees idle H hours, default 24 (main and every worktree;
 #                   scripts/disk.py). Builds do it themselves: their own checkout after
-#                   each build, everything when space runs short
+#                   each build, everything when space runs short. --whole-disk: also hold
+#                   all caches together under 150 GB (docs/design/build-disk.md)
 #
 # Every build waits until the disk has room for what it's expected to grow, on
 # top of what running builds may still grow and a 10 GB floor (SG_DISK_FLOOR_GB),
@@ -159,6 +172,20 @@
 # back and forth was what made rebuilds take 30 s or more.
 set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
+# -h or --help anywhere after a command: what the header says of it, before
+# anything here has run or waited.
+if [ $# -gt 1 ]; then
+  for a in "$@"; do
+    case "$a" in -h|--help)
+      awk -v want="$1" '
+        NR == 1 { next } !/^#/ { exit } !/^#  / { on = 0 }
+        /^#   [a-z]/ { on = 0; n = split($2, names, "|"); for (i = 1; i <= n; i++) if (names[i] == want) on = 1 }
+        on { sub(/^#   /, ""); print; any = 1 }
+        END { exit !any }' "$0" || { echo "unknown command: $1 (./dev help)" >&2; exit 2; }
+      exit 0 ;;
+    esac
+  done
+fi
 # shellcheck source=scripts/env.sh
 source "$root/scripts/env.sh"
 desk="$root/apps/desktop"
@@ -204,20 +231,22 @@ core_test() {
   )
 }
 
-# shots [--only GLOB] [--out DIR]
+# shots [--only GLOB] [--out DIR] [--against DIR]
 shots() {
-  local only="" out="" walk=()
+  local only="" out="" against="" walk=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --only) only="${2:?--only needs a glob, e.g. '83*'}"; shift 2 ;;
       --out) out="${2:?--out needs a folder}"; shift 2 ;;
+      --against) against="$(cd "${2:?--against needs a folder of pictures}" && pwd)" || exit 2; shift 2 ;;
       --walk) walk=(SIGNAL_GUILDS_SHOTS_WALK=1); shift ;;
-      *) echo "usage: ./dev shots [--only GLOB[,GLOB...] [--walk]] [--out DIR], or ./dev shot NAME[,NAME...] [--out DIR]" >&2; exit 2 ;;
+      *) echo "usage: ./dev shots [--only GLOB[,GLOB...] [--walk]] [--out DIR] [--against DIR], or ./dev shot NAME[,NAME...] [--out DIR]" >&2; exit 2 ;;
     esac
   done
   timed "desktop build" desk_build
   if [ -z "$out" ]; then
     out="$desk/screenshots"
+    [ "$against" != "$out" ] || { echo "✗ this run draws over $out: copy it, or --out another folder" >&2; exit 2; }
     # A full run replaces the set; a filtered one only its own pictures.
     [ -n "$only" ] || rm -rf "$out"
   fi
@@ -227,11 +256,18 @@ shots() {
   mkdir -p "$root/build/logs" && : > "$mark"
   render() { env ${walk[@]+"${walk[@]}"} SIGNAL_GUILDS_SHOTS_ONLY="$only" "$desk/target/debug/guild-desktop" --demo --screenshot "$out" >"$desk/shots.log" 2>&1; }
   timed "screenshots${only:+ ($only)}" render || { tail -20 "$desk/shots.log"; exit 1; }
-  find "$out" -name '*.png' -newer "$mark" | LC_ALL=C sort | sed 's|^|  |'
+  local drawn=()
+  while IFS= read -r p; do drawn+=("$p"); done < <(find "$out" -name '*.png' -newer "$mark" | LC_ALL=C sort)
+  printf '  %s\n' ${drawn[@]+"${drawn[@]}"}
+  if [ -n "$against" ]; then
+    # Of a whole run also those that are gone.
+    [ -n "$only" ] || drawn=()
+    python3 -I "$root/scripts/shots_against.py" "$against" "$out" ${drawn[@]+"${drawn[@]}"} || exit 1
+  fi
   # A picture that isn't there, a wait that gave up, a key that did nothing:
   # the pictures themselves don't say so.
   local wrong
-  wrong="$(sed -nE $'s/\x1b\\[[0-9;]*m//g; /SGSHOT (not rendered|waited)|SGTRY FAIL|clock stood for [0-9]+ s and/s/^.* guild_desktop::shots[a-z:]*: /✗ /p' "$desk/shots.log" | cut -c1-400)"
+  wrong="$(sed -nE $'s/\x1b\\[[0-9;]*m//g; /SGSHOT (not rendered|waited)|SGTRY FAIL|SGCUT|clock stood for [0-9]+ s and/s/^.* guild_desktop::shots[a-z:]*: /✗ /p' "$desk/shots.log" | cut -c1-400)"
   [ -z "$wrong" ] || { echo "$wrong"; exit 1; } >&2
 }
 
@@ -253,6 +289,8 @@ gate_done() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --
 case "$cmd" in
   test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|mac-build|fuzz|load) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
   test|test-kotlin|quick|ui|shot|shots|check|words) gate ;;
+  # Nobody waits for it: last in line, and a place for each step (test-all.sh), not for the whole.
+  warm) [ "${1:-}" != --step ] || gate --what "warm-${*: -1}" --last ;;
   gifs) [ "${1:-}" = phone ] || gate ;;
   # A slot when it's several groups, as much work as test-all; one group
   # goes ahead like `test`, so a small change doesn't wait for big builds,
@@ -271,6 +309,7 @@ case "$cmd" in
   test)    timed "tests" core_test "$@" ;;
   test-all) exec "$root/scripts/test-all.sh" "$@" ;;
   test-changed) exec "$root/scripts/test-all.sh" --changed "$@" ;;
+  warm)    exec "$root/scripts/test-all.sh" --warm "$@" ;;
   ci)      exec python3 -I "$root/scripts/ci.py" "$@" ;;
   quick)   timed "tests" core_test && timed "desktop build" desk_build ;;
   ui)      timed "desktop build" desk_build && gate_done && exec "$desk/target/debug/guild-desktop" --demo "$@" ;;
@@ -284,7 +323,8 @@ case "$cmd" in
   # For release-all: whether these commands all fit on the disk.
   room)    gate --room "$@" ;;
   release-all) exec python3 -I "$root/scripts/release.py" "$@" ;;
-  shot)    shots --only "$@" ;;
+  shot)    [ "${1:-}" != --phone ] || { shift; exec python3 -I "$root/scripts/phone_shots.py" "$@"; }
+           shots --only "$@" ;;
   shots)   shots "$@" ;;
   gifs)    [ "${1:-}" = phone ] || { timed "desktop build" desk_build; gate_done; }
            exec python3 -I "$root/scripts/readme-gifs.py" "$@" ;;

@@ -437,7 +437,7 @@ impl Render for CallLinks {
                     .flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.name)))
-                    .child(Button::new("call-link-create").primary().label(if self.making { "Creating…" } else { "Create" }).disabled(self.making).on_click(cx.listener(|me, _, w, cx| me.create(w, cx)))),
+                    .child(Button::new("call-link-create").primary().label(if self.making { WORDS.making.text() } else { WORDS.make.text() }).disabled(self.making).on_click(cx.listener(|me, _, w, cx| me.create(w, cx)))),
             )
             .children(self.made_error.clone().map(|e| div().text_sm().text_color(t::danger_text()).words(e)))
             .child(div().pt_2().child(label(WORDS.join_with.text())))
@@ -446,7 +446,7 @@ impl Render for CallLinks {
                     .flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.link).aria_label(WORDS.join_with.text())))
-                    .child(Button::new("call-link-join").primary().label("Join").disabled(!can_join).on_click(cx.listener(|me, _, w, cx| me.join(w, cx)))),
+                    .child(Button::new("call-link-join").primary().label(WORDS.join.text()).disabled(!can_join).on_click(cx.listener(|me, _, w, cx| me.join(w, cx)))),
             )
             .children(looked.map(|d| div().pt_1().child(d)))
             .child(div().mt_3().pt_3().border_t_1().border_color(t::border()).child(label(WORDS.yours.text())))
@@ -524,7 +524,7 @@ impl GuildApp {
                     app.call.links.entry(room.clone()).or_insert_with(|| CallLinkInfo { link, name: String::new(), approval: false, revoked: false, expires_at: 0, room: room.clone() });
                     app.open_call_view(room, cx);
                 }
-                Err(e) => app.show_call_note(format!("Couldn't join the call: {e}"), cx),
+                Err(e) => app.show_call_note(guild_core::chat_pages::calls::not_joined(&e), cx),
             });
         })
         .detach();

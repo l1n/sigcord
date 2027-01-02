@@ -6,13 +6,16 @@ used, and nothing outside a temporary folder is touched.
 """
 
 import argparse
+import atexit
 import contextlib
 import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -27,6 +30,10 @@ import gate  # noqa: E402
 
 GB = 1e9
 ME = 1001
+# What the sweeps here write down isn't for the real log.
+LOGS = tempfile.mkdtemp(prefix="sweeps-")
+atexit.register(shutil.rmtree, LOGS, ignore_errors=True)
+LOG = os.environ["SG_SWEEP_LOG"] = os.path.join(LOGS, "sweeps.log")
 
 
 class Clock:
@@ -56,6 +63,7 @@ class FakeDisk:
         self.idle = list(idle)  # [(hours idle, bytes)]
         self.old_copies = old_copies
         self.calls = []  # (kind, hours, only, when)
+        self.whys = set()
 
     def _idle(self, hours):
         for w in list(self.idle):
@@ -64,7 +72,8 @@ class FakeDisk:
                 self.idle.remove(w)
 
     def sweep(self, main, only=None, idle_hours=None, dry_run=False, quiet=False,
-              unit_hours=disk.UNIT_HOURS, profile_days=disk.PROFILE_DAYS):
+              unit_hours=disk.UNIT_HOURS, profile_days=disk.PROFILE_DAYS, why=""):
+        self.whys.add(why)
         hard = unit_hours < disk.UNIT_HOURS or profile_days < disk.PROFILE_DAYS
         self.calls.append(("hard" if hard else "sweep", idle_hours, only, self.clock.now))
         self.clock.now += self.cost
@@ -75,7 +84,8 @@ class FakeDisk:
             self.old_copies = 0
         return 0
 
-    def sweep_idle_all(self, main, idle_hours, dry_run=False, quiet=True):
+    def sweep_idle_all(self, main, idle_hours, dry_run=False, quiet=True, why=""):
+        self.whys.add(why)
         self.calls.append(("idle", idle_hours, None, self.clock.now))
         self.clock.now += self.cost
         self._idle(idle_hours)
@@ -121,9 +131,9 @@ class Rig(unittest.TestCase):
         self.addCleanup(p.stop)
         return d
 
-    def gate(self, slots=0, wait_min=240, what="test-all", pid=ME, checkout=None):
+    def gate(self, slots=0, wait_min=240, what="test-all", pid=ME, checkout=None, last=False):
         a = argparse.Namespace(main=self.main, checkout=checkout or self.wt, pid=pid, what=what,
-                               slots=slots, wait_min=wait_min, min_gb=None, done=False)
+                               slots=slots, wait_min=wait_min, min_gb=None, last=last, done=False)
         return gate.Gate(a)
 
     def record(self, pid, state, expect, ticket_ago=60, grown=0, checkout=None, harder=True, ends_in=None, what="test-all", first=False):
@@ -213,11 +223,14 @@ class GateTest(Rig):
         self.assertEqual([(k, o) for k, _h, o, _t in d.calls], [("sweep", self.wt), ("hard", self.wt)])
 
     def test_fits_after_ordinary_sweep(self):
-        """No harder sweep when the ordinary one makes room."""
+        """No harder sweep when the ordinary one makes room. It says what
+        it does, and the sweep is told why."""
         d = self.fake_disk(free=12 * GB, idle=[(30, 8 * GB), (4.5, 13.6 * GB)])
         me, err = self.admit(self.gate())
         self.assertIsNotNone(me, err)
         self.assertEqual(d.kinds(), [("sweep", 24.0)])
+        self.assertIn("isn't enough yet: sweeping old build caches", err)
+        self.assertEqual(d.whys, {"./dev test-all in wt didn't fit on the disk"})
 
     # -- when others can still change things, it waits as before -------------
 
@@ -329,6 +342,24 @@ class GateTest(Rig):
         self.assertIn(("hard", None), d.kinds())
         self.assertLess(self.clock.slept, 60)
 
+    def test_a_warm_goes_last(self):
+        """`./dev warm` held a place for 23 minutes while four builds waited.
+        Now it lets in those that came after it too, main's own warm as well,
+        and nobody waits behind it."""
+        self.fake_disk(free=200 * GB)
+        for checkout in (self.wt, self.main):
+            self.record(3001, "waiting", 1 * GB, ticket_ago=-5, ends_in=300)
+            self.clock.slept = 0
+            me, err = self.admit(self.gate(what="warm-core", checkout=checkout, last=True))
+            self.assertIsNotNone(me)
+            self.assertIn("they go first", err)
+            self.assertTrue(300 <= self.clock.slept < 330, self.clock.slept)
+            # Older gates go by the ticket alone.
+            other = {"pid": 3002, "ticket": self.clock.now + 86400}
+            self.assertEqual(self.gate(pid=3002).ahead([me | {"state": "waiting"}], other), [])
+            me, err = self.admit(self.gate(what="warm-core", checkout=checkout, last=True))
+            self.assertEqual(err, "", "nobody waits: at once")
+
     def test_main_doesnt_wait_for_who_came_before(self):
         self.fake_disk(free=200 * GB)
         self.record(2001, "running", 1 * GB)
@@ -400,6 +431,428 @@ class RoomTest(Rig):
         self.assertFalse(ok)
         self.assertIn("other builds 3.0 GB", err)
         self.assertEqual(d.kinds(), [("sweep", 24.0)])
+
+
+class WorktreesTest(unittest.TestCase):
+    """Whose caches rule 4 takes, on a repository of one file with a few
+    worktrees."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="worktrees-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.main = os.path.join(self.tmp, "main")
+        os.makedirs(self.main)
+        for k, v in {"SG_WHOLE_DISK": "1", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.com", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.com",
+                     "SG_WORKTREES": os.path.join(self.tmp, "wt")}.items():
+            patch = mock.patch.dict(os.environ, {k: v})
+            patch.start()
+            self.addCleanup(patch.stop)
+        disk.git(self.main, "init", "-q", "-b", "main")
+        self.commit(self.main, "one")
+
+    def commit(self, checkout, text):
+        with open(os.path.join(checkout, "file"), "w") as f:
+            f.write(text)
+        with open(os.path.join(checkout, ".gitignore"), "w") as f:
+            f.write("target\n")
+        disk.git(checkout, "add", ".")
+        disk.git(checkout, "commit", "-q", "-m", text)
+
+    def worktree(self, name, commits=0, merged=False):
+        path = os.path.join(self.tmp, "wt", name)
+        disk.git(self.main, "worktree", "add", "-q", "-b", name, path)
+        for n in range(commits):
+            self.commit(path, f"{name} {n}")
+        if merged:
+            disk.git(self.main, "merge", "-q", "--no-ff", "-m", f"Merge {name}", name)
+        os.makedirs(os.path.join(path, "target", "debug", "build"))
+        return path
+
+    def idle(self, hours, path):
+        then = time.time() - hours * 3600
+        for top in (path, disk.git_dir(path)):
+            for d, dirs, files in os.walk(top):
+                for f in files + dirs:
+                    os.utime(os.path.join(d, f), (then, then))
+
+    def left(self):
+        disk.sweep_idle_all(self.main, 24)
+        return self.warm()
+
+    def warm(self):
+        return [os.path.basename(c) for c in disk.worktrees(self.main) if disk.warm(c)]
+
+    def test_a_finished_worktree_lets_its_caches_go(self):
+        done = self.worktree("done", commits=2, merged=True)
+        todo = self.worktree("todo", commits=1)
+        new = self.worktree("new")
+        more = self.worktree("more", commits=1, merged=True)
+        with open(os.path.join(more, "file"), "w") as f:
+            f.write("not committed yet")
+        self.assertEqual(self.left(), ["done", "more", "new", "todo"])
+        for path in (done, todo, new, more):
+            self.idle(1, path)
+        self.assertEqual(self.left(), ["more", "new", "todo"])
+        self.assertTrue(os.path.exists(os.path.join(done, "file")), "never the sources")
+
+    def test_looking_isnt_activity(self):
+        path = self.worktree("todo", commits=1)
+        self.idle(3, path)
+        os.utime(os.path.join(path, "file"))
+        disk.finished(path, self.main)
+        self.assertGreater(time.time() - disk.last_activity(path, self.main), 2 * 3600)
+
+    def test_all_of_them_together_stay_under_the_limit(self):
+        """The one idle longest goes first, whoever holds most; never one
+        built in within the hour, nor main's."""
+        mb = 1 << 20
+        for path, size in [(self.main, 3)] + [(self.worktree(f"w{n}", commits=1), size) for n, size in enumerate((5, 1, 2, 4))]:
+            unit = os.path.join(path, "target", "debug", "build", "app", "aaaa")
+            os.makedirs(unit)
+            with open(os.path.join(unit, "app"), "wb") as f:
+                f.write(os.urandom(size * mb))
+        for n, hours in enumerate((0.2, 5, 2, 3)):
+            self.idle(hours, os.path.join(self.tmp, "wt", f"w{n}"))
+        hold = lambda limit, **how: disk.hold_to(self.main, limit * mb, **how) // mb
+        free = mock.patch.object(disk.shutil, "disk_usage", lambda p: mock.Mock(free=20 * mb))
+        free.start()
+        self.addCleanup(free.stop)
+        self.assertEqual(hold(16), 15)
+        self.assertEqual(self.warm(), ["w0", "w1", "w2", "w3"])
+        self.assertEqual(hold(1, dry_run=True), 8, "what it would come to")
+        self.assertEqual(self.warm(), ["w0", "w1", "w2", "w3"])
+        self.assertEqual(hold(16, room=20 * mb), 15, "20 are free")
+        self.assertEqual(hold(16, room=21 * mb), 14, "one short: w1, idle for five hours")
+        self.assertEqual(self.warm(), ["w0", "w2", "w3"])
+        with open(LOG) as f:
+            log = f.read().splitlines()[-3:]
+        self.assertRegex(log[0], r"^20\d\d-.* test_gate.py .*whole disk: all caches together 0.0 GB, 0.0 GB allowed$")
+        self.assertRegex(log[1], r"  w1: target \(idle longest, for 5 hours\): 0.0 GB own, ")
+        self.assertRegex(log[2], r"  whole disk: 0.0 GB now$")
+        self.assertEqual(hold(11), 10, "then w3")
+        self.assertEqual(self.warm(), ["w0", "w2"])
+        self.assertEqual(hold(1), 8)
+        self.assertEqual(self.warm(), ["w0"])
+        self.assertTrue(os.path.isdir(os.path.join(self.main, "target", "debug")))
+
+    def test_one_kept_or_in_use_is_left_alone(self):
+        """A paused worktree (git worktree lock), and one whose test or app
+        still runs, with no build and no shell in it."""
+        kept, runs = self.worktree("kept", commits=1, merged=True), self.worktree("runs", commits=1)
+        program = os.path.join(runs, "target", "debug", "app")
+        shutil.copy("/bin/sleep", program)
+        for path in (kept, runs):
+            self.idle(50, path)
+        disk.git(self.main, "worktree", "lock", "--reason", "paused", kept)
+        app = subprocess.Popen([program, "60"], cwd="/")
+        self.addCleanup(app.wait)
+        self.addCleanup(app.kill)
+        self.assertEqual(self.left(), ["kept", "runs"])
+        disk.hold_to(self.main, 0)
+        self.assertEqual(self.warm(), ["kept", "runs"])
+        app.kill()
+        app.wait()
+        disk.git(self.main, "worktree", "unlock", kept)
+        self.assertEqual(self.left(), [])
+
+    def test_after_a_build(self):
+        """It sweeps its own checkout, and nobody else's: the objects at
+        once, the rest at most every ten minutes."""
+        path, did = self.worktree("busy", commits=1), []
+        stamps = os.path.join(self.main, "build", "gate")
+        for name in ("sweep", "sweep_idle_all", "hold_to", "whole_disk"):
+            p = mock.patch.object(disk, name, lambda *a, name=name, **k: did.append((name, k.get("only"))))
+            p.start()
+            self.addCleanup(p.stop)
+
+        def after(minutes):
+            self.later(stamps, minutes)
+            did.clear()
+            disk.after_build(self.main, path)
+            return list(did)
+
+        self.assertEqual(after(0), [("sweep", path)])
+        self.assertEqual(after(5), [])
+        self.assertEqual(after(6), [("sweep", path)])
+        # And it counts as use, for a build that ./dev doesn't know of.
+        self.idle(30, path)
+        disk.after_build(self.main, path)
+        self.assertLess(time.time() - disk.last_activity(path, self.main), 60)
+        did.clear()
+        disk.after_build(self.main, self.tmp)
+        self.assertEqual(did, [], "not a checkout of ours")
+
+    def later(self, folder, minutes):
+        for d, _, files in os.walk(folder):
+            for f in files:
+                t = os.lstat(os.path.join(d, f)).st_mtime - minutes * 60
+                os.utime(os.path.join(d, f), (t, t))
+
+    def test_the_whole_disk_when_its_due(self):
+        """Hourly, and every ten minutes while the disk is short."""
+        free, did = 100e9, []
+        for name in ("sweep", "hold_to"):
+            p = mock.patch.object(disk, name, lambda *a, name=name, **k: did.append(name))
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(disk.shutil, "disk_usage", lambda p: mock.Mock(free=free))
+        p.start()
+        self.addCleanup(p.stop)
+
+        def look(minutes):
+            self.later(os.path.join(self.main, "build", "gate"), minutes)
+            did.clear()
+            disk.whole_disk(self.main, quiet=True, if_due=True)
+            return list(did)
+
+        self.assertEqual(look(0), ["sweep", "hold_to"])
+        self.assertEqual(look(50), [])
+        self.assertEqual(look(11), ["sweep", "hold_to"])
+        free = 30e9
+        self.assertEqual(look(5), [])
+        self.assertEqual(look(6), ["sweep", "hold_to"])
+
+    def test_a_worktrees_copy_leaves_the_whole_disk_alone(self):
+        """This is such a copy, or main's own of another repository."""
+        for path in (self.worktree("one", commits=1), self.worktree("two", commits=1)):
+            self.idle(50, path)
+        os.environ.pop("SG_WHOLE_DISK")
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            disk.whole_disk(self.main)
+        self.assertIn("main's disk.py only", said.getvalue())
+        disk.hold_to(self.main, 0)
+        self.assertEqual(self.warm(), ["one", "two"])
+        os.environ["SG_WHOLE_DISK"] = "1"
+        disk.whole_disk(self.main, quiet=True)
+        self.assertEqual(self.warm(), [])
+
+    def test_what_never_goes(self):
+        """The releases' app, zips and APK, the signing keys, the sources,
+        and whatever a link in a cache folder leads to, by every rule and
+        with no room at all."""
+        home = os.path.join(self.tmp, "home")
+        work = self.worktree("work", commits=1, merged=True)
+        never = [os.path.join(home, ".config/sigcord/android-signing/release.p12"), os.path.join(self.tmp, "other/target/debug/build/app/aaaa/app")]
+        never += [os.path.join(c, f) for c in (self.main, work) for f in
+                  ("build/out/sigcord-release.apk", "build/published.json", "apps/desktop/target-signal/update/sigcord.app/Contents/MacOS/sigcord",
+                   *(f"apps/desktop/target-signal/update/sigcord-mac-0.1.0-2026122{i}.zip" for i in range(5)),
+                   "mobile/app/android/key.properties", "crates/target.rs")]
+        goes = [os.path.join(work, f) for f in
+                ("target/debug/build/app/aaaa/app", "mobile/rust/target/debug/build/app/aaaa/app", "mobile/app/build/app/outputs/app.apk", "mobile/app/.dart_tool/flutter_build/aaaa/app.dill")]
+        for f in never + goes:
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, "w") as out:
+                out.write("here")
+        os.symlink(os.path.join(self.tmp, "other"), os.path.join(work, "target", "debug", "elsewhere"))
+        os.symlink(os.path.join(self.tmp, "other", "target"), os.path.join(work, "fuzz-target"))
+        os.makedirs(os.path.join(work, "fuzz"))
+        os.symlink(os.path.join(self.tmp, "other", "target"), os.path.join(work, "fuzz", "target"))
+        for c in (self.main, work, home, os.path.join(self.tmp, "other")):
+            for d, dirs, files in os.walk(c):
+                for f in files + dirs:
+                    os.utime(os.path.join(d, f), (time.time() - 50 * 86400,) * 2, follow_symlinks=False)
+        self.idle(50 * 24, work)
+        left = lambda files: [f for f in files if not os.path.exists(f)]
+        # Told to, one by one, with what each is in.
+        for at in (self.main, work):
+            sw = disk.Sweep(quiet=True, main=self.main)
+            sw.at = at
+            for f in never:
+                while len(f) > len(self.tmp):
+                    sw.delete([f], "told to")
+                    f = os.path.dirname(f)
+            self.assertEqual(left(never), [])
+        disk.sweep(self.main, unit_hours=0, profile_days=0, idle_hours=0, quiet=True)
+        disk.hold_to(self.main, 0, room=1e18)
+        disk.after_build(self.main, work)
+        disk.after_build(self.main, self.main)
+        self.assertEqual(left(never), [])
+        self.assertEqual(left(goes), goes)
+
+    def test_nothing_goes_that_cant_be_written_down(self):
+        path = self.worktree("work", commits=1)
+        self.idle(50, path)
+        with mock.patch.dict(os.environ, {"SG_SWEEP_LOG": os.path.join(self.tmp)}):
+            disk.whole_disk(self.main, quiet=True)
+            self.assertEqual(self.warm(), ["work"])
+        disk.whole_disk(self.main, quiet=True)
+        self.assertEqual(self.warm(), [])
+
+    def test_who_lost_something_hears_why(self):
+        """In the log, and once in the next build there; nothing of a
+        checkout's own sweep after its build."""
+        lost, other = self.worktree("lost", commits=1), self.worktree("other", commits=1)
+        for path in (lost, other):
+            self.idle(30, path)
+        disk.sweep_idle_all(self.main, 24, why="./dev apk in big didn't fit on the disk")
+        self.assertEqual(self.warm(), [])
+        with open(LOG) as f:
+            self.assertRegex(f.read().splitlines()[-1], r"  other: .* shared \(\./dev apk in big didn't fit on the disk\)$")
+
+        def says(checkout):
+            a = argparse.Namespace(main=self.main, checkout=checkout, pid=ME, what="test", slots=0, wait_min=1, min_gb=None, last=False, done=False)
+            with contextlib.redirect_stderr(io.StringIO()) as err, mock.patch.object(gate, "free_bytes", lambda path: 1e12):
+                gate.Gate(a).admit()
+            return err.getvalue()
+
+        self.assertRegex(says(lost), r"^gate: 0.0 GB of this checkout's old build caches went at \d\d:\d\d, \./dev apk in big didn't fit on the disk\. What they held builds again\n$")
+        self.assertEqual(says(lost), "")
+        self.assertEqual(says(self.worktree("busy", commits=1)), "")
+        self.assertIn("big didn't fit", says(other))
+
+    def test_the_log_stays_small(self):
+        for n in range(3000):
+            disk.note(self.main, f"line {n} " + "x" * 100)
+        with open(LOG) as f:
+            lines = f.read().splitlines()
+        self.assertLess(os.path.getsize(LOG), 310_000)
+        self.assertIn("line 2999 ", lines[-1])
+        self.assertTrue(all(l.startswith("20") for l in lines))
+
+    def test_what_clones_share_counts_once(self):
+        main, one, two = (10, {"a": 30, "b": 5}), (1, {"a": 30}), (2, {"a": 20, "c": 7})
+        self.assertEqual(disk.together([main, one, two]), 13 + 30 + 5 + 7)
+        # Taking one's away frees what was its own.
+        self.assertEqual(disk.together([main, two]), 12 + 42)
+
+
+@unittest.skipUnless(shutil.which("cargo"), "no cargo")
+class NewWorktreeTest(unittest.TestCase):
+    """What cargo itself does in a worktree whose caches were cloned: two
+    small crates, one of which reads files beside its own folder, and a
+    workspace elsewhere that reaches it through a link, as the desktop's does."""
+
+    FILES = {
+        ".gitignore": "target\n",
+        "Cargo.toml": '[workspace]\nmembers = ["one", "two"]\nexclude = ["apps"]\nresolver = "2"\n',
+        "one/Cargo.toml": '[package]\nname = "one"\nversion = "0.1.0"\nedition = "2021"\n',
+        # As guild-core-base's: watches a folder, and reads another crate's file.
+        "one/build.rs": '#[path = "../two/src/shared.rs"]\nmod shared;\nfn main() {\n    println!("cargo:rerun-if-changed=../words");\n'
+                        '    println!("cargo:rerun-if-changed=build.rs");\n    println!("cargo:rustc-env=SHARED={}", shared::shared());\n}\n',
+        "one/src/lib.rs": 'pub const ONE: &str = concat!(env!("SHARED"), include_str!("../../words/a.po"));\n',
+        "two/Cargo.toml": '[package]\nname = "two"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\none = { path = "../one" }\n',
+        "two/src/shared.rs": 'pub fn shared() -> &\'static str { "shared:" }\n',
+        "two/src/main.rs": 'fn main() { print!("{}", one::ONE); }\n',
+        "two/src/bin/where.rs": 'fn main() { print!("{}", env!("CARGO_MANIFEST_DIR")); }\n',
+        "words/a.po": "words",
+        "apps/desktop/Cargo.toml": '[workspace]\nexclude = ["repo"]\n[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n'
+                                   '[dependencies]\none = { path = "repo/one" }\n',
+        "apps/desktop/src/main.rs": 'fn main() { print!("{}", one::ONE); }\n',
+    }
+    LINKS = {"apps/desktop/repo/Cargo.toml": "../../../Cargo.toml", "apps/desktop/repo/one": "../../../one"}
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="new-worktree-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.main, self.wt = os.path.join(self.tmp, "main"), os.path.join(self.tmp, "wt", "new")
+        patch = mock.patch.dict(os.environ, {k: v for k in ("AUTHOR", "COMMITTER") for k, v in ((f"GIT_{k}_NAME", "a"), (f"GIT_{k}_EMAIL", "a@example.com"))})
+        patch.start()
+        self.addCleanup(patch.stop)
+        for name, text in self.FILES.items():
+            self.write(self.main, name, text)
+        os.makedirs(os.path.join(self.main, "apps/desktop/repo"))
+        for name, to in self.LINKS.items():
+            os.symlink(to, os.path.join(self.main, name))
+        disk.git(self.main, "init", "-q", "-b", "main")
+        self.cargo(self.main, "build")
+        disk.git(self.main, "add", ".")
+        disk.git(self.main, "commit", "-q", "-m", "all")
+
+    def write(self, checkout, name, text):
+        path = os.path.join(checkout, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def cargo(self, checkout, *args):
+        """(what it printed, the crates it compiled)"""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CARGO_") or k == "CARGO_HOME"}
+        r = subprocess.run(["cargo", *args, "--offline"], cwd=checkout, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout, [l.split()[1] for l in r.stderr.splitlines() if l.startswith("   Compiling ")]
+
+    def worktree(self, adopt=True):
+        disk.git(self.main, "worktree", "add", "-q", "-b", "new", self.wt)
+        for target in ("target", "apps/desktop/target"):
+            disk.clone(os.path.join(self.main, target), os.path.join(self.wt, target))
+        if adopt:
+            disk.adopt_mtimes(self.wt, [self.main])
+            return disk.adopt_units(self.main, self.wt)
+
+    def test_it_builds_only_what_knows_where_it_is(self):
+        self.worktree()
+        _, built = self.cargo(self.wt, "build")
+        self.assertEqual(built, ["two"])  # its `where`, and with it the crate
+        self.assertEqual(self.cargo(self.wt, "run", "--bin", "where")[0], os.path.join(self.wt, "two"))
+        self.assertEqual(self.cargo(self.wt, "build")[1], [])
+        # And main's own is as it was.
+        self.assertEqual(self.cargo(self.main, "build")[1], [])
+
+    def test_an_edit_outside_the_crates_folder_is_seen(self):
+        self.worktree()
+        self.write(self.wt, "words/a.po", "other words")
+        self.assertEqual(self.cargo(self.wt, "run", "--bin", "two")[0], "shared:other words")
+        self.write(self.wt, "two/src/shared.rs", self.FILES["two/src/shared.rs"].replace("shared:", "also:"))
+        self.assertEqual(self.cargo(self.wt, "run", "--bin", "two")[0], "also:other words")
+        self.assertEqual(self.cargo(self.main, "run", "--bin", "two")[0], "shared:words")
+
+    def test_a_file_in_mains_changed_is_not_this_ones(self):
+        self.worktree()
+        self.cargo(self.wt, "build")
+        self.write(self.main, "words/a.po", "main's words")
+        out, built = self.cargo(self.wt, "run", "--bin", "two")
+        self.assertEqual((out, built), ("shared:words", []))
+
+    def app(self, checkout, *args):
+        return self.cargo(os.path.join(checkout, "apps/desktop"), *args)
+
+    def test_a_workspace_elsewhere_finds_our_crates_built(self):
+        """A new worktree's first desktop build took 20 minutes: to cargo each
+        crate outside the workspace's folder was another one there."""
+        self.app(self.main, "build")
+        self.worktree()
+        self.assertEqual(self.app(self.wt, "run"), ("shared:words", []))
+        toml = self.FILES["apps/desktop/Cargo.toml"].replace("repo/one", "../../one")
+        for checkout in (self.main, self.wt):
+            self.write(checkout, "apps/desktop/Cargo.toml", toml)
+        self.app(self.main, "build")
+        shutil.rmtree(os.path.join(self.wt, "apps/desktop/target"))
+        disk.clone(os.path.join(self.main, "apps/desktop/target"), os.path.join(self.wt, "apps/desktop/target"))
+        disk.adopt_mtimes(self.wt, [self.main])
+        disk.adopt_units(self.main, self.wt)
+        self.assertIn("one", self.app(self.wt, "build")[1], "without the link")
+
+    def test_each_checkout_sees_its_own_edits_through_the_link(self):
+        self.app(self.main, "build")
+        self.worktree()
+        lib = self.FILES["one/src/lib.rs"]
+        self.write(self.wt, "one/src/lib.rs", lib.replace('env!("SHARED")', '"here:"'))
+        self.assertEqual(self.app(self.main, "run"), ("shared:words", []))
+        self.assertEqual(self.app(self.wt, "run"), ("here:words", ["one", "app"]))
+        self.write(self.main, "one/src/lib.rs", lib.replace('env!("SHARED")', '"mains:"'))
+        self.write(self.main, "words/a.po", "main's words")
+        self.assertEqual(self.app(self.wt, "run"), ("here:words", []))
+        self.assertEqual(self.app(self.main, "run"), ("mains:main's words", ["one", "app"]))
+
+    def test_our_workspaces_name_our_crates_by_the_links(self):
+        """One by `../../` builds, if nothing else names it, and is built
+        again in every new worktree."""
+        root = os.path.dirname(HERE)
+        for w in ("apps/desktop", "mobile/rust"):
+            with open(os.path.join(root, w, "Cargo.toml")) as f:
+                paths = re.findall(r'^[^#\n]*\bpath = "([^"]+)"', f.read(), re.M)
+            self.assertTrue(paths, w)
+            for p in paths:
+                self.assertFalse(p.startswith(".."), f"{w}/Cargo.toml: {p} (docs/design/build-disk.md, Worktrees)")
+                self.assertTrue(os.path.exists(os.path.join(root, w, p)), f"{w}: no {p}: git checkout -- apps/desktop/repo mobile/rust/repo")
+
+    def test_a_record_we_dont_know(self):
+        here, elsewhere = b"/wt/new/", disk.re.compile(rb"(?:/main|/wt/[^/\0-\x1f]+)/")
+        path = lambda p: len(p).to_bytes(4, "little") + p
+        self.assertEqual(disk.readdress(b"\1" + path(b"/main/a.rs") + b"\0" + path(b"src/b.rs") + path(b"/wt/old/c/../d.rs") + path(b"/wt/new/e"), elsewhere, here),
+                         b"\1" + path(b"/wt/new/a.rs") + b"\0" + path(b"src/b.rs") + path(b"/wt/new/c/../d.rs") + path(b"/wt/new/e"))
+        for odd in (b"/main/a.rs", b"\1\0\0\0/main/a.rs", b"\xff\0\0\0/main/a.rs", b"\5\0\0\0/main/a.rs"):
+            self.assertIsNone(disk.readdress(odd, elsewhere, here), odd)
 
 
 class SweepAgesTest(unittest.TestCase):
@@ -475,6 +928,16 @@ class SweepAgesTest(unittest.TestCase):
         fourth = self.built(app, "1bok1m2", 5)
         self.assertEqual(self.left(app), fourth)
 
+    def test_objects_right_after_a_build(self):
+        """Not only once its checkout is swept again, ten minutes later."""
+        app = self.unit("debug", "app", "aaaa", 0)
+        with mock.patch.object(disk, "checkouts", lambda main: [main, self.co]):
+            self.built(app, "0oxs9qb", 3)
+            disk.after_build(self.tmp, self.co)
+            second = self.built(app, "1irkpqs", 1)
+            disk.after_build(self.tmp, self.co)
+        self.assertEqual(sorted(n for n in os.listdir(os.path.join(app, "out")) if n.endswith(".o")), second)
+
     def test_objects_nothing_says_whose(self):
         """No program to ask, or not a Mac's: they all stay."""
         app = self.unit("debug", "app", "aaaa", 0)
@@ -541,18 +1004,6 @@ class SweepAgesTest(unittest.TestCase):
         disk.sweep(self.tmp, only=self.co, quiet=True)
         self.assertFalse(any(map(os.path.isdir, one)))
         self.assertTrue(all(map(os.path.isdir, [*two, fresh, *shared])))
-
-    def test_old_mac_updates(self):
-        d = os.path.join(self.co, disk.MAC_ZIPS)
-        os.makedirs(os.path.join(d, "sigcord.app"))
-        for i in range(5):
-            p = os.path.join(d, f"sigcord-mac-0.1.0-2026122{i}.zip")
-            open(p, "w").close()
-            os.utime(p, (self.now - i * 60,) * 2)
-        disk.sweep(self.tmp, only=self.co, quiet=True, dry_run=True)
-        self.assertEqual(len(os.listdir(d)), 6)
-        disk.sweep(self.tmp, only=self.co, quiet=True)
-        self.assertEqual(sorted(os.listdir(d)), [f"sigcord-mac-0.1.0-2026122{i}.zip" for i in range(3)] + ["sigcord.app"])
 
     def test_unused_profiles(self):
         stale = self.unit("release", "foo", "aaaa", 48)

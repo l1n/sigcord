@@ -1,5 +1,5 @@
-//! The handles that make the sidebar, the member list and a thread wider or
-//! narrower (docs/design/navigation.md, The sidebar's width): dragged,
+//! The handles that make the sidebar, the member list, a thread and what a
+//! search found wider or narrower (docs/design/navigation.md, The sidebar's width): dragged,
 //! clicked twice and moved by key, in windows with and without room. How far
 //! each goes is core's (`pane_width.rs`, and its tests).
 
@@ -13,16 +13,16 @@ use guild_core::pane_width::Pane;
 const RAIL: f32 = 72.;
 
 impl Sweep {
-    fn handle_at(&self, pane: Pane) -> Bounds<Pixels> {
+    pub(super) fn handle_at(&self, pane: Pane) -> Bounds<Pixels> {
         self.shown_at(&format!("pane-handle-{}", pane.key())).unwrap_or_else(|| panic!("no handle for {pane:?}"))
     }
 
-    fn mouse_down(&self, at: Point<Pixels>, clicks: usize) {
+    pub(super) fn mouse_down(&self, at: Point<Pixels>, clicks: usize) {
         self.vcx().simulate_event(MouseDownEvent { position: at, modifiers: Modifiers::default(), button: MouseButton::Left, click_count: clicks, first_mouse: false });
         self.draw();
     }
 
-    fn mouse_up(&self, at: Point<Pixels>, clicks: usize) {
+    pub(super) fn mouse_up(&self, at: Point<Pixels>, clicks: usize) {
         self.vcx().simulate_event(MouseUpEvent { position: at, modifiers: Modifiers::default(), button: MouseButton::Left, click_count: clicks });
         self.draw();
     }
@@ -44,6 +44,13 @@ impl Sweep {
         let (panel, chat) = (self.shown_at("user-panel").expect("the sidebar"), self.handle_at(Pane::Channels));
         assert_eq!(f32::from(panel.left()), RAIL + 8.);
         f32::from(chat.right()) - RAIL
+    }
+
+    /// What's found for `what`, in its panel.
+    fn find(&self, what: &'static str) {
+        self.update(|a, w, cx| a.debug_search(what, w, cx));
+        self.until("found", |a| a.search.as_ref().is_some_and(|f| !f.loading && !f.hits.is_empty()));
+        self.draw();
     }
 
     fn width_of(&self, selector: &str) -> f32 {
@@ -97,7 +104,7 @@ fn the_sidebar_is_dragged_wider_and_stays_so(cx: &mut TestAppContext) {
         assert_eq!(kept.says(), None, "nothing's written on the way");
     }
     s.mouse_up(from + point(px(70.), px(200.)), 1);
-    assert_eq!(kept.says().as_deref(), Some(r#"{"channels":310,"members":240,"thread":440}"#));
+    assert_eq!(kept.says().as_deref(), Some(r#"{"channels":310,"members":240,"search":420,"thread":440}"#));
     s.mouse_to(from + point(px(120.), px(0.)), None);
     assert_eq!(s.sidebar(), 310., "let go");
 
@@ -150,7 +157,7 @@ fn a_double_click_puts_it_back(cx: &mut TestAppContext) {
             s.mouse_up(at, clicks);
             assert_eq!(wide(&s), if clicks == 1 { pane.usual() + 90. } else { pane.usual() }, "{clicks}");
         }
-        assert_eq!(kept.says().as_deref(), Some(r#"{"channels":240,"members":240,"thread":440}"#));
+        assert_eq!(kept.says().as_deref(), Some(r#"{"channels":240,"members":240,"search":420,"thread":440}"#));
     }
 }
 
@@ -230,6 +237,80 @@ fn the_members_and_a_thread_have_theirs(cx: &mut TestAppContext) {
     assert!(s.shown_at("member-list").is_some() && s.shown_at("pane-handle-members").is_none());
 }
 
+/// What a search found has one of its own too, and what was at its place has
+/// its own width again once it's closed.
+#[gpui_kit::test]
+fn what_a_search_found_has_its_own(cx: &mut TestAppContext) {
+    let mut s = sweep(cx);
+    let kept = File::new("search");
+    kept.start(&s);
+    s.find("owls");
+    let found = |s: &Sweep| s.width_of("search-panel");
+    assert_eq!((found(&s), s.sidebar()), (420., 240.), "as it was");
+    s.pull(Pane::Search, -60.);
+    assert_eq!((found(&s), s.sidebar()), (480., 240.));
+    assert_eq!(kept.says().as_deref(), Some(r#"{"channels":240,"members":240,"search":480,"thread":440}"#));
+    s.pull(Pane::Search, -900.);
+    assert_eq!((found(&s), s.sidebar()), (WINDOW.0 - RAIL - 240. - 440., 240.), "the chat's 440 stays");
+    s.pull(Pane::Search, 900.);
+    assert_eq!(found(&s), 360.);
+    // Another search is as wide, and it's all still there to press.
+    s.find("build");
+    assert_eq!(found(&s), 360.);
+
+    // By key, and back.
+    s.go_to("tab", "Search results width");
+    s.strike("left");
+    assert_eq!(found(&s), 370.);
+    s.press_key("enter");
+    assert_eq!(found(&s), 420.);
+    s.pull(Pane::Search, -50.);
+
+    s.update(|a, w, cx| a.debug_close_search(w, cx));
+    s.draw();
+    assert_eq!(s.width_of("member-list"), 240.);
+    s.open_thread_on("owls?");
+    s.draw();
+    assert_eq!(s.see(|a| a.pane_width(Pane::Thread)), 440.);
+    // Started again.
+    kept.start(&s);
+    s.open(Scene::General);
+    s.find("owls");
+    assert_eq!(found(&s), 470.);
+}
+
+/// In a window without the room for it: held in first, then the sidebar,
+/// each to its least, the chat at its 440; and only then over the chat,
+/// where it has no handle.
+#[gpui_kit::test]
+fn a_small_window_holds_a_search_in(cx: &mut TestAppContext) {
+    let s = sweep(cx);
+    s.find("owls");
+    s.pull(Pane::Search, -100.);
+    let to = |wide: f32| {
+        s.vcx().simulate_resize(size(px(wide), px(WINDOW.1)));
+        s.draw();
+    };
+    for (window, sidebar, found) in [(1272., 240., 520.), (1271., 240., 519.), (1132., 240., 380.), (1112., 240., 360.), (1111., 239., 360.), (1072., 200., 360.)] {
+        to(window);
+        assert_eq!((s.sidebar(), s.width_of("search-panel")), (sidebar, found), "in {window}");
+        assert_eq!(s.see(|a| a.width_there()), window - RAIL - sidebar - found);
+        assert!(s.see(|a| a.width_there()) >= 440., "in {window}");
+        let edge = s.handle_at(Pane::Search).left();
+        assert_eq!(f32::from(edge), window - found, "the handle is at its edge, in {window}");
+    }
+    // Pulled at where it can't go: what was picked stays.
+    s.pull(Pane::Search, -60.);
+    assert_eq!(s.width_of("search-panel"), 360.);
+    for (window, found) in [(1071., 520.), (832., 520.), (831., 519.), (711., 520.), (500., 428.)] {
+        to(window);
+        assert_eq!(s.width_of("search-panel"), found, "over the chat, in {window}");
+        assert!(s.shown_at("pane-handle-search").is_none(), "in {window}");
+    }
+    to(WINDOW.0);
+    assert_eq!(s.width_of("search-panel"), 520., "what was picked");
+}
+
 /// Nothing beside it loses a press: a channel's row, the chat to its very
 /// edge, and the title bar over it. The wheel on it turns the list.
 #[gpui_kit::test]
@@ -306,7 +387,8 @@ fn the_keyboard_moves_it_too(cx: &mut TestAppContext) {
 
 /// At its narrowest, all there is to press in the sidebar is whole in it,
 /// in the made-up longer words too: a server's, a call's panel and Home's.
-/// So is a member's card in the member list, and a thread's header.
+/// So is a member's card in the member list, a thread's header, and what a
+/// search found.
 #[gpui_kit::test]
 fn everything_fits_in_the_narrowest(cx: &mut TestAppContext) {
     let mut s = sweep(cx);
@@ -345,6 +427,10 @@ fn everything_fits_in_the_narrowest(cx: &mut TestAppContext) {
                     s.draw();
                     s.pull(Pane::Thread, 300.);
                     look("a thread", WINDOW.0 - 360., WINDOW.0);
+                    s.find("owls");
+                    s.pull(Pane::Search, 300.);
+                    look("what a search found", WINDOW.0 - 360., WINDOW.0);
+                    s.update(|a, w, cx| a.debug_close_search(w, cx));
                 }
             }
         });

@@ -6,7 +6,7 @@
 use super::doc::{Block, Doc, Kind, Marker, Piece};
 use crate::emoji::{self, Segment};
 use crate::manifest::Manifest;
-use crate::rich::{right_to_left, Span, Style};
+use crate::rich::{cover, right_to_left, Span, Style};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -131,6 +131,11 @@ fn lay(doc: &Doc) -> Laid<'_> {
 /// A post's words alone.
 pub(super) fn words(doc: &Doc) -> String {
     lay(doc).body
+}
+
+pub(super) fn covered(doc: &Doc) -> String {
+    let laid = lay(doc);
+    cover(laid.parts.iter().map(|p| (&laid.body[p.at.clone()], p.style.spoiler)))
 }
 
 /// A post as it's drawn. `groups` finds the group mentions that count in

@@ -164,12 +164,13 @@ impl GuildApp {
         if self.comes(a) || kind == Kind::File {
             return None;
         }
-        let max = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
+        let max = self.picture_most(kind);
         let src = AttSrc::Remote(a.clone());
         let button = self.download_button(id, a, cx);
         if kind == Kind::Voice {
             return Some(
                 div()
+                    .debug_selector(|| "box-waits".into())
                     .mt_1()
                     .w(px(max.0.min(340.)))
                     .px_3()
@@ -188,15 +189,17 @@ impl GuildApp {
             );
         }
         // The box it has once it's in, so the chat doesn't move.
-        let (w, h) = src.dims_hint().map(|d| media::fit(d, max)).unwrap_or(match kind {
-            Kind::Picture => (240., 160.),
-            Kind::Gif => (240., 240.),
-            _ => (320., 180.),
-        });
+        let usual = match kind {
+            Kind::Picture => (240, 160),
+            Kind::Gif => (240, 240),
+            _ => (320, 180),
+        };
+        let (w, h) = media::fit(src.dims_hint().unwrap_or(usual), max);
         let (w, h) = (w.max(180.), h.max(48.));
         Some(
             div()
                 .id(("att-waits", id))
+                .debug_selector(|| "box-waits".into())
                 .mt_1()
                 .w(px(w))
                 .h(px(h))

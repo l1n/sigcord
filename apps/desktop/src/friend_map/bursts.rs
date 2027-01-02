@@ -69,10 +69,12 @@ pub(super) struct Bursts {
 }
 
 fn ask_key(a: &AskView) -> String {
+    // Not translated: a key.
     format!("ask {} {:?} {}", a.aci.0, a.kind, a.at)
 }
 
 fn burst_key(b: &BurstView) -> String {
+    // Not translated: a key.
     format!("burst {} {}", b.aci.0, b.id)
 }
 
@@ -214,7 +216,7 @@ impl MapScreen {
             // Refused, in core's words: say it once, and stop a hold.
             Err(e) => {
                 self.bursts.end();
-                self.say(e.to_string());
+                self.say(e.user_text(guild_core::ids::now_ms()));
             }
         }
         cx.notify();

@@ -55,7 +55,7 @@ impl GuildApp {
     pub(super) fn gone_file(&mut self, id: usize, a: &Attachment, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = self.file_again(&a.id)?;
         let kind = guild_core::media::kind(a);
-        let max = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
+        let max = self.picture_most(kind);
         let src = AttSrc::Remote(a.clone());
         let button = self.ask_button("att-ask", id, a, &v, cx).map(|b| div().flex_none().child(b));
         let said = SharedString::from(v.text.clone());
@@ -72,8 +72,6 @@ impl GuildApp {
                 .debug_selector(|| "att-gone".into())
                 .mt_1()
                 .w(px(w))
-                // Its button is whole in a narrow chat too.
-                .max_w_full()
                 .px_3()
                 .py_2p5()
                 .rounded(px(8.))
@@ -86,16 +84,17 @@ impl GuildApp {
                 .child(tw::icon(icon, px(if kind == Kind::File { 32. } else { 20. })).text_color(t::muted()))
         };
         if matches!(kind, Kind::Voice | Kind::File) {
-            let w = if max == THREAD_THUMB_MAX { max.0 } else { 420. };
+            let w = self.in_message(if self.in_thread.is_some() { THREAD_THUMB_MAX.0 } else { 420. });
             let name = div().truncate().text_color(t::text()).child(SharedString::from(src.name()));
             let what = div().flex_1().min_w(px(0.)).flex().flex_col().child(name).child(div().text_xs().text_color(t::muted()).child(said));
             return Some(row(w).child(what).children(button).into_any_element());
         }
-        let (w, h) = src.dims_hint().map(|d| media::fit(d, max)).unwrap_or(match kind {
-            Kind::Picture => (240., 160.),
-            Kind::Gif => (240., 240.),
-            _ => (320., 180.),
-        });
+        let usual = match kind {
+            Kind::Picture => (240, 160),
+            Kind::Gif => (240, 240),
+            _ => (320, 180),
+        };
+        let (w, h) = media::fit(src.dims_hint().unwrap_or(usual), max);
         if h < TALL {
             // A wide one: on two lines if they fit, all of it where the mouse is.
             let line = div().flex_1().min_w(px(0.)).text_xs().text_color(t::muted()).map(|d| if h < 64. { d.truncate() } else { d.line_clamp(2) }).child(said.clone());

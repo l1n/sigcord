@@ -6841,7 +6841,7 @@ async fn friend_map_stickers() {
     let at = At::Spot(37.802_345_6, -122.447_654_3);
     let to = || BTreeSet::from([bea.me()]);
     let e = ada.map_place_sticker(at.clone(), art.clone(), to(), 100).await.unwrap_err().to_string();
-    assert!(e.contains("add its pack"), "{e}");
+    assert!(e.contains("Add its pack"), "{e}");
     ada.install_sticker_pack(&pack, true).await.unwrap();
     let shelf = ada.map_sticker_shelf("").await;
     assert_eq!(shelf.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Emoji", "Doodles"]);
@@ -7889,6 +7889,47 @@ async fn announcement_only_and_left_plain_groups_refuse_up_front() {
         assert!(r.as_ref().is_err_and(out), "{what}: {r:?}");
     }
     assert_eq!(net.chat_attempts(&b.me(), &g).len(), before, "nothing reached Signal");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A group its admin ended (docs/design/ended-groups.md): every post, pin,
+/// vote, reaction, edit and delete is refused, by its admin too.
+#[tokio::test]
+async fn an_ended_group_takes_nothing() {
+    use guild_core::client::ClientError;
+    let net = MockNetwork::new();
+    let (a_b, b_b) = (net.account("A"), net.account("B"));
+    let (a, b) = (client(&a_b).await, client(&b_b).await);
+    let g = a_b.create_group("Book club", "", &[b.me()]).await.unwrap().id;
+    until("B sees it", || b.group_info(&g).is_some()).await;
+    let hi = a.send_text(&g, "hi", None).await.unwrap();
+    let hi = MessageRef { group: g, author: a.me(), sent_at: hi };
+    let poll = a.send_poll(&g, "pizza?", &["yes".into(), "no".into()], false).await.unwrap();
+    let poll = MessageRef { group: g, author: a.me(), sent_at: poll };
+    until("B has the poll", || b.messages(&g, 10, None).iter().any(|m| m.sent_at == poll.sent_at)).await;
+    net.end_group(&g);
+    until("both know", || [&a, &b].iter().all(|c| c.group_info(&g).is_some_and(|i| i.ended))).await;
+    let (dir, png) = send_refusal_png();
+    let ended = |e: &ClientError| matches!(e, ClientError::GroupEnded { server: false });
+    for c in [&a, &b] {
+        let before = net.chat_attempts(&c.me(), &g).len();
+        all_refused(every_post(c, &g, &png).await, |e| matches!(e, ClientError::GroupEnded { server: false }), "You can't send messages because the group has ended.");
+        for (what, r) in [
+            ("vote", c.vote(&poll, &[1]).await),
+            ("react", c.react(&poll, ReactionEmoji::Unicode("❤️".into()), true).await),
+            ("pin", c.pin(&poll, true).await),
+        ] {
+            assert!(r.as_ref().is_err_and(ended), "{what}: {r:?}");
+        }
+        assert_eq!(net.chat_attempts(&c.me(), &g).len(), before, "nothing reached Signal");
+    }
+    for (what, r) in [
+        ("delete", a.delete_message(&g, hi.sent_at).await),
+        ("edit", a.edit_message(&g, hi.sent_at, "edited").await),
+        ("delete for everyone", a.delete_for_everyone(&hi).await),
+    ] {
+        assert!(r.as_ref().is_err_and(ended), "{what}: {r:?}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -139,7 +139,7 @@ token() { echo "$1-$((RANDOM * 7 % 100000))"; }
 open_app() {
   adb shell am force-stop "$pkg"
   adb shell cmd statusbar collapse
-  adb shell am start -W -n "$activity" --es sg_open "$1" >/dev/null
+  ui start -n "$activity" --es sg_open "$1" || fail "the app didn't start"
   ui wait 'Welcome to #announcements' 60 >/dev/null || fail "the demo didn't open on #announcements"
   adb shell input keyevent KEYCODE_HOME
 }
@@ -196,7 +196,7 @@ press_done() {
 
 # Back in the app: the channel list's unread count for channel $1 (0: none shown).
 unread_in_list() {
-  adb shell am start -W -n "$activity" >/dev/null
+  ui start -n "$activity" || fail "the app didn't start"
   ui wait 'Open navigation menu' 30 >/dev/null || fail "the app didn't come back"
   ui tap 'Open navigation menu' >/dev/null
   local row
@@ -380,7 +380,7 @@ android() {
   adb shell cmd statusbar collapse
   # The new world opened #general in the background, where it wasn't read
   # (GuildStore.inFront): it opens at its NEW line, the reply further down.
-  adb shell am start -W -n "$activity" >/dev/null
+  ui start -n "$activity" || fail "the app didn't start"
   ui wait 'Anything goes' 30 >/dev/null || fail "#general didn't open"
   ui tap 'Jump To Present' >/dev/null 2>&1 || true
   ui wait "$text" 30 >/dev/null || fail "the reply isn't in #general"

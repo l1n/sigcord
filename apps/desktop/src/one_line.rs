@@ -24,23 +24,34 @@ pub fn flat(text: &str) -> Cow<'_, str> {
 
 pub enum Piece {
     Text(SharedString),
+    /// A name.
+    Bold(SharedString),
     /// An emoji's picture.
     Whole(AnyElement),
 }
 
 pub struct OneLine {
-    /// Each drawn, and its words if it's text.
-    pieces: Vec<(AnyElement, Option<SharedString>)>,
+    /// Each drawn, and its words if it's text, or a name.
+    pieces: Vec<(AnyElement, Option<(SharedString, bool)>)>,
     /// What's drawn in the place of the first piece without room.
     cut: Option<AnyElement>,
 }
 
 pub fn row(pieces: impl IntoIterator<Item = Piece>) -> OneLine {
+    let words = |text: SharedString, bold| (ink(div(), bold).flex_none().whitespace_nowrap().child(text.clone()).into_any_element(), Some((text, bold)));
     let pieces = pieces.into_iter().map(|p| match p {
-        Piece::Text(text) => (div().flex_none().whitespace_nowrap().child(text.clone()).into_any_element(), Some(text)),
+        Piece::Text(text) => words(text, false),
+        Piece::Bold(text) => words(text, true),
         Piece::Whole(e) => (e, None),
     });
     OneLine { pieces: pieces.collect(), cut: None }
+}
+
+fn ink(d: Div, bold: bool) -> Div {
+    match bold {
+        true => d.font_weight(FontWeight::SEMIBOLD).text_color(crate::theme::text_strong()),
+        false => d,
+    }
 }
 
 /// Which of the pieces `wide`, one after another, is the first without room
@@ -88,12 +99,12 @@ impl Element for OneLine {
         let (style, size) = (window.text_style(), window.text_style().font_size.to_pixels(window.rem_size()));
         let dots = window.text_system().shape_line("…".into(), size, &[style.to_run("…".len())], None).width;
         if let Some((i, x)) = first_out(&wide, bounds.size.width, dots) {
-            let text = self.pieces[i].1.as_deref().unwrap_or_default();
+            let (text, bold) = self.pieces[i].1.clone().unwrap_or_default();
             // GPUI cuts it: with a "…" of its own in any case, as there's
             // more after it.
             let room = (bounds.size.width - x).max(px(0.));
             let words = SharedString::from(format!("{text}…"));
-            let mut cut = div().debug_selector(|| "one-line-cut".into()).w(room).truncate().child(words).into_any_element();
+            let mut cut = ink(div(), bold).debug_selector(|| "one-line-cut".into()).w(room).truncate().child(words).into_any_element();
             self.pieces.truncate(i);
             let top = bounds.center().y - window.line_height() / 2.;
             cut.prepaint_as_root(point(bounds.left() + x, top), size_of(room), window, cx);

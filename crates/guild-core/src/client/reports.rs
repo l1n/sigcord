@@ -76,9 +76,9 @@ impl Client {
         let me = self.me();
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if !report::is_moderator(&m, &me) {
-            return Err(ClientError::Invalid(word!("only moderators deal with reports").into()));
+            return Err(ClientError::Invalid(word!("Only moderators deal with reports.").into()));
         }
-        let entry = self.with_reports(|i| i.get(server, id).cloned()).ok_or_else(|| ClientError::Invalid(word!("no such report").into()))?;
+        let entry = self.with_reports(|i| i.get(server, id).cloned()).ok_or_else(|| ClientError::Invalid(word!("There's no such report.").into()))?;
         if let Some(r) = &entry.resolved {
             let by = self.display_name(&r.by);
             return Err(ClientError::said(|| {
@@ -93,7 +93,7 @@ impl Client {
         match action {
             Action::Dismissed => {}
             Action::Deleted => {
-                let msg = entry.report.message.as_ref().ok_or_else(|| ClientError::Invalid(word!("this report isn't about a message").into()))?;
+                let msg = entry.report.message.as_ref().ok_or_else(|| ClientError::Invalid(word!("This report isn't about a message.").into()))?;
                 self.delete_for_everyone(&MessageRef { group: msg.group, author: member.clone(), sent_at: msg.sent_at }).await?;
             }
             Action::TimedOut => {
@@ -150,13 +150,13 @@ impl Client {
 
     fn about_message(&self, target: &MessageRef) -> CResult<About> {
         let e = self.inner.engine.lock().unwrap();
-        let (s, ch) = e.locate(&target.group).ok_or_else(|| ClientError::Invalid(word!("only messages in a server's channels go to its moderators").into()))?;
+        let (s, ch) = e.locate(&target.group).ok_or_else(|| ClientError::Invalid(word!("Only messages in a server's channels go to its moderators.").into()))?;
         // Not translated: a caller's mistake.
         let ch = ch.ok_or_else(|| ClientError::Invalid("not a channel".into()))?;
         if target.author == *e.me() {
-            return Err(ClientError::Invalid(word!("that's your own message", in "why a message can't be reported").into()));
+            return Err(ClientError::Invalid(word!("That's your own message.", in "why a message can't be reported").into()));
         }
-        let msg = e.lookup(target).filter(|m| !m.deleted).ok_or_else(|| ClientError::Invalid(word!("that message isn't here any more").into()))?;
+        let msg = e.lookup(target).filter(|m| !m.deleted).ok_or_else(|| ClientError::Invalid(word!("That message isn't here any more.").into()))?;
         let quote = if msg.view_once { String::new() } else { report::cut(&e.passed(&target.group, &msg).0, report::MAX_QUOTE) };
         let files = (msg.attachments.len() + usize::from(msg.view_once) + usize::from(msg.sticker.is_some()) + usize::from(e.goes_with(target).is_some())) as u32;
         Ok(About {
@@ -169,10 +169,10 @@ impl Client {
     fn about_member(&self, server: &ServerId, who: &Aci) -> CResult<About> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if who == &self.me() {
-            return Err(ClientError::Invalid(word!("you can't report yourself").into()));
+            return Err(ClientError::Invalid(word!("You can't report yourself.").into()));
         }
         if !m.members.contains_key(who) {
-            return Err(ClientError::Invalid(word!("not a member of this server").into()));
+            return Err(ClientError::Invalid(refusals::NOT_IN.into()));
         }
         Ok(About { manifest: m, member: who.clone(), message: None })
     }
@@ -201,7 +201,7 @@ impl Client {
         let me = self.me();
         let m = &a.manifest;
         if !m.is_member(&me) {
-            return Err(ClientError::Invalid(word!("you're not in this server").into()));
+            return Err(ClientError::Invalid(refusals::WE_ARE_OUT.into()));
         }
         let channel = a.message.as_ref().and_then(|x| m.channel(&x.channel));
         let (to, _) = report::moderators(m, channel, &me, &a.member);
@@ -235,7 +235,7 @@ impl Client {
             }
         }
         if reached == 0 {
-            return Err(last_err.map(ClientError::from).unwrap_or_else(|| ClientError::Invalid(word!("no moderator reached", in "why a report wasn't sent: none of the server's moderators got it").into())));
+            return Err(last_err.map(ClientError::from).unwrap_or_else(|| ClientError::Invalid(word!("No moderator could be reached.", in "why a report wasn't sent: none of the server's moderators got it").into())));
         }
         self.with_reports(|i| i.sent.push(now));
         let server = &m.name;

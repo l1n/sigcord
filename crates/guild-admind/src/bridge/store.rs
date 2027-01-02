@@ -29,9 +29,19 @@ const SIG_REACTS: TableDefinition<u64, &[u8]> = TableDefinition::new("signal_rea
 const FILES: TableDefinition<u64, &[u8]> = TableDefinition::new("files");
 /// Discord message id → the card its post has on sigcord (JSON [`CardKept`]).
 const CARDS: TableDefinition<u64, &[u8]> = TableDefinition::new("cards");
+/// Discord message id → its stickers that aren't words (JSON list of Discord's
+/// sticker id and when it was sent, as a message of its own; 0: a file of the
+/// post's).
+const STICKERS: TableDefinition<u64, &[u8]> = TableDefinition::new("stickers");
 /// In the order they'll go → live posts' files yet to go up once more (JSON
 /// [`Later`]).
 const LATER: TableDefinition<u64, &[u8]> = TableDefinition::new("files_later");
+/// (Discord custom emoji id, message id) → what's there in its place, until
+/// its picture is here (JSON [`StandIn`]).
+const STAND_INS: TableDefinition<(u64, u64), &[u8]> = TableDefinition::new("stand_ins");
+/// (Discord message id, custom emoji id) → the name here that our account
+/// reacted under: it's taken back under that one, whatever it's called now.
+const GIVEN_AS: TableDefinition<(u64, u64), &str> = TableDefinition::new("given_as");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 /// Its key in `META`, once core has the seals of what was copied before it
 /// took them (files.rs).
@@ -58,9 +68,18 @@ pub struct Placed {
     /// edit's words have it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instead: Option<LinkIn>,
+    /// It's only a sticker, and an edit gave it words: when our message with
+    /// those was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<u64>,
 }
 
 impl Placed {
+    /// When the message with its words was sent, which its card is on.
+    pub fn said_at(&self) -> u64 {
+        self.words.unwrap_or(self.sent_at)
+    }
+
     pub fn target(&self, me: &Aci) -> MessageRef {
         MessageRef { group: self.group, author: self.author.clone().unwrap_or_else(|| me.clone()), sent_at: self.sent_at }
     }
@@ -111,8 +130,33 @@ pub struct SigReactions {
     pub sent: BTreeSet<String>,
 }
 
+/// A real emoji that Discord users reacted with here in a custom one's place.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StandIn {
+    pub near: String,
+    pub who: BTreeSet<u64>,
+}
+
 /// Guild → the server its admins agreed it may bridge into.
 pub type AttachOk = BTreeMap<u64, ServerId>;
+
+/// Who is linked, by guild (its own key, apart from [`State`]: it changes as
+/// messages arrive, beside requests).
+pub type Links = BTreeMap<u64, GuildLinks>;
+
+/// No `Debug`: which Signal account is whose stays out of the log.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuildLinks {
+    /// The server they're linked for: into another one the guild comes
+    /// without them.
+    pub server: Option<ServerId>,
+    /// Discord person → their Signal account; never one account twice.
+    #[serde(default)]
+    pub users: BTreeMap<u64, Aci>,
+    /// Accounts with a link that's over, until the roles it gave are taken.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub over: BTreeSet<Aci>,
+}
 
 /// What the bridge made of each guild's emoji and stickers (its own key,
 /// apart from [`State`], since a sync runs beside other requests).
@@ -132,6 +176,43 @@ pub struct GuildEmoji {
     pub emoji: BTreeMap<u64, EmojiState>,
     #[serde(default)]
     pub stickers: BTreeMap<u64, StickerState>,
+    #[serde(default, skip_serializing_if = "Guests::is_empty")]
+    pub guests: Guests,
+}
+
+/// Other guilds' emoji and stickers that came up in this one's messages
+/// (guests.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Guests {
+    /// Both kinds are in each pack. What's in one and not wanted any more is
+    /// only left out of the manifest.
+    #[serde(default)]
+    pub packs: Vec<PackState>,
+    #[serde(default)]
+    pub emoji: BTreeMap<u64, EmojiState>,
+    #[serde(default)]
+    pub stickers: BTreeMap<u64, StickerState>,
+    /// Those that an admin took off the server stay off.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub out: BTreeSet<u64>,
+}
+
+impl Guests {
+    fn is_empty(&self) -> bool {
+        *self == Guests::default()
+    }
+
+    pub fn place(&self, id: u64) -> Option<(&PackRef, u32)> {
+        place(&self.packs, id)
+    }
+
+    pub fn pack_ids(&self) -> BTreeSet<String> {
+        self.packs.iter().map(|p| p.pack.pack_id.clone()).collect()
+    }
+}
+
+fn place(packs: &[PackState], id: u64) -> Option<(&PackRef, u32)> {
+    packs.iter().find_map(|p| p.items.iter().position(|x| *x == id).map(|i| (&p.pack, i as u32)))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,7 +248,12 @@ pub struct StickerState {
 impl GuildEmoji {
     /// Where a Discord id's sticker is: (pack, sticker id).
     pub fn place(&self, id: u64) -> Option<(&PackRef, u32)> {
-        self.packs.iter().find_map(|p| p.items.iter().position(|x| *x == id).map(|i| (&p.pack, i as u32)))
+        place(&self.packs, id)
+    }
+
+    /// An emoji that's here, the guild's own or a guest.
+    pub fn emoji_here(&self, id: u64) -> Option<&EmojiState> {
+        self.emoji.get(&id).or_else(|| self.guests.emoji.get(&id))
     }
 
     /// The Discord id behind one of our stickers, and whether it's a
@@ -179,7 +265,7 @@ impl GuildEmoji {
 
     /// The Discord emoji one of ours is.
     pub fn discord(&self, ours: &str) -> Option<guild_core::bridge_emoji::DiscordEmoji> {
-        self.emoji.iter().find(|(_, e)| e.ours == ours).map(|(id, e)| guild_core::bridge_emoji::DiscordEmoji { id: *id, name: e.name.clone(), animated: e.animated })
+        self.emoji.iter().chain(&self.guests.emoji).find(|(_, e)| e.ours == ours).map(|(id, e)| guild_core::bridge_emoji::DiscordEmoji { id: *id, name: e.name.clone(), animated: e.animated })
     }
 }
 
@@ -242,6 +328,18 @@ pub struct Roles {
     /// reads the channels that aren't for everyone.
     #[serde(default)]
     pub own: Option<RoleState>,
+    /// By Discord channel: for linked people who read it there, but by none
+    /// of their roles.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub access: BTreeMap<u64, AccessRole>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AccessRole {
+    /// In its name, as the channel's isn't for everybody.
+    pub n: u32,
+    #[serde(flatten)]
+    pub role: RoleState,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,11 +352,16 @@ pub struct RoleState {
 
 impl Roles {
     fn is_empty(&self) -> bool {
-        self.made.is_empty() && self.own.is_none()
+        self.made.is_empty() && self.own.is_none() && self.access.is_empty()
     }
 
     pub fn ids(&self) -> BTreeSet<RoleId> {
-        self.made.values().chain(&self.own).map(|r| r.id.clone()).collect()
+        self.given().chain(&self.own).map(|r| r.id.clone()).collect()
+    }
+
+    /// Those that people can have.
+    pub fn given(&self) -> impl Iterator<Item = &RoleState> {
+        self.made.values().chain(self.access.values().map(|a| &a.role))
     }
 }
 
@@ -374,6 +477,9 @@ impl Store {
             w.open_table(SIG_REACTS).map_err(err)?;
             w.open_table(FILES).map_err(err)?;
             w.open_table(CARDS).map_err(err)?;
+            w.open_table(STICKERS).map_err(err)?;
+            w.open_table(STAND_INS).map_err(err)?;
+            w.open_table(GIVEN_AS).map_err(err)?;
             w.open_table(LATER).map_err(err)?;
             w.open_table(META).map_err(err)?;
         }
@@ -435,6 +541,23 @@ impl Store {
         w.commit().map_err(err)
     }
 
+    pub fn links(&self) -> Result<Links, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(META).map_err(err)?;
+        let v = t.get("links").map_err(err)?;
+        match v {
+            Some(v) => serde_json::from_slice(v.value()).map_err(err),
+            None => Ok(Links::default()),
+        }
+    }
+
+    pub fn save_links(&self, l: &Links) -> Result<(), String> {
+        let json = serde_json::to_vec(l).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        w.open_table(META).map_err(err)?.insert("links", json.as_slice()).map_err(err)?;
+        w.commit().map_err(err)
+    }
+
     pub fn placed(&self, discord: u64) -> Result<Option<Placed>, String> {
         let r = self.db.begin_read().map_err(err)?;
         let t = r.open_table(D2S).map_err(err)?;
@@ -464,7 +587,9 @@ impl Store {
                 }
                 d2s.insert(*id, serde_json::to_vec(p).map_err(err)?.as_slice()).map_err(err)?;
                 let who = p.author.as_ref().map(|a| a.0.as_str()).unwrap_or("");
-                s2d.insert((p.group.0.as_slice(), p.sent_at, who), *id).map_err(err)?;
+                for at in std::iter::once(p.sent_at).chain(p.words) {
+                    s2d.insert((p.group.0.as_slice(), at, who), *id).map_err(err)?;
+                }
             }
         }
         w.commit().map_err(err)
@@ -485,6 +610,29 @@ impl Store {
                 Some(c) => t.insert(discord, serde_json::to_vec(c).map_err(err)?.as_slice()).map_err(err)?,
                 None => t.remove(discord).map_err(err)?,
             };
+        }
+        w.commit().map_err(err)
+    }
+
+    pub fn stickers(&self, discord: u64) -> Result<Vec<(u64, u64)>, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(STICKERS).map_err(err)?;
+        let v = t.get(discord).map_err(err)?;
+        v.map_or(Ok(vec![]), |v| serde_json::from_slice(v.value()).map_err(err))
+    }
+
+    /// A post's sticker went, as a message of its own in `group`, which is
+    /// that Discord message too (the post itself, if that's all it is); or
+    /// with the post, as a file (at 0).
+    pub fn add_sticker(&self, discord: u64, group: &GroupId, sticker: u64, sent_at: u64) -> Result<(), String> {
+        let mut all = self.stickers(discord)?;
+        all.push((sticker, sent_at));
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            w.open_table(STICKERS).map_err(err)?.insert(discord, serde_json::to_vec(&all).map_err(err)?.as_slice()).map_err(err)?;
+            if sent_at != 0 {
+                w.open_table(S2D).map_err(err)?.insert((group.0.as_slice(), sent_at, ""), discord).map_err(err)?;
+            }
         }
         w.commit().map_err(err)
     }
@@ -588,18 +736,44 @@ impl Store {
         all.collect()
     }
 
-    /// That one has had its turn. `again`: it goes to the end.
-    pub fn done_later(&self, key: u64, again: Option<&Later>) -> Result<(), String> {
+    /// That one has had its turn. `again`: it goes to the end. Whether it was
+    /// still there: [`Store::drop_later`] may have come in between.
+    pub fn done_later(&self, key: u64, again: Option<&Later>) -> Result<bool, String> {
         let w = self.db.begin_write().map_err(err)?;
+        let was;
         {
             let mut t = w.open_table(LATER).map_err(err)?;
-            if let Some(l) = again {
-                let end = t.last().map_err(err)?.map_or(0, |(k, _)| k.value() + 1);
+            let end = t.last().map_err(err)?.map_or(0, |(k, _)| k.value() + 1);
+            was = t.remove(key).map_err(err)?.is_some();
+            if let Some(l) = again.filter(|_| was) {
                 t.insert(end, serde_json::to_vec(l).map_err(err)?.as_slice()).map_err(err)?;
             }
-            t.remove(key).map_err(err)?;
         }
-        w.commit().map_err(err)
+        w.commit().map_err(err)?;
+        Ok(was)
+    }
+
+    /// None of that message's files go up any more: those that waited.
+    pub fn drop_later(&self, at: &MessageRef) -> Result<Vec<Later>, String> {
+        let w = self.db.begin_write().map_err(err)?;
+        let mut out = vec![];
+        {
+            let mut t = w.open_table(LATER).map_err(err)?;
+            let mut keys = vec![];
+            for r in t.iter().map_err(err)? {
+                let (k, v) = r.map_err(err)?;
+                let l: Later = serde_json::from_slice(v.value()).map_err(err)?;
+                if l.at == *at {
+                    keys.push(k.value());
+                    out.push(l);
+                }
+            }
+            for k in keys {
+                t.remove(k).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)?;
+        Ok(out)
     }
 
     pub fn reactors(&self, discord: u64, side: &str, emoji: &str) -> Result<Vec<String>, String> {
@@ -618,6 +792,58 @@ impl Store {
             } else {
                 t.insert((discord, side, emoji), serde_json::to_vec(who).map_err(err)?.as_slice()).map_err(err)?;
             }
+        }
+        w.commit().map_err(err)
+    }
+
+    pub fn stand_in(&self, emoji: u64, message: u64) -> Result<Option<StandIn>, String> {
+        let t = self.db.begin_read().map_err(err)?.open_table(STAND_INS).map_err(err)?;
+        let v = t.get((emoji, message)).map_err(err)?;
+        v.map(|v| serde_json::from_slice(v.value()).map_err(err)).transpose()
+    }
+
+    /// With nobody left it's forgotten.
+    pub fn set_stand_in(&self, emoji: u64, message: u64, s: &StandIn) -> Result<(), String> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(STAND_INS).map_err(err)?;
+            if s.who.is_empty() {
+                t.remove((emoji, message)).map_err(err)?;
+            } else {
+                t.insert((emoji, message), serde_json::to_vec(s).map_err(err)?.as_slice()).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// (emoji, message) of every one there is; those on messages from before
+    /// `since` (a Discord id) are forgotten.
+    pub fn stand_ins(&self, since: u64) -> Result<Vec<(u64, u64)>, String> {
+        let w = self.db.begin_write().map_err(err)?;
+        let all = {
+            let mut t = w.open_table(STAND_INS).map_err(err)?;
+            t.retain(|(_, message), _| message >= since).map_err(err)?;
+            let all = t.iter().map_err(err)?.map(|r| r.map(|(k, _)| k.value()).map_err(err)).collect::<Result<Vec<_>, _>>()?;
+            all
+        };
+        w.commit().map_err(err)?;
+        Ok(all)
+    }
+
+    pub fn given_as(&self, message: u64, emoji: u64) -> Result<Option<String>, String> {
+        let t = self.db.begin_read().map_err(err)?.open_table(GIVEN_AS).map_err(err)?;
+        let v = t.get((message, emoji)).map_err(err)?;
+        Ok(v.map(|v| v.value().to_string()))
+    }
+
+    pub fn set_given_as(&self, message: u64, emoji: u64, name: Option<&str>) -> Result<(), String> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(GIVEN_AS).map_err(err)?;
+            match name {
+                Some(n) => t.insert((message, emoji), n).map_err(err)?,
+                None => t.remove((message, emoji)).map_err(err)?,
+            };
         }
         w.commit().map_err(err)
     }
@@ -715,7 +941,7 @@ mod tests {
                 },
             );
             s.save_state(&st).unwrap();
-            let ours = Placed { group: g, author: None, sent_at: 100, channel: 5, thread: None, copied: true, deleted: false, instead: None };
+            let ours = Placed { group: g, author: None, sent_at: 100, channel: 5, thread: None, copied: true, deleted: false, instead: None, words: None };
             let theirs = Placed { author: Some(Aci::new("ada")), sent_at: 100, copied: false, ..ours.clone() };
             s.put(&[(10, ours), (11, theirs)]).unwrap();
             s.set_reactors(10, "d", "👍", &["7".into()]).unwrap();

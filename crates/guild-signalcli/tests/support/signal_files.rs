@@ -91,6 +91,14 @@ impl SignalFiles {
         SignalFiles { url, state, task }
     }
 
+    /// Gone: whoever asks now gets no connection. Dropped, it still takes one
+    /// until its task has run again, and breaks it off.
+    #[allow(dead_code)]
+    pub async fn stop(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
     pub fn servers(&self) -> Servers {
         // The file servers under folders of their own, so one asked for the
         // other's file hasn't got it.

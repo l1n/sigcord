@@ -4,6 +4,7 @@
 //! "Ring members" is turned off first (Signal Desktop's lobby toggle).
 
 use super::*;
+use guild_core::chat_pages::calls::WORDS;
 use guild_core::calls::words::{place_label, ring_words, Ring};
 use guild_core::calls::{Card, CallInput};
 use guild_core::soundboard;
@@ -215,8 +216,8 @@ impl GuildApp {
                                 .pt_3()
                                 .flex()
                                 .gap_10()
-                                .child(call_ui::answer_btn("group-ring-decline", "phone-off", "Decline", rgb(0xda373c), rgb(0xa12828)).on_click(cx.listener(move |this, _, _, cx| this.decline_group_ring(no, cx))))
-                                .child(call_ui::answer_btn("group-ring-join", "phone", "Join", rgb(0x248046), rgb(0x1a6334)).on_click(cx.listener(move |this, _, _, cx| this.answer_ring(join.clone(), cx)))),
+                                .child(call_ui::answer_btn("group-ring-decline", "phone-off", WORDS.decline.text(), rgb(0xda373c), rgb(0xa12828)).on_click(cx.listener(move |this, _, _, cx| this.decline_group_ring(no, cx))))
+                                .child(call_ui::answer_btn("group-ring-join", "phone", WORDS.join.text(), rgb(0x248046), rgb(0x1a6334)).on_click(cx.listener(move |this, _, _, cx| this.answer_ring(join.clone(), cx)))),
                         ),
                 )
                 .into_any_element(),
@@ -226,9 +227,11 @@ impl GuildApp {
     /// "Ring members", beside Start call in a group chat small enough to
     /// ring.
     pub(super) fn render_ring_toggle(&mut self, g: &GroupId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let n = self.ring_size(g)?;
+        self.ring_size(g)?;
         let on = !self.call.ring_off.contains(&g.to_base64());
-        let tip = if on { format!("Starting the call rings its {} other members. Click to just start it.", n - 1) } else { "Starting the call won't ring anyone. Click to ring the members.".to_string() };
+        let does = if on { WORDS.rings } else { WORDS.rings_not }.text();
+        // Its name too, where there's no room for it beside the switch.
+        let tip = if self.tight_header() { guild_core::lang::facts([WORDS.ring.text(), does]) } else { does.to_string() };
         let g = g.clone();
         Some(
             div()
@@ -245,8 +248,8 @@ impl GuildApp {
                 .text_color(if on { t::text() } else { t::muted() })
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(tw::icon(if on { "bell-ring" } else { "bell-off" }, px(16.)).text_color(if on { t::text() } else { t::muted() }))
-                // (No room for the words: its tip has them.)
-                .when(!self.tight_header(), |d| d.child("Ring members"))
+                // (No room for the word: its tip has it.)
+                .when(!self.tight_header(), |d| d.child(WORDS.ring.text()))
                 .child(
                     // A switch, as Signal's.
                     div()
@@ -260,7 +263,7 @@ impl GuildApp {
                         .when(on, |d| d.justify_end())
                         .child(div().size(px(12.)).rounded_full().bg(rgb(0xffffff))),
                 )
-                .tooltip_text(tip).says_on("Ring members", on)
+                .tooltip_text(tip).says_on(WORDS.ring.text(), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_ring_members(&g, cx)))
                 .into_any_element(),
         )

@@ -232,11 +232,11 @@ impl Engine {
     pub(super) fn webhook_note(&self, n: &mut Notification, m: Option<&Manifest>, g: &GroupId, msg: &StoredMessage) {
         let Some(m) = m else { return };
         let Some(name) = self.webhook_of(m, g, msg) else { return };
-        let body = match Self::discord_post(m, g, &msg.author, &msg.body, &msg.ranges) {
-            Some(d) => crate::discord::words(&d),
-            None => msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(),
+        let (body, ranges) = match Self::discord_post(m, g, &msg.author, &msg.body, &msg.ranges) {
+            Some(d) => (crate::discord::covered(&d), vec![]),
+            None => crate::discord::after_head(&msg.body, &msg.ranges),
         };
-        let post = StoredMessage { body, ranges: vec![], ..msg.clone() };
+        let post = StoredMessage { body, ranges, ..msg.clone() };
         n.body = self.preview(&post, Some(m));
         n.webhook_avatar = self.persona_avatar(m, &msg.author, &name);
         n.author_name = name.clone();

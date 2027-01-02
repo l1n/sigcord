@@ -555,6 +555,52 @@ async fn a_message_that_ends_the_app_is_left_out() {
     w.all_there(&others, "with the bad one left out");
 }
 
+/// What presage drops is told to Signal too, or it would come again each
+/// time we connect: from somebody blocked, with no one it's for, and for our
+/// number's identity from nobody.
+#[tokio::test]
+async fn whats_dropped_is_acknowledged() {
+    use presage::libsignal_service::protocol::{Aci, Pni};
+    use presage::store::{ContentsStore as _, Thread};
+    let mut w = World::new().await;
+    let blocked = Device::new("b0000000-0000-4000-8000-0000000000b1", 1);
+    {
+        let mut store = open(&w.dir).await;
+        let ours = bundle_of(&store.aci_protocol_store(), REGISTRATION, us().device_id()).await;
+        process_prekey_bundle(&us(), &blocked.addr, &mut blocked.store.clone(), &mut blocked.store.clone(), &ours, SystemTime::now(), &mut rand::rng()).await.unwrap();
+        let who = Aci::from(blocked.addr.name().parse::<Uuid>().unwrap());
+        store.set_blocked(&Thread::Contact(who.into()), true).await.unwrap();
+        store.close().await.unwrap();
+    }
+    w.comes(&blocked, DataMessage { body: Some("you blocked me".into()), timestamp: Some(1), ..Default::default() }).await;
+    let sealed = Some(envelope::Type::UnidentifiedSender.into());
+    let to_number = ServiceId::from(Pni::from(Uuid::from_u128(9))).service_id_string();
+    for to in [None, Some(to_number)] {
+        let e = Envelope { r#type: sealed, destination_service_id: to, client_timestamp: Some(1), server_timestamp: Some(1), content: Some(vec![1]), ..Default::default() };
+        w.queue.lock().unwrap().push((e.encode_to_vec(), false));
+    }
+    w.friend_says("hello").await;
+    w.all_there(&(vec!["hello".into()], 1), "with three dropped");
+}
+
+/// The chat's disappearing timer goes with each message. One we can't read
+/// isn't "off": sent so, it would turn the timer off for both. So the
+/// message isn't sent, and says it wasn't.
+#[tokio::test]
+async fn a_message_whose_timer_cant_be_read_isnt_sent() {
+    use sqlx::Connection as _;
+    let w = World::new().await;
+    let m: Mgr = Manager::load_registered(open(&w.dir).await).await.unwrap();
+    m.use_websockets(connect(w.port, "identified").await, connect(w.port, "unidentified").await).await;
+    let mut db = sqlx::SqliteConnection::connect(&format!("sqlite://{}", w.dir.join("presage.db").display())).await.unwrap();
+    sqlx::raw_sql("ALTER TABLE contacts RENAME TO gone").execute(&mut db).await.unwrap();
+    let hello = DataMessage { body: Some("hello".into()), ..Default::default() };
+    let mut m = m.clone();
+    // Signal answers nothing here, so a send that went on would only wait.
+    let sent = tokio::time::timeout(Duration::from_secs(20), Box::pin(m.send_message(w.friend.service_id(), hello, w.at)));
+    assert!(matches!(sent.await.expect("it went on without the timer"), Err(presage::Error::Store(_))));
+}
+
 /// What's in the journal comes out as it went in, whatever it is: receipts,
 /// calls and our own payloads too, which presage's own store doesn't keep.
 #[tokio::test]

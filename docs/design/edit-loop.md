@@ -94,6 +94,22 @@ others differ by themselves, mostly in a word or an icon:
 
 The parts kept apart run four at once on a Mac.
 
+**Which pictures changed** (`scripts/shots_against.py`). Nobody looks at
+365 pictures before a release, so a card hung half out of the window for six
+days in two of them. `./dev shots --against DIR` draws the set, compares it
+with the one in DIR (the last release's, say) and lists those that differ,
+the biggest difference first; a page has each as it was, as it is, and what
+differs. `./dev ci shots BRANCH '*' --against DIR` does the same with a
+runner's pictures.
+
+* **No difference** is up to 40 pixels, or a colour off by 16 of 255. What
+  differs by itself (above) is at the list's end.
+* **Like with like.** A Mac's and Linux's pictures have other letters, and it
+  refuses two sizes. A state drawn alone has less in its demo than in a whole
+  run (`--only`), so the other set is to be drawn the same way.
+* **Fast**, since most files are the same to the byte: only the others are
+  read, by macOS (`sips`), on all processors.
+
 | the whole set, 607 pictures | |
 |---|---|
 | before, others building (load 40 to 60) | 31 min |
@@ -102,3 +118,51 @@ The parts kept apart run four at once on a Mac.
 | now, load 40 | 219 s |
 
 Linux and Windows still wait for real.
+
+**What's cut off** (`apps/desktop/src/cut_off.rs`). A control that can't be
+got at is a fault in any state: outside the window, or cut off by the box
+it's in, where nothing scrolls it back. The demo looks for them itself as it
+takes each picture, in the tree that a screen reader gets, and the run ends
+with each (`SGCUT`, the state, the control, how far past which side and the
+line that makes it) and fails. Words that are cut short aren't found by it,
+only what's to be pressed, typed in or pulled.
+
+### One phone picture (`./dev shot --phone`, `mobile/app/shots/`)
+
+The phone's screens used to need an APK (12 minutes: Rust as a release,
+with presage) and an emulator, of which there are two for everybody. Most
+looks at a screen need neither. `./dev shot --phone NAME` runs the app
+itself as Flutter's tests run, on core's library built for this Mac, and
+draws what it shows straight to a file.
+
+* **It's the real app and the real core.** The demo's own people and
+  messages, through the same calls an Android phone makes, with a phone's
+  fonts, emoji and map. Nothing is made up for the picture.
+* **Walked as a person would.** `shots/states.txt` has a few steps for each
+  state: `tap Members`, `tap Ada`. The words are those a screen reader
+  says, in English whatever the language is, so a state also shows that
+  its way there works and has labels. `--steps 'tap Members; tap Ada'`
+  draws a screen that isn't in the file; a `dump` step says what there is
+  to tap.
+* **Each state has a demo of its own**, so any can be drawn alone and in
+  any order. That takes 300 ms.
+* **No waiting.** The app's clock is the test's, so animations and waits
+  are over at once. A picture is taken when core has answered every call,
+  no picture is being read and no frame is due. After 20 s it gives up and
+  names the calls that are out.
+* **In another language, text size, screen, theme or system** with
+  `--lang en-XA`, `--text 2`, `--size small`, `--theme light`, `--ios`:
+  the quickest look at whether longer words fit.
+* **Core is built without presage**, unoptimised and incrementally: the demo
+  needs no more.
+
+What it can't show: what Android or iOS draw themselves (the status bar,
+the keyboard, pickers, permission questions, notifications, widgets), the
+camera and video, and how fast or smooth anything is. `--ios` is how
+Flutter draws on an iPhone, no more. The emulator stays for those, and for
+a last look before a release.
+
+On 2027-01-01 (load 6 to 9, three edits each, from the edit to the picture):
+6.5 to 7.4 s after one in Dart, 18 to 21 s after one in core, of which 12 to
+14 s build it. Each further state takes 2 to 2.5 s, all 26 a good minute.
+

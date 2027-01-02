@@ -38,11 +38,14 @@ fn left(s: &Side, dir: &std::path::Path) -> (usize, usize) {
 async fn who_joins_later_gets_live_files_through_signal_cli() {
     let dir = tmp();
     let fake = format!("{}/../guild-signalcli/tests/fake_signal_cli.py", env!("CARGO_MANIFEST_DIR"));
-    let o = SignalCliOptions { binary: "python3".into(), prefix_args: vec!["-I".into(), fake], timeout: WAIT, ..Default::default() };
-    let cli = Arc::new(SignalCliBackend::start(o).await.unwrap());
-    let me = cli.me();
+    let me = Aci("00000000-0000-4000-8000-000000000001".into());
     let signal = SignalFiles::start(3, me.as_str()).await;
-    let s = start_with(cli.clone(), &dir, uploader(&signal, &dir, &me), |_, _| None).await;
+    let up = uploader(&signal, &dir, &me);
+    let config = dir.join("signal-cli");
+    let received = crate::bridge::later::received(Some(&config), &Store::open(&dir.join("bridge.redb")).unwrap()).await;
+    let o = SignalCliOptions { binary: "python3".into(), prefix_args: vec!["-I".into(), fake], config_dir: Some(config), received: received.clone(), timeout: WAIT, ..Default::default() };
+    let cli = Arc::new(SignalCliBackend::start(o).await.unwrap());
+    let s = start_tidy(cli.clone(), &dir, up, received, |_, _| None).await;
     let r = s.call("mirror", guild()).await;
     let (sid, general) = (ServerId(r["server"].as_str().unwrap().into()), group_of(&r, "20"));
     let control = s.bridge.client.manifest(&sid).unwrap().control_group.id;
@@ -58,18 +61,12 @@ async fn who_joins_later_gets_live_files_through_signal_cli() {
     };
 
     s.call("post", post(1001, "an owl", json!([on_post(&dir, 71, "IMG_0001.png", &with_place()), on_post(&dir, 72, "Minutes of May.pdf", b"%PDF-1.4 owls")]))).await;
-    let received = dir.join("signal-cli/attachments");
-    std::fs::create_dir_all(&received).unwrap();
-    // As signal-cli names and keeps it; another's, which stays.
-    for f in ["aB3-_x.jpg", "other.png"] {
-        std::fs::write(received.join(f), b"a barn").unwrap();
-    }
     let barn = json!([{"contentType": "image/jpeg", "filename": null, "id": "aB3-_x.jpg", "size": 6, "width": 30, "height": 20}]);
     let files = json!({"aB3-_x.jpg": STANDARD.encode(b"a barn")});
     cli.call("fakeReceive", json!({"envelopes": [from(&bob, &general, "a barn", barn)], "files": files}), WAIT).await.unwrap();
     until("Bob's is on Discord", || !s.said("message").is_empty()).await;
     until("all three are up", || signal.state().files.len() == 3 && left(&s, &dir) == (0, 0)).await;
-    assert!(!received.join("aB3-_x.jpg").exists() && received.join("other.png").exists());
+    assert_eq!(std::fs::read_dir(dir.join("signal-cli/attachments")).unwrap().count(), 0);
     let sent = || async {
         let all = cli.call("fakeSent", Value::Null, WAIT).await.unwrap();
         all.as_array().unwrap().iter().map(|m| (GroupId::from_base64(m["to"].as_str().unwrap()).unwrap(), m.clone())).collect::<Vec<_>>()

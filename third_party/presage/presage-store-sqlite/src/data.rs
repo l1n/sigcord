@@ -131,16 +131,18 @@ pub(crate) struct SqlGroup<'a> {
 }
 
 /// sigcord: the `access_control` column's JSON, which also keeps whether the
-/// group is announcement-only. Kept there rather than in a new column, so
-/// no migration: a build without this patch reads the same database (its
-/// `AccessControl` ignores the extra field, and sqlx would refuse a
-/// database with a migration it doesn't know).
+/// group is announcement-only, and whether it was ended. Kept there rather
+/// than in new columns, so no migration: a build without this patch reads
+/// the same database (its `AccessControl` ignores the extra fields, and sqlx
+/// would refuse a database with a migration it doesn't know).
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct SqlAccessControl {
     #[serde(flatten)]
     pub(crate) access: AccessControl,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) announcements_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) terminated: Option<bool>,
 }
 
 impl SqlGroup<'_> {
@@ -152,11 +154,12 @@ impl SqlGroup<'_> {
             revision: group.revision,
             invite_link_password: Some(group.invite_link_password),
             // sigcord: a group without access control (Signal's always
-            // have it) can't keep the flag, so it reads back as unknown.
+            // have it) can't keep the flags, so they read back as unknown.
             access_control: group.access_control.map(|access| {
                 Json(SqlAccessControl {
                     access,
                     announcements_only: group.announcements_only,
+                    terminated: group.terminated,
                 })
             }),
             avatar: group.avatar,
@@ -189,9 +192,9 @@ impl SqlGroup<'_> {
             .as_ref()
             .try_into()
             .map_err(|_| SqliteStoreError::InvalidFormat)?;
-        let (access_control, announcements_only) = match access_control {
-            Some(Json(a)) => (Some(a.access), a.announcements_only),
-            None => (None, None),
+        let (access_control, announcements_only, terminated) = match access_control {
+            Some(Json(a)) => (Some(a.access), a.announcements_only, a.terminated),
+            None => (None, None, None),
         };
         let group = Group {
             title,
@@ -206,6 +209,7 @@ impl SqlGroup<'_> {
             invite_link_password: invite_link_password.unwrap_or_default(),
             description,
             announcements_only,
+            terminated,
         };
         Ok((master_key, group))
     }

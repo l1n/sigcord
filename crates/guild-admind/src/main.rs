@@ -111,6 +111,7 @@ async fn run() -> anyhow::Result<()> {
     let mut opts = SignalCliOptions::default();
     opts.account = get("--account");
     opts.config_dir = get("--config").map(Into::into);
+    opts.unpack = get("--data").map(|d| std::path::Path::new(&d).join("signal-cli-tmp"));
     anyhow::ensure!(!bridging || get("--data").is_some(), "--bridge needs --data DIR: what it bridged where has to outlive it");
     // The codes that let a guild into a server come 1:1 (bridge/attach.rs).
     opts.direct = bridging;
@@ -157,6 +158,12 @@ async fn run() -> anyhow::Result<()> {
     };
 
     let config = opts.config_dir.clone();
+    // Of a person's own signal-cli we delete nothing.
+    if let Some(store) = &store {
+        opts.received = bridge::later::received(config.as_deref(), store).await;
+        opts.also_read = devbot.then_some(|env| devbot::logs::debug_log(env).is_some());
+    }
+    let received = opts.received.clone();
     let backend = Arc::new(SignalCliBackend::start(opts).await?);
     tracing::info!("running as {} ({})", backend.number(), backend.me());
     // Up once signal-cli is: a socket that answers means we hold the account.
@@ -198,7 +205,7 @@ async fn run() -> anyhow::Result<()> {
     let mut bridging_done = match store {
         Some(store) => {
             let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
-            let b = Arc::new(bridge::Bridge::new(client.clone(), store, out_tx, data.join("outbox"), uploads).map_err(|e| anyhow::anyhow!(e))?);
+            let b = Arc::new(bridge::Bridge::new(client.clone(), store, out_tx, data.join("outbox"), uploads, received).map_err(|e| anyhow::anyhow!(e))?);
             let _ = own.set(b.clone());
             bridge_up = Some(b.clone());
             Some(tokio::spawn(bridge::run(b, out_rx, tap_rx)))

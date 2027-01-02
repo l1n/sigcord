@@ -1,0 +1,277 @@
+# The phone app's screens that `./dev shot --phone NAME` draws
+# (docs/design/edit-loop.md, One phone picture). [NAME], then the steps from
+# the demo as it opens, one a line; the picture is of the last.
+#
+#   tap WORDS     the first thing on screen with those words; `tap 2 WORDS`
+#                 the second
+#   hold WORDS    the same, pressed long
+#   wait WORDS    fails if it isn't there; gone WORDS: if it is
+#   find WORDS    scrolls down until it's on screen
+#   down | up     half a screen; `down 3` three times
+#   left | right  swipes across
+#   type TEXT     into the field that has the cursor
+#   back          Android's own
+#   shot NAME     a picture on the way
+#   dump          what's on screen, in words
+#
+# WORDS are English whatever the language is. Capitals don't count, and
+# whole labels go before parts of them.
+
+[home]
+
+[channels]
+tap Open navigation menu
+
+[members]
+tap Members
+
+[profile]
+tap Members
+tap Ada, Moderator
+
+[message-menu]
+hold who's up for the 2am build
+
+[emoji]
+tap Emoji, GIFs and stickers
+
+[gifs]
+tap Emoji, GIFs and stickers
+tap GIFs
+
+[stickers]
+tap Emoji, GIFs and stickers
+tap Stickers
+
+[attach]
+tap Upload a File
+
+[poll-maker]
+tap Upload a File
+tap Create Poll
+
+[search]
+tap Search this server
+
+[search-results]
+tap Search this server
+type owl
+
+[threads]
+tap Threads
+
+[pins]
+tap Pinned Messages
+
+[memes]
+tap Open navigation menu
+tap memes
+
+[announcements]
+tap Open navigation menu
+tap announcements
+
+[events]
+tap Open navigation menu
+tap Events
+
+[server-menu]
+tap Open navigation menu
+tap Night Owls
+
+[dms]
+tap Open navigation menu
+tap Home,
+
+[mentions]
+tap Open navigation menu
+tap Inbox
+
+[add-server]
+tap Open navigation menu
+tap Add a server
+
+[discover]
+tap Open navigation menu
+tap Discover
+
+[stories]
+tap Open navigation menu
+tap Stories
+
+[story]
+tap Open navigation menu
+tap Stories
+tap Ada
+
+[story-ours]
+tap Open navigation menu
+tap Stories
+tap 1 2 views
+
+[story-maker]
+tap Open navigation menu
+tap Stories
+tap Add a story
+
+[stories-off]
+tap Open navigation menu
+tap Stories
+tap Show menu
+tap Turn Off Stories
+tap Turn Off
+
+[friend-map]
+tap Open navigation menu
+tap Friend Map
+
+[map-sharing]
+tap Open navigation menu
+tap Friend Map
+tap Sharing
+
+[map-share]
+tap Open navigation menu
+tap Friend Map
+tap Sharing
+tap Grace
+
+[map-settings]
+tap Open navigation menu
+tap Friend Map
+tap Map settings
+
+[map-places]
+tap Open navigation menu
+tap Friend Map
+tap Map settings
+tap Your places
+
+[map-footprint]
+tap Open navigation menu
+tap Friend Map
+tap Map settings
+tap Footprint
+
+[map-explored]
+tap Open navigation menu
+tap Friend Map
+tap Map settings
+tap Explored
+
+[map-recap]
+tap Open navigation menu
+tap Friend Map
+tap Map settings
+tap Explored
+tap 2 202   # the month before this one, by its year
+
+[map-friend]
+tap Open navigation menu
+tap Friend Map
+tap Ada, At your work
+down
+
+[map-friend-more]
+tap Open navigation menu
+tap Friend Map
+tap Ada, At your work
+down
+tap More
+
+[map-way]
+tap Open navigation menu
+tap Friend Map
+tap Ada, At your work
+down
+tap On My Way
+
+[map-day]
+tap Open navigation menu
+tap Friend Map
+tap Your last 24 hours
+
+[map-off]
+tap Open navigation menu
+tap Friend Map
+tap Sharing
+tap Turn Off the Friend Map
+
+[voice]
+tap Open navigation menu
+tap Lounge, voice channel
+
+[settings]
+tap Open navigation menu
+tap Settings
+
+[call]
+tap Open navigation menu
+tap Lounge, voice channel
+tap Join Voice
+
+[settings-more]
+tap Open navigation menu
+tap Settings
+down 9
+
+[appearance]
+tap Open navigation menu
+tap Settings
+tap Appearance
+
+[dm]
+tap Open navigation menu
+tap Home,
+tap Grace, 6 unread
+
+[private-reply]
+tap Open navigation menu
+tap Home,
+tap Grace, 6 unread
+find between us
+
+[reply-privately]
+hold who's up for the 2am build
+tap Reply Privately
+tap Message @Grace
+type Only between us: I have a spare ticket
+
+[reply-privately-sent]
+hold who's up for the 2am build
+tap Reply Privately
+tap Message @Grace
+type Only between us: I have a spare ticket
+tap Send
+
+[reply-privately-new]
+hold me, unfortunately
+tap Reply Privately
+
+[replying]
+tap Open navigation menu
+tap Night Owls
+find Edit Server Profile
+tap Edit Server Profile
+type Maximiliane Featherstonehaugh 🦉
+tap Save
+back
+tap 2 Message
+type the killer is ||the butler||, sorry, and there is more to say about it than fits
+tap Send
+hold the killer is
+tap Reply
+
+[replying-hebrew]
+tap Open navigation menu
+tap Night Owls
+find Edit Server Profile
+tap Edit Server Profile
+type נועה (ינשוף)
+tap Save
+back
+tap 2 Message
+type נפגשים בשעה 19:30 ליד הספרייה (שלושה עמודים)
+tap Send
+hold נפגשים
+tap Reply

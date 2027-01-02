@@ -181,6 +181,7 @@ pub fn stand_in_windows() -> (Webcams, Arc<media_foundation::stand_in::Plan>) {
     let jpeg = include_bytes!("webcam/corners.jpg").to_vec();
     let plan = Arc::new(Plan { kinds: vec![(windows::Win32::Media::MediaFoundation::MFVideoFormat_MJPG, 64, 48, 30, jpeg)], ..Default::default() });
     let info = |n: &str| CameraInfo { id: n.into(), name: n.into() };
+    // Not translated: for the tests.
     let both = ["Integrated Camera", "USB Camera"].map(|n| (info(n), plan.clone())).to_vec();
     (Webcams::on(Arc::new(Devices { stand_ins: both })), plan)
 }

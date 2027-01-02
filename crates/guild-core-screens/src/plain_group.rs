@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 /// group as it is (None: it would take it). Checked against what's left to
 /// do, as Signal's apps send only that.
 pub fn refusal(info: &GroupInfo, who: &Aci, change: &GroupChange) -> Option<&'static str> {
+    if info.ended {
+        return Some(ENDED.text());
+    }
     if !info.members.contains(who) {
         return Some(tr!("You're not in this group."));
     }
@@ -56,6 +59,9 @@ pub fn refusal(info: &GroupInfo, who: &Aci, change: &GroupChange) -> Option<&'st
 /// Who may change a group's name, description and photo, where only admins do.
 pub const DETAILS_BY_ADMINS: Word = word!("Only admins can change this group's name, description or photo.");
 
+/// An admin ended it (docs/design/ended-groups.md).
+pub const ENDED: Word = word!("This group has ended.", in "a Signal group");
+
 /// The longest group name Signal takes, in characters.
 pub const TITLE_MAX: usize = 32;
 
@@ -80,7 +86,8 @@ pub struct Powers {
 }
 
 pub fn powers(info: &GroupInfo, me: &Aci) -> Powers {
-    let member = info.members.contains(me);
+    // Nobody changes one that has ended.
+    let member = !info.ended && info.members.contains(me);
     let admin = member && info.admins.contains(me);
     let may = |w: WhoMay| admin || (member && w == WhoMay::Members);
     Powers { admin, edit_details: may(info.access.details), add: may(info.access.members) }
@@ -180,7 +187,7 @@ pub struct PlainGroupView {
     pub description: String,
     /// The photo's key ("" for none): it changes when the photo does.
     pub photo: String,
-    /// "4 members".
+    /// "4 members"; over that, that the group has ended.
     pub member_line: String,
     pub powers: Powers,
     /// Members: us first, then admins, then the rest, by name.
@@ -300,7 +307,10 @@ pub fn view(info: &GroupInfo, me: &Aci, name_of: &dyn Fn(&Aci) -> String) -> Pla
         title: info.title.clone(),
         description: info.description.clone(),
         photo: info.avatar.clone(),
-        member_line: tr_n!(n, "1 member", "{n} members"),
+        member_line: {
+            let people = tr_n!(n, "1 member", "{n} members");
+            if info.ended { lang::sentences([ENDED.text(), &people]) } else { people }
+        },
         powers: p,
         members,
         invited: sorted(&info.pending),
@@ -362,6 +372,7 @@ mod tests {
             disappearing_timer: None,
             access: GroupAccess { details: WhoMay::Members, members: WhoMay::Admins },
             avatar: String::new(),
+            ended: false,
         }
     }
 

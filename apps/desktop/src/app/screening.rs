@@ -25,7 +25,7 @@ pub(super) struct Restore {
     pub files: Vec<PendingFile>,
     /// The reply bar it went with: the channel's, or the thread's.
     pub reply: Option<Reply>,
-    pub thread_reply: Option<(MessageRef, String)>,
+    pub thread_reply: Option<Reply>,
 }
 
 /// Which `revealed` entry opens a flagged message (spoiler runs count up from 0).

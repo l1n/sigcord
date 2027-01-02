@@ -126,8 +126,8 @@ mod tests {
     #[test]
     fn trouble_and_time() {
         let after = |t: &str| ask(json!({"method": "entry_after", "trouble": t}));
-        let all = ["ran_out", "offline", "no_room", "full", "not_open", "other", "something newer"];
-        assert_eq!(all.map(|t| after(t).as_str().unwrap().to_string()), ["ran_out", "offline", "no_room", "full", "not_open", "failed", "failed"]);
+        let all = ["ran_out", "offline", "no_room", "no_number", "full", "not_open", "other", "something newer"];
+        assert_eq!(all.map(|t| after(t).as_str().unwrap().to_string()), ["ran_out", "offline", "no_room", "no_number", "full", "not_open", "failed", "failed"]);
         assert_eq!(ask(json!({"method": "entry_left", "until": 90_000, "now": 22_000}))["line"][1]["text"], "1:08");
         assert_eq!(ask(json!({"method": "link_stamped", "url": "sgnl://x?a=b", "until": 7})), "sgnl://x?a=b&until=7");
     }

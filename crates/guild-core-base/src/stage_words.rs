@@ -26,6 +26,10 @@ pub const LOWER_HAND: Word = word!("Lower Hand", in "a button: you don't want to
 pub const AUDIENCE_NOTE: Word = word!("Only speakers can talk. Raise your hand to ask.", in "in a stage's audience");
 /// Leaving a stage, as Discord's button says.
 pub const LEAVE: Word = word!("Leave Quietly", in "a button: a stage, without anybody hearing of it");
+/// The call we're in: a chat's button, and the computer's panel.
+pub const OPEN_CALL: Word = word!("Open Call", in "a button: shows the call you're in");
+/// Why a chat's call button rests.
+pub const BUSY: Word = word!("You're in a call", in "another than this chat's: why its button does nothing");
 pub const OPTIONS: Word = word!("Stage Options", in "a button: opens a menu");
 
 /// "SPEAKERS — 2".
@@ -128,7 +132,7 @@ pub struct CallButton {
 pub fn call_button(kind: &str, name: &str, here: bool, people: usize, busy: bool) -> CallButton {
     let call = matches!(kind, "voice" | "stage");
     let label = match (here, kind) {
-        (true, _) => tr!("Open Call", in "a button: shows the call you're in").to_string(),
+        (true, _) => OPEN_CALL.text().to_string(),
         (false, "voice") => tr!("Join Voice", in "a button: a voice channel's call").into(),
         (false, "stage") => tr!("Join Stage", in "a button").into(),
         (false, _) if people > 0 => lang::facts([tr!("Join Call", in "a button, and after it how many are in the call").to_string(), people.to_string()]),
@@ -137,7 +141,7 @@ pub fn call_button(kind: &str, name: &str, here: bool, people: usize, busy: bool
     let tip = if here {
         tr!("You're in this call").to_string()
     } else if busy {
-        tr!("You're in a call", in "another than this chat's: why its button does nothing").to_string()
+        BUSY.text().to_string()
     } else if people > 0 || call {
         tr!("Join the call in {name}", in "a chat or a channel, by its name")
     } else {

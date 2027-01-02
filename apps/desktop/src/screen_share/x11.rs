@@ -58,7 +58,7 @@ fn areas(conn: &RustConnection, root: Window) -> Result<Vec<(ShareChoice, Area)>
     }
     // No RandR: all of it is one screen.
     let g = conn.get_geometry(root).map_err(failed)?.reply().map_err(failed)?;
-    Ok(vec![(ShareChoice::screen("Screen 1", g.width.into(), g.height.into(), true), Area { x: 0, y: 0, w: g.width, h: g.height })])
+    Ok(vec![(ShareChoice::screen(guild_core::capture::numbered(1), g.width.into(), g.height.into(), true), Area { x: 0, y: 0, w: g.width, h: g.height })])
 }
 
 /// What there is, for the picker.
@@ -128,6 +128,7 @@ fn readable(conn: &RustConnection, depth: u8) -> Result<(), ScreenTrouble> {
     if matches!(depth, 24 | 32) && four_bytes && setup.image_byte_order == ImageOrder::LSB_FIRST {
         return Ok(());
     }
+    // Not translated: a cause for us.
     Err(ScreenTrouble::Failed(format!("sigcord can't read a {depth}-bit screen.")))
 }
 

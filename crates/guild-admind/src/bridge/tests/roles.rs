@@ -7,23 +7,23 @@ use guild_core::mock::GroupTrouble;
 
 /// What the bridge's account needs there. Not Administrator.
 pub(super) const RIGHTS: Permissions = Permissions(Permissions::MANAGE_WEBHOOKS.0 | Permissions::MANAGE_CHANNELS.0 | Permissions::MANAGE_ROLES.0 | Permissions::MANAGE_EMOJI.0);
-const MODS: u64 = 1;
-const STAFF: u64 = 2;
-const GENERAL: u64 = 20;
-const DEN: u64 = 21;
+pub(super) const MODS: u64 = 1;
+pub(super) const STAFF: u64 = 2;
+pub(super) const GENERAL: u64 = 20;
+pub(super) const DEN: u64 = 21;
 
 /// Lantern Hall, Owen's, with Ada and Ben in it, and a Discord server bridged
 /// into it: #general for everyone, and #den, which only some read there.
 pub(super) struct Hall {
-    net: MockNetwork,
-    account: MockBackend,
-    dir: PathBuf,
+    pub(super) net: MockNetwork,
+    pub(super) account: MockBackend,
+    pub(super) dir: PathBuf,
     pub(super) s: Side,
-    owen: Client,
-    ada: Client,
-    sid: ServerId,
+    pub(super) owen: Client,
+    pub(super) ada: Client,
+    pub(super) sid: ServerId,
     /// The role Owen gave the bridge.
-    bridge: RoleId,
+    pub(super) bridge: RoleId,
 }
 
 pub(super) async fn hall(rights: Permissions) -> Hall {
@@ -46,43 +46,43 @@ pub(super) async fn hall(rights: Permissions) -> Hall {
 }
 
 impl Hall {
-    async fn bridge(&self) -> Value {
+    pub(super) async fn bridge(&self) -> Value {
         self.s.call("mirror", json!({"guild": {"id": 1, "name": "Guild"}, "attach": "Lantern Hall", "channels": [{"id": GENERAL, "name": "den-talk"}, {"id": DEN, "name": "den", "private": true}]})).await
     }
 
     /// Discord's picture: Mods above Staff, and who reads #den.
-    async fn roles(&self, readers: &[u64]) -> Value {
+    pub(super) async fn roles(&self, readers: &[u64]) -> Value {
         self.s.call("roles", picture(readers)).await
     }
 
-    fn m(&self) -> Manifest {
+    pub(super) fn m(&self) -> Manifest {
         self.s.bridge.client.manifest(&self.sid).unwrap()
     }
 
-    fn named(&self, role: &str) -> RoleId {
+    pub(super) fn named(&self, role: &str) -> RoleId {
         self.m().roles.iter().find(|r| r.name == role).unwrap_or_else(|| panic!("no role {role}")).id.clone()
     }
 
-    fn den(&self) -> guild_core::manifest::Channel {
+    pub(super) fn den(&self) -> guild_core::manifest::Channel {
         self.m().channels.iter().find(|c| c.name == "den").unwrap().clone()
     }
 
-    fn in_den(&self, who: &Aci) -> bool {
+    pub(super) fn in_den(&self, who: &Aci) -> bool {
         self.net.group(&self.den().group.id).is_some_and(|g| g.members.contains(who))
     }
 
-    async fn give(&self, who: &Aci, role: &RoleId, on: bool) {
+    pub(super) async fn give(&self, who: &Aci, role: &RoleId, on: bool) {
         until("Owen has the role", || self.owen.manifest(&self.sid).is_some_and(|m| m.role(role).is_some())).await;
         self.owen.set_role(&self.sid, who, role, on).await.unwrap();
         until("and the bridge what he did", || self.m().members[who].roles.contains(role) == on).await;
     }
 
     /// Into #den, as Fletcher does while it's private there.
-    async fn post(&self, id: u64) -> Value {
+    pub(super) async fn post(&self, id: u64) -> Value {
         self.s.call("post", json!({"channel": DEN, "id": id, "author": {"name": "Dee"}, "content": format!("secret {id}"), "private": true})).await
     }
 
-    async fn posted(&self, id: u64) -> Value {
+    pub(super) async fn posted(&self, id: u64) -> Value {
         for _ in 0..500 {
             let r = self.post(id).await;
             if r.get("later").is_none() {
@@ -93,7 +93,7 @@ impl Hall {
         panic!("it waits for ever: {}", self.post(id).await);
     }
 
-    async fn restart(self) -> Hall {
+    pub(super) async fn restart(self) -> Hall {
         self.s.stop().await;
         let s = start(self.account.clone(), &self.dir).await;
         Hall { s, ..self }
@@ -105,7 +105,7 @@ impl Hall {
     }
 }
 
-fn picture(readers: &[u64]) -> Value {
+pub(super) fn picture(readers: &[u64]) -> Value {
     json!({
         "guild": 1,
         "roles": [

@@ -238,3 +238,48 @@ async fn a_card_and_its_video() {
     assert_ne!(backend.send(&g, OutgoingMessage { sent_at: Some(at + 2), ..video }).await.unwrap(), at + 2);
     let _ = std::fs::remove_file(&file);
 }
+
+/// Everything we can ask of signal-cli about a message or a group has a name
+/// and a type that its commands know (the fake refuses any other).
+#[tokio::test]
+async fn signal_cli_takes_all_we_say() {
+    use guild_core::rich::{BodyRange, RangeKind};
+    let b = SignalCliBackend::start(opts()).await.unwrap();
+    let bob = Aci("00000000-0000-4000-8000-00000000000b".into());
+    let g = b.create_group("owls", "", std::slice::from_ref(&bob)).await.unwrap().id;
+    let file = std::env::temp_dir().join(format!("sg-owl-{}.txt", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&file, b"hoot").unwrap();
+    let ranges = vec![BodyRange { start: 0, length: 1, kind: RangeKind::Mention { aci: bob.clone() } }, BodyRange { start: 2, length: 2, kind: RangeKind::Bold }];
+    let first = b.send(&g, OutgoingMessage { body: "\u{FFFC} hi".into(), ranges: ranges.clone(), ..Default::default() }).await.unwrap();
+    let quote = Quote { author: b.me(), sent_at: first, text: "\u{FFFC} hi".into(), ranges, group: None };
+    b.send(&g, OutgoingMessage { body: "hm".into(), quote: Some(quote), ..Default::default() }).await.unwrap();
+    for voice in [true, false] {
+        b.send(&g, OutgoingMessage { attachments: vec![file.to_string_lossy().into_owned()], voice, view_once: !voice, ..Default::default() }).await.unwrap();
+    }
+    let on = MessageRef { group: g, author: b.me(), sent_at: first };
+    for to in [g, guild_core::ids::dm_group(&bob).unwrap()] {
+        b.react(&to, &on, "🔥", false).await.unwrap();
+        b.typing(&to, true).await.unwrap();
+        b.delete(&to, first).await.unwrap();
+    }
+    b.set_member_label(&g, Some("🦉"), "Keeper").await.unwrap();
+    let all = GroupChange {
+        title: Some("owls!".into()),
+        description: Some("of the barn".into()),
+        make_admin: vec![bob.clone()],
+        announcement_only: Some(true),
+        invite_link: Some(true),
+        reset_invite_link: true,
+        members_access: Some(WhoMay::Members),
+        details_access: Some(WhoMay::Admins),
+        ..Default::default()
+    };
+    b.update_group(&g, all).await.unwrap();
+    b.update_group(&g, GroupChange { revoke_admin: vec![bob.clone()], remove_members: vec![bob], invite_link: Some(false), ..Default::default() }).await.unwrap();
+    b.leave_group(&g).await.unwrap();
+    // And it does refuse: a name of no command's, a type that isn't its.
+    for p in [serde_json::json!({"groupId": g.to_base64(), "targetSentTimestamp": 1}), serde_json::json!({"groupId": g.to_base64(), "targetTimestamp": "1"})] {
+        assert!(b.call("remoteDelete", p, WAIT).await.unwrap_err().to_string().contains("doesn't take"));
+    }
+    std::fs::remove_file(&file).unwrap();
+}

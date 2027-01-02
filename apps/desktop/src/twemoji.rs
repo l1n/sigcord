@@ -99,6 +99,27 @@ fn words(text: &str) -> AnyElement {
     div().flex_none().whitespace_nowrap().child(SharedString::from(text.to_string())).into_any_element()
 }
 
+/// The same over as many rows as it takes, in the width there is: what
+/// someone wrote and can be read nowhere else (a poll's question).
+pub fn rows(text: &str, size: Pixels) -> Div {
+    let text = &*one_line::flat(text);
+    let segs = segment(text, None);
+    if !segs.iter().any(|s| matches!(s, Segment::Emoji { .. })) {
+        return div().child(SharedString::from(text.to_string()));
+    }
+    let bits: Vec<Bit> = segs.iter().map(|s| if let Segment::Text { text } = s { Bit::Text(text) } else { Bit::Whole }).collect();
+    let cut = bidi::line(&bits, bidi::starts_right(&bits).unwrap_or(false));
+    let pieces = cut.pieces.iter().map(|p| match (&segs[p.bit], bits[p.bit]) {
+        // A word wider than the row breaks at its edge.
+        (_, Bit::Text(text)) => div().flex_shrink_0().max_w_full().child(SharedString::from(p.turned.as_deref().unwrap_or(&text[p.text.clone()]).to_string())).into_any_element(),
+        (Segment::Emoji { text, files }, _) => div().flex_none().mx(px(1.)).child(emoji_files(text, files, size)).into_any_element(),
+        (Segment::Custom { fallback, .. }, _) => div().child(SharedString::from(fallback)).into_any_element(),
+        (Segment::Text { .. }, _) => div().into_any_element(),
+    });
+    let pieces = pieces.collect();
+    div().child(both_ways::rows(cut.clone(), pieces))
+}
+
 /// Arabic or Hebrew with an emoji among it (docs/design/right-to-left.md).
 fn line_both_ways(segs: &[Segment], draw: impl Fn(&Segment) -> AnyElement) -> BothWays {
     let bits: Vec<Bit> = segs.iter().map(|s| if let Segment::Text { text } = s { Bit::Text(text) } else { Bit::Whole }).collect();

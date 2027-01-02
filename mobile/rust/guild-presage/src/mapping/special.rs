@@ -226,6 +226,8 @@ mod tests {
                 avatar: Some(contact::Avatar { avatar: Some(AttachmentPointer { content_type: Some("image/jpeg".into()), ..Default::default() }), is_profile: Some(false) }),
                 organization: Some("Analytical Engines".into()),
                 aci_binary: Some(uuid::Uuid::from_u128(0xada).as_bytes().to_vec()),
+                nickname: None,
+                note: None,
             }],
             ..Default::default()
         };

@@ -4,7 +4,8 @@
 # sink to OUT.wav, and saying in OUT.txt when it wasn't silence and how
 # loud. So the Linux and Windows (Wine's winepulse) shots can tell sound
 # really came out, on a server with no sound card (shots 94 and 96; run by
-# scripts/desktop-port.sh inside its private HOME and XDG_RUNTIME_DIR).
+# scripts/desktop-port.sh and ci_shots.py inside a private HOME and
+# XDG_RUNTIME_DIR).
 # Without pulseaudio, parec and python3, CMD just runs.
 set -u
 out="$1"; shift
@@ -24,7 +25,7 @@ pactl set-default-sink sink >/dev/null 2>&1 || { echo "sound-sink: the sound ser
 # A video's sound goes to ALSA's default device (sound/stream.rs), which a
 # desktop's sound server serves through ALSA's plugin; so does this one
 # (the server's alsa-plugins package). HOME is the run's own.
-if [ -e /usr/lib/alsa-lib/libasound_module_pcm_pulse.so ] && [ ! -e "$HOME/.asoundrc" ]; then
+if ls /usr/lib/{,*-linux-gnu/}alsa-lib/libasound_module_pcm_pulse.so 2>/dev/null | grep -q . && [ ! -e "$HOME/.asoundrc" ]; then
   echo 'pcm.!default { type pulse }' > "$HOME/.asoundrc"
 fi
 # A short latency: by default the server hands parec seconds at a time, and

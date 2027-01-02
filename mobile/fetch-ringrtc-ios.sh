@@ -9,7 +9,7 @@
 #   mobile/fetch-ringrtc-ios.sh          (mobile/build.sh ios runs it)
 #   FORCE=1 mobile/fetch-ringrtc-ios.sh  download again
 #
-# The pin is the checksum RingRTC v2.78.1 publishes (Package.swift,
+# The pin is the checksum RingRTC v2.78.2 publishes (Package.swift,
 # config/webrtc_artifact_checksums.json "ios-xcframework"); 2.78.0 had the
 # same WebRTC. Bumping RingRTC: third_party/ringrtc/SIGCORD-PATCH.md.
 set -euo pipefail

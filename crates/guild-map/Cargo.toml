@@ -6,7 +6,6 @@ license = "AGPL-3.0-only"
 description = "Map tiles for signal-guilds' friend map: OpenFreeMap vector tiles, cached, decoded and styled into draw lists both apps paint"
 # Built and tested in the desktop's workspace (`cd apps/desktop && cargo test -p guild-map`);
 # the mobile FFI uses it by path. Only crates already in both lockfiles.
-workspace = "../../apps/desktop"
 
 [dependencies]
 # tr! and word!: the words people read (docs/design/languages.md). Both apps

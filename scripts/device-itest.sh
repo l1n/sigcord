@@ -252,7 +252,7 @@ android() {
 
   local activity
   activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
-  adb shell am start -W -n "$activity" --es sg_open friend-map >/dev/null
+  ui start -n "$activity" --es sg_open friend-map || fail "the app didn't start"
   ui wait 'Sharing' 120 >/dev/null || fail "no friend map"
   local you; you="$(pin)"
   [ -n "$you" ] || fail "no pin of our own (the demo's You)"
@@ -348,7 +348,7 @@ android() {
   card="$(label_at '^-?[0-9]+[.][0-9]+, -?[0-9]+[.][0-9]+$' 2)"
   [ -n "$card" ] || fail "no card for the spot pressed"
   local to_lat="${card%%,*}" to_lon="${card##*, }"
-  ui tap 'On my way here' >/dev/null; sleep 2
+  ui tap 'On My Way Here' >/dev/null; sleep 2
   # More people than the list has room for: she's searched for.
   ui tap '[(]text field[)]' >/dev/null; sleep 1
   adb shell input text Ada; sleep 2
@@ -382,7 +382,7 @@ android() {
   adb shell am start -n "$activity" >/dev/null 2>&1
   ui wait 'Sharing' 15 >/dev/null || fail "the map isn't there on return"
   ui tap 'Sharing' >/dev/null; sleep 2
-  ui tap 'Turn off the friend map' >/dev/null
+  ui tap 'Turn Off the Friend Map' >/dev/null
   ui wait 'See where your friends are' 10 >/dev/null || fail "the map didn't turn off"
   t0=$SECONDS
   while service_up || [ -n "$(requests)" ]; do

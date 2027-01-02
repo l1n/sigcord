@@ -61,6 +61,38 @@ emoji, and the photo.
   and then writes the AccountRecord itself), rather than uploading its old
   one first. That's from Signal's apps as we know them, not tested here.
 
+### Our profile key (`guild-presage/src/own_key.rs`)
+
+Everything in the profile is encrypted with one key, and the server keeps
+what was written under each key, for whoever asks with it. So when the
+person blocks somebody who has the key, the phone makes a new one, writes the
+profile again under that, and names it in the account's record in Signal's
+storage (`AccountRecord.profileKey`; Signal-Android's `RotateProfileKeyJob`).
+
+Until 103 sigcord used the key it was given at linking for good. Every
+message from it then told friends the old key again, and a name, About or
+photo saved in it was written under the old key, where the blocked person's
+app could still read it.
+
+Now each reading of the storage takes the key from that record: at the first
+connection after a start, so an account linked long ago needs no new change,
+and whenever the phone says it changed something (`chats.rs`). It's saved
+first and then used at once by every clone of the manager (presage's
+`our_key.rs`): messages, stories, making and joining groups, our own profile.
+A record with no key, or one that isn't 32 bytes, changes nothing. Before a
+profile is written the storage is asked once more, and if it can't be read
+nothing is written. Nothing else holds the key: not core, not the friend map,
+not a backup.
+
+- **Groups.** Our own entry in a group carries the key too. The phone changes
+  it in each group; we never do, so we can't put the old one back. Only
+  making a group, joining one by link and asking to join write our entry, each
+  with the key of that moment.
+- **What was written under the old key stays there.** The server has no way
+  to take it back. And it isn't under the new key, so somebody who changed
+  their name in sigcord after blocking finds the phone's older one again, and
+  has to change it once more.
+
 ### Our username (`own_username.rs`)
 
 sigcord could look other people up by username but never said what ours is.

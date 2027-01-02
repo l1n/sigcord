@@ -22,13 +22,13 @@ impl Engine {
         Some(discord::read(&text, &ranges))
     }
 
-    /// A quoted post's words: as the post itself shows them, for a quote of
-    /// ours has an address after each link's.
+    /// A quoted post's words, its spoilers covered: as the post itself shows
+    /// them, for a quote of ours has an address after each link's.
     pub(super) fn discord_quoted(&self, m: Option<&Manifest>, g: &GroupId, q: &Quote) -> Option<String> {
         let quoted = Self::discord_post(m?, g, &q.author, &q.text, &q.ranges)?;
         let post = self.lookup(&MessageRef { group: *g, author: q.author.clone(), sent_at: q.sent_at }).filter(|p| !p.deleted && !p.edited);
         let post = post.and_then(|p| Self::discord_post(m?, g, &p.author, &p.body, &p.ranges));
-        Some(discord::words(&post.unwrap_or(quoted)))
+        Some(discord::covered(&post.unwrap_or(quoted)))
     }
 
     /// A message's text as it's quoted or given to someone else, who may
@@ -44,13 +44,17 @@ impl Engine {
         }
     }
 
-    /// The text of a post that goes into a channel that follows its own.
-    /// (No styles go there.)
-    pub fn passed_on_text(&self, g: &GroupId, author: &Aci, body: &str) -> String {
-        let post = self.server_of_group(g).and_then(|m| Self::discord_post(m, g, author, body, &[]));
+    /// The text of a post that goes into a channel that follows its own, in
+    /// its styles. Who's mentioned in it is said as in a forwarded message:
+    /// people there may not know them, nor are they told.
+    pub fn passed_on_text(&self, g: &GroupId, author: &Aci, body: &str, ranges: &[rich::BodyRange]) -> Styled {
+        let post = self.server_of_group(g).and_then(|m| Self::discord_post(m, g, author, body, ranges));
         match (post, body.split_once('\n')) {
-            (Some(d), Some((head, _))) => discord::headed(head, &discord::shown(&d).0, vec![]).0,
-            _ => body.to_string(),
+            (Some(d), Some((head, _))) => {
+                let (text, ranges) = discord::shown(&d);
+                discord::headed(head, &text, ranges)
+            }
+            _ => crate::forward::named(body, ranges, &|a| self.forwarded_name(a)),
         }
     }
 

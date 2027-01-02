@@ -13,6 +13,7 @@ pub(super) struct MentionPopup {
     pub start: usize,
     pub query: String,
     pub selected: usize,
+    pub scroll: ScrollHandle,
 }
 
 /// Someone or something that can be mentioned here: core's, as the
@@ -42,7 +43,7 @@ impl GuildApp {
         let next = query_at(&text, cursor, &tokens).filter(|(_, q)| !self.mention_candidates(q).is_empty());
         self.mention = match (next, self.mention.take()) {
             (Some((start, query)), Some(old)) if old.start == start && old.query == query => Some(old),
-            (Some((start, query)), _) => Some(MentionPopup { start, query, selected: 0 }),
+            (Some((start, query)), _) => Some(MentionPopup { start, query, selected: 0, scroll: ScrollHandle::new() }),
             (None, _) => None,
         };
         cx.notify();
@@ -53,6 +54,7 @@ impl GuildApp {
         let n = self.mention_candidates(&q).len().max(1) as isize;
         if let Some(p) = self.mention.as_mut() {
             p.selected = ((p.selected as isize + delta).rem_euclid(n)) as usize;
+            p.scroll.scroll_to_item(p.selected);
         }
         cx.notify();
     }
@@ -80,17 +82,18 @@ impl GuildApp {
     /// The popup above the composer.
     pub(super) fn render_mention_popup(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.mention.as_ref()?;
-        let (query, selected) = (p.query.clone(), p.selected);
+        let (query, selected, scroll) = (p.query.clone(), p.selected, p.scroll.clone());
         let cands = self.mention_candidates(&query);
         if cands.is_empty() {
             return None;
         }
-        let mut list = div().flex().flex_col().p_1();
+        let mut list = self.list_over_box(&scroll);
         for (i, c) in cands.into_iter().enumerate() {
             let on = i == selected;
             list = list.child(
                 div()
                     .id(("mention-pick", i))
+                    .flex_none()
                     .h(px(40.))
                     .px_2()
                     .flex()

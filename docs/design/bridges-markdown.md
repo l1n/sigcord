@@ -55,9 +55,28 @@ looks right too, and a fix to the reader needs nothing copied again.
   Signal's styles: a heading is bold, a quote has ▎ before each line, a
   list • or its number, and a link is followed by its address. Signal has
   nothing for underlined or small text, a heading's size or a block of
-  code, so those are words. A followed channel's copy has no styles, as
-  any post's hasn't. `read` takes such a text as it is, by its styles: a
-  quote of a post we don't hold is drawn so.
+  code, so those are words. `read` takes such a text as it is, by its
+  styles: a quote of a post we don't hold is drawn so.
+* **What members write goes to Discord in its markdown**
+  (`discord::written`, `discord/write.rs`). It went as plain words, so a
+  spoiler from here could be read there. Now Discord shows the same words in
+  the same styles, and what was typed plainly (`2 * 3`, `1.`, `<@5>`)
+  doesn't turn into anything.
+  * What's written is read back with our own reader, and only goes if it
+    says the same: first as it stands, as most texts need nothing, then with
+    backslashes, then with an invisible space beside each marker. Rules for
+    which markers may touch which would be long, and wrong somewhere.
+  * Code can't have `||` in it while it's hidden: then it's words. A hidden
+    link is hidden whole. A space's style isn't kept.
+  * A text that doesn't fit in one post (1,990 characters, markers too) is
+    cut between lines or words, and each post has all its markers.
+  * Fletcher gets it as `markdown`, a list of posts, beside `content`, the
+    plain words: commands are read from those, and a Fletcher from before
+    this posts them. So `content` has "■■■■" for what's hidden. Without
+    styles there's only `content`, and Fletcher escapes it as before.
+  * An edit is of one post. With no room for its markers it goes as
+    `content`. Of a message in several posts Discord's edit changes only the
+    last, as before: we keep one id of it.
 * **Not done:**
   * In Signal's own app a live post still shows its markers. The bridge
     could send Signal's styles, but then ours would lose the headings, small

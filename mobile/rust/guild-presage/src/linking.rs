@@ -50,7 +50,25 @@ fn trouble(e: Failed) -> Trouble {
     use presage::Error::ProvisioningError as P;
     match &e {
         P(ProvisioningError::ServiceError(ServiceError::DeviceLimitReached { .. })) => Trouble::NoRoom,
+        P(ProvisioningError::MissingPhoneNumber) => Trouble::NoNumber,
         P(ProvisioningError::ServiceError(ServiceError::InvalidDeviceVerificationCode)) => Trouble::RanOut,
         _ => Trouble::of(&anyhow::anyhow!("{}", group_send::plain(&e.to_string()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use presage::libsignal_service::proto::ProvisionMessage;
+    use presage::libsignal_service::provisioning::Scanned;
+
+    /// Signal allows an account without a phone number, and its phone then
+    /// sends neither that nor the keys that go with it.
+    #[tokio::test]
+    async fn an_account_without_a_number_is_told_so() {
+        let store = SqliteStore::open("sqlite::memory:", presage_store_sqlite::OnNewIdentity::Trust).await.unwrap();
+        let sent = ProvisionMessage { provisioning_code: Some("made up".into()), ..Default::default() };
+        let e = Manager::link_secondary_device(store, SignalServers::Production, "test".into(), Scanned::made_up(sent), |_| panic!("not linked")).await;
+        assert_eq!(e.err().map(trouble), Some(Trouble::NoNumber));
     }
 }

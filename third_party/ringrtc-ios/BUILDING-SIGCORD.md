@@ -8,7 +8,8 @@ share as one, which upstream's iOS API can't, and Deafen.
 - `build.sh` builds RingRTC's Rust as a static library for iPhones and for
   the arm64 simulator, and puts them in
   `mobile/app/ios/SignalRingRTC/Frameworks/LibRingRTCFfi.xcframework`. It does
-  nothing when they're already there from the same sources (by content), so
+  nothing when they're already there from the same sources (by content), and
+  clones them from another checkout that has them (`scripts/from-another.sh`), so
   `mobile/build.sh ringrtc-ios`, `./dev ios-sim` and `./dev itest ios` run it
   every time.
 - RingRTC's Swift API is in the same patched copy

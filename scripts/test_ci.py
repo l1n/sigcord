@@ -36,6 +36,8 @@ if a[:2] == ["run", "list"]:
     print(json.dumps(runs[0] if runs and isinstance(runs[0], list) else runs))
 elif a[:2] == ["run", "view"]:
     print(json.dumps({"jobs": said["jobs"]}))
+elif a[0] == "api" and a[1].endswith("/actions/runs?event=push&per_page=100"):
+    print(json.dumps({"workflow_runs": said.get("all", [])}))
 elif a[0] == "api" and a[1].endswith("/artifacts"):
     print(json.dumps({"artifacts": said.get("artifacts", [])}))
 elif a[0] == "api" and a[1].endswith("/zip"):
@@ -97,7 +99,7 @@ class Push(unittest.TestCase):
         self.commit(".gitignore", "/build/\n")
         self.git("push", "-q", self.hub, "main")
         self.base = self.git("rev-parse", "main")
-        for p in ("scripts/public.py", "scripts/public_pictures.py", "scripts/ci.py", WORKFLOW):
+        for p in ("scripts/public.py", "scripts/public_pictures.py", "scripts/ci.py", "scripts/shots_against.py", WORKFLOW):
             os.makedirs(os.path.dirname(os.path.join(self.repo, p)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, p), os.path.join(self.repo, p))
         shutil.copy(os.path.join(ROOT, "scripts/public-allow.toml"), os.path.join(self.repo, "scripts/public-allow.toml"))
@@ -132,6 +134,12 @@ class Push(unittest.TestCase):
         refs = dict(x.split() for x in self.git("for-each-ref", "--format=%(refname) %(objectname)", at=self.hub).splitlines())
         self.assertEqual(refs.pop("refs/heads/main"), self.base)
         return refs
+
+    def test_says_what_is_before_it(self):
+        runs = [("ci/thing", "queued"), ("ci/other", "in_progress"), ("ci-shots/more", "queued"), ("ci/old", "completed")]
+        with open(os.path.join(self.dir, "said.json"), "w", encoding="utf-8") as f:
+            json.dump({"runs": [{"headBranch": b, "status": s} for b, s in runs]}, f)
+        self.assertIn("2 before it: ci/other (in progress), ci-shots/more (queued). GitHub", self.ci("push"))
 
     def test_one_commit_by_l1n_and_none_of_our_history(self):
         self.git("tag", "v1")
@@ -297,7 +305,7 @@ class Run(Push):
         # Over: off GitHub, and what was asked of it only reads.
         self.assertEqual(self.on_hub(), {})
         for a in self.asked():
-            self.assertRegex(a, r"^(run list -R l1n/sigcord --branch ci/thing |run view 7 -R l1n/sigcord --json jobs$|api repos/l1n/sigcord/actions/jobs/\d+/logs$)")
+            self.assertRegex(a, r"^(run list -R l1n/sigcord (--branch ci/thing|--limit) |run view 7 -R l1n/sigcord --json jobs$|api repos/l1n/sigcord/actions/jobs/\d+/logs$)")
 
     def test_only_what_failed(self):
         self.github([self.run_(conclusion="failure")], [("core", "success"), ("desktop 1/3", "failure"), ("flutter", "failure")], {0: CORE, 1: PART, 2: BROKEN})
@@ -340,13 +348,14 @@ class Run(Push):
         self.ci("status", code=2)
 
     def test_the_very_tree_that_passed(self):
-        whole = [("core", "success"), ("mobile", "success"), ("flutter 1/2", "success"), ("desktop build", "success"), ("desktop 1/3", "success")]
-        says = lambda jobs, **run: self.github([self.run_(**run)], jobs, {i: CORE for i in range(5)})
+        import ci
+        whole = [(name, "success") for name in sorted(ci.JOBS)]
+        says = lambda jobs, **run: self.github([self.run_(**run)], jobs, {i: CORE for i in range(8)})
         self.ci("passed", code=2)
-        # Not with one failed, nor with a group missing.
-        says([*whole[:4], ("desktop 1/3", "failure")], conclusion="failure")
+        # Not with one failed, nor with a job missing.
+        says([*whole[1:], ("core", "failure")], conclusion="failure")
         self.ci("status", code=1)
-        says(whole[:3])
+        says([j for j in whole if j[0] != "desktop 2/3"])
         self.ci("status")
         self.ci("passed", code=2)
         says(whole)
@@ -361,6 +370,45 @@ class Run(Push):
         with open(os.path.join(self.repo, "thing.txt"), "a", encoding="utf-8") as f:
             f.write("two")
         self.ci("passed", code=2)
+
+    def test_a_run_nobody_waited_for(self):
+        """Watched with gh, or from another checkout: GitHub is asked, by the
+        tree, and all of the suite has to have passed."""
+        import ci
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        of_push = len(self.asked())
+        whole = [(name, "success") for name in sorted(ci.JOBS)]
+
+        def says(jobs=whole, **run):
+            self.github([], jobs)
+            with open(os.path.join(self.dir, "said.json"), encoding="utf-8") as f:
+                said = json.load(f)
+            said["all"] = [{"id": 9, "name": "Tests", "head_branch": "ci/thing", "status": "completed", "conclusion": "success", "updated_at": "2027-01-02T09:57:03Z",
+                            "html_url": "https://github.com/l1n/sigcord/actions/runs/9", "head_commit": {"tree_id": tree}, **run}]
+            with open(os.path.join(self.dir, "said.json"), "w", encoding="utf-8") as f:
+                json.dump(said, f)
+
+        for why, jobs, run in (
+                ("none of its last runs has it", whole, {"head_commit": {"tree_id": "0" * 40}}),
+                ("none of its last runs has it", whole, {"head_commit": None}),
+                ("none of its last runs has it", whole, {"name": "Shots", "head_branch": "ci-shots/thing"}),
+                ("none of its last runs has it", whole, {"head_branch": "main"}),
+                ("still at it: https://github.com/l1n/sigcord/actions/runs/9", whole, {"status": "in_progress", "conclusion": None}),
+                ("runs/9 failed", [*whole[1:], ("core", "failure")], {"conclusion": "failure"}),
+                ("runs/9 never ended", [*whole[1:], ("core", "cancelled")], {"conclusion": "cancelled"}),
+                # Some groups only: GitHub calls that a success.
+                ("runs/9 ran only a part of it", [("core", "success"), *[(n, "skipped") for n, _ in whole if n != "core"]], {}),
+                ("runs/9 ran only a part of it", [j for j in whole if j[0] != "flutter 2/2"], {})):
+            says(jobs, **run)
+            self.assertIn(why, self.ci("passed", code=2))
+        says()
+        self.assertRegex(self.ci("passed"), r"passed the whole suite for this tree on 2027-01-0\d at .*actions/runs/9")
+        # Known from then on, without asking; and it was only asked.
+        before = len(self.asked())
+        self.ci("passed")
+        self.assertEqual(len(self.asked()), before)
+        for a in self.asked()[of_push:]:
+            self.assertRegex(a, r"^(api repos/l1n/sigcord/actions/runs\?event=push&per_page=100|run view 9 -R l1n/sigcord --json jobs)$")
 
     def test_still_going(self):
         self.github([self.run_("in_progress", "")], [("core", "success"), ("mobile", None)], {0: CORE})
@@ -420,7 +468,7 @@ class Shots(Run):
     def setUp(self):
         Push.setUp(self)
 
-    test_all_green = test_only_what_failed = test_still_going = test_waits_for_the_run_of_this_push = test_no_result = test_leaves_anothers_push = test_off = test_gh_only_reads = test_a_run_of_some_groups = test_the_very_tree_that_passed = None
+    test_all_green = test_only_what_failed = test_still_going = test_waits_for_the_run_of_this_push = test_no_result = test_leaves_anothers_push = test_off = test_gh_only_reads = test_a_run_of_some_groups = test_the_very_tree_that_passed = test_a_run_nobody_waited_for = None
 
     def ask(self, *args, files, conclusion="success", code=0, expired=False, kind="Shots"):
         with zipfile.ZipFile(os.path.join(self.dir, "pictures.zip"), "w") as z:
@@ -454,7 +502,16 @@ for r in said["runs"]: r["headSha"] = subprocess.run(["git", "-C", d + "/hub.git
         # Off GitHub, and it only read but for the branch.
         self.assertEqual(self.on_hub(), {})
         for a in self.asked():
-            self.assertRegex(a, r"^(run list -R l1n/sigcord --branch ci-shots/thing |run view 7 -R l1n/sigcord --json jobs$|api repos/l1n/sigcord/actions/(jobs/0/logs|runs/7/artifacts|artifacts/5/zip)$)")
+            self.assertRegex(a, r"^(run list -R l1n/sigcord (--branch ci-shots/thing|--limit) |run view 7 -R l1n/sigcord --json jobs$|api repos/l1n/sigcord/actions/(jobs/0/logs|runs/7/artifacts|artifacts/5/zip)$)")
+
+    def test_against_another_set(self):
+        was = os.path.join(self.dir, "was")
+        os.makedirs(was)
+        with open(os.path.join(was, "05-a.png"), "wb") as f:
+            f.write(PNG)
+        out = self.ask("shots", "wt/thing", "05-*", "--against", was, files={"05-a.png": PNG, "05-b.png": PNG})
+        self.assertIn("0 of 1 pictures changed\n  new: 05-b\n", out)
+        self.assertIn("no folder", self.ci("shots", "wt/thing", "05-*", "--against", was + "/not", code=2))
 
     def test_whats_asked_is_in_the_message(self):
         self.ask("shots", "wt/thing", "05-*,83*", "--lang", "en-XA", files={}, code=0)
@@ -470,6 +527,31 @@ for r in said["runs"]: r["headSha"] = subprocess.run(["git", "-C", d + "/hub.git
         for bad in (["wt/thing", "83*; rm -rf x"], ["wt/thing", "83*", "--lang", "x y"], ["wt/thing", "a", "b"], []):
             self.ci("shots", *bad, code=2)
         self.assertEqual(self.on_hub(), {})
+
+    def test_the_phones(self):
+        out = self.ask("shots", "--phone", "wt/thing", "members,call", "--lang", "en-XA", "--size", "small", "--text", "2", "--theme", "light", files={"members.png": PNG})
+        # Apart from the desktop's.
+        self.assertIn(os.path.join(self.repo, "build/ci/thing/phone/members.png"), out)
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "build/ci/thing/shots")))
+        with open(os.path.join(self.repo, ".git/sigcord-ci/shots/thing.json"), encoding="utf-8") as f:
+            message = self.git("log", "-1", "--format=%B", json.load(f)["commit"])
+        self.assertEqual(message, "Shots: wt/thing\n\nphone: members,call\nlang: en-XA\nsize: small\ntext: 2\ntheme: light")
+        import ci_shots
+        self.assertEqual(ci_shots.asked(message), {"phone": "members,call", "lang": "en-XA", "size": "small", "text": "2", "theme": "light"})
+        for bad in (["wt/thing", "83*"], ["wt/thing", "all", "--size", "big"], ["wt/thing", "--theme", "light"]):
+            self.ci("shots", "--phone", *bad, code=2)
+        # The desktop's have none of those.
+        self.ci("shots", "wt/thing", "83*", "--size", "small", code=2)
+
+    def test_the_job_that_had_nothing_to_do(self):
+        # GitHub lists the other one of the two as skipped.
+        self.ask("shots", "--phone", "wt/thing", "call", files={"call.png": PNG})
+        with open(os.path.join(self.dir, "said.json"), encoding="utf-8") as f:
+            said = json.load(f)
+        said["jobs"] = [{"databaseId": 1, "name": "shots", "status": "completed", "conclusion": "skipped"}, said["jobs"][0] | {"name": "phone"}]
+        with open(os.path.join(self.dir, "said.json"), "w", encoding="utf-8") as f:
+            json.dump(said, f)
+        self.ci("shots", "--phone", "wt/thing", "call")
 
     def test_only_pictures_are_taken(self):
         odd = {"../05-up.png": PNG, "a/05-in.png": PNG, "05-not.png": b"#!/bin/sh", "05-run.sh": b"#!/bin/sh", ".05-dot.png": PNG, "05-good.png": PNG}
@@ -500,9 +582,23 @@ class OnTheRunner(unittest.TestCase):
         self.assertIn("14", apart)
         self.assertEqual(self.shots.parts(["05-a", "83-b", "15-c", "14-of-the-main-flow", "14a-f", "15rtl-d", "83a-e"], apart, but), [("", ["05-a", "15-c", "14-of-the-main-flow"]), ("14", ["14a-f"]), ("15rtl", ["15rtl-d"]), ("83", ["83-b", "83a-e"])])
 
+    def test_room_and_sound(self):
+        """Two things that went wrong only on a runner: a window bigger than
+        its display can't be read back, and sound that takes no time ends a
+        video as it begins."""
+        with open(os.path.join(self.shots.DESK, "src/shots.rs"), encoding="utf-8") as f:
+            sizes = re.findall(r"resize\(size\(px\((\d+)\.0?\), px\((\d+)\.0?\)\)\)", f.read())
+        self.assertTrue(sizes)
+        biggest = self.shots.SCREENS["83"]
+        for size in sizes:
+            for side, room, first in zip(size, biggest, self.shots.SCREEN):
+                # It grows from where it stood, in the middle.
+                self.assertLessEqual((room - first) // 2 + int(side), room)
+        self.assertLessEqual(set(self.shots.SOUND), set(self.shots.apart()[0]))
+
     def test_says_what_went_wrong(self):
-        log = "2027-01-01T00:00:00Z ERROR guild_desktop::shots: SGSHOT waited 30 s for the map: it never came\n2027-01-01T00:00:00Z ERROR guild_desktop::shots::tries: SGTRY FAIL 10: a key: nothing\nINFO guild_desktop::shots: SGSHOT rendered all 3 state(s)"
-        self.assertEqual(self.shots.WRONG.findall(log), ["SGSHOT waited 30 s for the map: it never came", "SGTRY FAIL 10: a key: nothing"])
+        log = "2027-01-01T00:00:00Z ERROR guild_desktop::shots: SGSHOT waited 30 s for the map: it never came\n2027-01-01T00:00:00Z ERROR guild_desktop::shots: SGSHOT not rendered, 83zz-map: no room\n2027-01-01T00:00:00Z ERROR guild_desktop::shots::tries: SGTRY FAIL 10: a key: nothing\n2027-01-01T00:00:00Z ERROR guild_desktop::shots: SGCUT 82-ring: Button \"Accept\" 20 px past the right\nINFO guild_desktop::shots: SGSHOT rendered all 3 state(s)"
+        self.assertEqual(self.shots.WRONG.findall(log), ["SGSHOT waited 30 s for the map: it never came", "SGSHOT not rendered, 83zz-map: no room", "SGTRY FAIL 10: a key: nothing", 'SGCUT 82-ring: Button "Accept" 20 px past the right'])
 
     def test_builds_what_the_tests_do(self):
         # Other crates or features would build the cache's work again.
@@ -510,8 +606,19 @@ class OnTheRunner(unittest.TestCase):
             args = re.search(r"^desktop_args=\((.*)\)$", f.read(), re.M)[1].split()
         self.assertEqual(self.shots.BUILD[3:], args)
 
+    def test_the_states_as_the_demo_reads_them(self):
+        names = ["04-memes", "04a-quote-jump", "15md-post", "29-polls", "29a-polls-closed"]
+        for only, got in {"04*": names[:2], "04-memes": names[:1], "04a": names[1:2], "29": names[3:], "polls,15md*": names[2:], "*": names, "nothing": []}.items():
+            self.assertEqual(self.shots.pick(only, names), got, only)
+        # shots.rs widens what has no * or ? in it, so to have none drawn
+        # takes one that has, and that no name fits.
+        self.assertIn(self.shots.NONE, ("?", "??"))
+        self.assertEqual(self.shots.pick(self.shots.NONE, names), [])
+        with open(os.path.join(self.shots.DESK, "src/shots.rs"), encoding="utf-8") as f:
+            self.assertIn("match g.contains(['*', '?'])", f.read())
+
     def test_refuses_what_isnt_states(self):
-        for message in ("only: $(id)", "only: 83*\nlang: a b", "only: "):
+        for message in ("only: $(id)", "only: 83*\nlang: a b", "only: ", "phone: a b", "phone: call\nsize: 1x1;id", "phone: call\ntheme: ../x"):
             with self.assertRaises(SystemExit, msg=message):
                 self.shots.asked(message)
 
@@ -592,6 +699,15 @@ A RenderFlex overflowed by 2.8 pixels on the right.
         self.assertRegex(out, r"✗ core .* 3 tests run: 3 passed, 0 failed; scripts/test_gate.py failed\n")
         self.assertIn("the gate is stuck", out)
         self.assertNotIn("is fine", out)
+        # Two at once, as unittest prints them: why, of both, and not the
+        # many that passed.
+        many = "".join(f"print('test_{i} ... ok')\n" for i in range(300))
+        for t in ("test_gate", "test_ci"):
+            self.write(f"scripts/{t}.py", many + f"print('=' * 70 + '\\nFAIL: test_why\\n{t} is stuck'); raise SystemExit(1)")
+        out = self.run_all()
+        self.assertIn("test_gate is stuck", out)
+        self.assertIn("test_ci is stuck", out)
+        self.assertNotIn("... ok", out)
 
     def test_a_test_that_failed(self):
         self.write("nextest", NEXTEST % (2, 1, "        FAIL [   0.1s] a::test\n    left: 1, right: 2\n"))
@@ -633,6 +749,13 @@ class Workflow(unittest.TestCase):
             for u in uses:
                 self.assertRegex(u, r"^actions/[a-z/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
 
+    def test_one_job_a_push_of_pictures(self):
+        text = self.text("shots.yml")
+        self.assertEqual(re.findall(r"^  (\w+):\n    if: (.*)$", text.split("\njobs:\n")[1], re.M),
+                         [("shots", "${{ !contains(github.event.head_commit.message, 'phone:') }}"), ("phone", "${{ contains(github.event.head_commit.message, 'phone:') }}")])
+        # A message anyone could have written is only ever compared.
+        self.assertEqual(text.count("github.event"), 2)
+
     def test_ci_knows_them(self):
         import ci
         self.assertEqual(sorted((f"{ref}/**", title) for ref, title in ci.KINDS.values()),
@@ -644,13 +767,17 @@ class Workflow(unittest.TestCase):
     def test_every_group_and_only_known_names(self):
         text = self.text("tests.yml")
         with open(os.path.join(ROOT, "scripts/test-all.sh"), encoding="utf-8") as f:
-            groups = re.search(r"groups=\((core [a-z ]+)\)", f.read())[1].split()
+            # Not `warm`'s, which are fewer.
+            groups = max(re.findall(r"groups=\((core [a-z ]+)\)", f.read()), key=len).split()
         import ci
         self.assertEqual(sorted(groups), sorted(ci.GROUPS))
         jobs = {j.split("\n", 1)[0]: j for j in re.split(r"^  (?=[a-z-]+:\n)", text.split("\njobs:\n")[1], flags=re.M)[1:]}
         names = [re.search(r"^    name: (.*)$", j, re.M)[1] for j in jobs.values()]
         self.assertEqual(names, ["core", "mobile", "flutter ${{ matrix.part }}/2", "desktop build", "desktop ${{ matrix.part }}/3"])
         self.assertEqual(sorted({n.split()[0] for n in names}), sorted(groups))
+        # The whole suite, by what ./dev ci passed looks for.
+        parts = lambda n: [n.replace("${{ matrix.part }}", str(i + 1)) for i in range(int(n[-1]))] if "matrix" in n else [n]
+        self.assertEqual({p for n in names for p in parts(n)}, ci.JOBS)
         # In parts: all of them, or some tests would run nowhere.
         for job, parts in (("flutter:", "[1, 2]"), ("desktop:", "[1, 2, 3]")):
             self.assertIn(f"part: {parts}\n", jobs[job])

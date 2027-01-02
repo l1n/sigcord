@@ -53,7 +53,7 @@ EVERYTHING = re.compile(r"(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|flake
 WORKSPACES = {"apps/desktop": ["desktop"], "mobile/rust": ["mobile", "flutter"]}
 # No test reads these (one that does is found by its path first).
 NOTHING = re.compile(r"(docs/.*|.*\.md|LICENSE|\.gitignore|\.dev\.local\.example|deploy/.*|fuzz/.*|dev|scripts/.*)$")
-GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|ci_shots|flutter_parts|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
+GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|ci_shots|shots_against|flutter_parts|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci|test_shots_against|test_from_another|test_dev)\.py|public-allow\.toml|(ci-setup|ui|desktop-port|from-another)\.sh)$|dev$|\.github/.*")
 SKIP_DIRS = {"target", "build", "out", ".dart_tool", ".git", "node_modules", "Pods"}
 OUTWARD = re.compile(r"""["'](?:\{\})?(/?(?:[\w./-]*/)?\.\./[\w./-]+)["']""")
 
@@ -87,12 +87,12 @@ class Tree:
                 continue
             text = read(toml)
             for dep, p in re.findall(r'^([\w-]+) = \{ path = "([^"]*third_party/[^"]+)"', text, re.M):
-                patches[dep] = self.rel(d, p)
+                patches[dep] = self.crate_at(d, p)
             name = re.search(r'^\[package\][^\[]*?^name = "([^"]+)"', text, re.M | re.S)
             if name:
                 by_dir[d], self.dir[name[1]], texts[name[1]] = name[1], d, text.split("\n[patch.")[0]
         for name, text in texts.items():
-            paths = {self.rel(self.dir[name], p) for p in re.findall(r'^[^#\n]*\bpath = "([^"]+)"', text, re.M)}
+            paths = {self.crate_at(self.dir[name], p) for p in re.findall(r'^[^#\n]*\bpath = "([^"]+)"', text, re.M)}
             self.deps[name] = {by_dir[p] for p in paths if p in by_dir} - WITHOUT.get(name, set())
             self.reads[name] = {p for dep, p in patches.items() if re.search(rf"^{re.escape(dep)} = [{{\"]", text, re.M)}
         for name, d in self.dir.items():
@@ -108,6 +108,10 @@ class Tree:
     @staticmethod
     def rel(base, path):
         return os.path.normpath(os.path.join(base, path.lstrip("/")))
+
+    def crate_at(self, base, path):
+        """Where a manifest's path leads, past the links in apps/desktop/repo."""
+        return os.path.relpath(os.path.realpath(os.path.join(self.root, base, path)), os.path.realpath(self.root))
 
     def outward(self, top, ext, home):
         """Paths written with "../" under `top` that lead, from their file or
@@ -223,11 +227,18 @@ def on_a_mac(tree):
             continue
         tests = []
         for c in crates:
-            src = os.path.join(tree.root, tree.dir[c], "src")
-            for f in sorted(walk(src, ".rs")):
-                if ON_A_MAC.search(read(f)):
-                    at = os.path.relpath(f, src)[:-3].removesuffix("/mod").replace("/", "::")
-                    tests.append(f"package(={c})" if at in ("lib", "main") else f"(package(={c}) & test(/^{at}::/))")
+            for folder in ("src", "tests"):
+                top = os.path.join(tree.root, tree.dir[c], folder)
+                for f in sorted(walk(top, ".rs")):
+                    if ON_A_MAC.search(read(f)):
+                        which = f"package(={c})"
+                        at = os.path.relpath(f, top)[:-3].removesuffix("/mod").split("/")
+                        # Of tests/, each file and each folder is a program.
+                        if folder == "tests":
+                            which += f" & binary(={at.pop(0)})"
+                        if at and at not in (["lib"], ["main"]):
+                            which += f" & test(/^{'::'.join(at)}::/)"
+                        tests.append(f"({which})")
         out.append(f"{group}\t{' + '.join(tests) or 'none()'}")
     return out
 

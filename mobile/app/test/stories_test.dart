@@ -167,6 +167,10 @@ void main() {
     final grace = t.getTopLeft(find.byKey(const ValueKey('story-row-grace'))).dy;
     final ada = t.getTopLeft(find.byKey(const ValueKey('story-row-ada'))).dy;
     expect(grace, lessThan(ada));
+    // The ring is a word to whom can't see it, the computer's.
+    for (final (row, unviewed) in [('grace', true), ('ada', false)]) {
+      expect(t.getSemantics(find.byKey(ValueKey('story-row-$row'))).label.contains('\nnew, '), unviewed, reason: row);
+    }
     expect(find.byKey(const ValueKey('story-row-linus')), findsNothing);
     await t.tap(find.byKey(const ValueKey('stories-hidden-toggle')));
     await t.pumpAndSettle();

@@ -97,6 +97,7 @@ impl Player {
                 k => n += k,
             }
         }
+        // Not translated: the caller opens it in another program.
         let wav = guild_core::voice_play::wav_layout(&head[..n]).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "not a 16-bit PCM WAV"))?;
         file.seek(SeekFrom::Start(wav.data_at))?;
         let shared = Arc::new(Shared::default());
@@ -111,6 +112,7 @@ impl Player {
             }
             Err(_) => {
                 let _ = thread.join();
+                // Not translated: as above.
                 Err(std::io::Error::other("the player stopped"))
             }
         }
@@ -157,6 +159,7 @@ fn run(mut file: std::fs::File, wav: guild_core::voice_play::Wav, shared: &Share
     // SAFETY: `h` and `format` outlive the call; no callback is given.
     let r = unsafe { waveOutOpen(&mut h, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) };
     if r != 0 {
+        // Not translated: as above.
         let _ = started.send(Err(std::io::Error::other(format!("no sound output for it (waveOutOpen: {r})"))));
         return;
     }

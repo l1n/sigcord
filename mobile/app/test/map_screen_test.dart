@@ -331,10 +331,10 @@ void main() {
       expect(tester.getBottomLeft(chip).dy, lessThanOrEqualTo(880 - 24));
     }
     // The sharing settings are behind their own button.
-    expect(find.text('Turn off the friend map'), findsNothing);
+    expect(find.text('Turn Off the Friend Map'), findsNothing);
     await tester.tap(find.text('Sharing'));
     await tester.pumpAndSettle();
-    expect(find.text('Turn off the friend map'), findsOneWidget);
+    expect(find.text('Turn Off the Friend Map'), findsOneWidget);
     await done(tester);
   });
 

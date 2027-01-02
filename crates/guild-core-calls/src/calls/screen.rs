@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use super::session::{call_key, ring_key, Card, GroupCallState};
 use super::words::{self, Ring};
 use super::{DirectPhase, GroupCallPhase};
+use crate::chat_pages::calls::WORDS;
 use crate::ids::Aci;
+use crate::lang::Word;
 use crate::tr;
 
 /// The call screen: who or where, how it's going, and its buttons.
@@ -95,8 +97,8 @@ impl Names {
     }
 }
 
-fn button(id: Press, label: &'static str, on: bool) -> Button {
-    Button { id, label, on }
+fn button(id: Press, label: Word, on: bool) -> Button {
+    Button { id, label: label.text(), on }
 }
 
 /// A group call's state in a few words, for the call screen.
@@ -118,9 +120,8 @@ impl GroupCallState {
     /// just ended (for as long as that's said). None: it goes. `speaker`:
     /// the phone's loudspeaker is on (the phone holds that, not the call).
     pub fn call_screen(&self, names: &Names, speaker: bool, now: u64) -> Option<CallScreen> {
-        let mute = |muted: bool| button(Press::Mute, if muted { tr!("Unmute", in "a button in a call: your microphone is on again") } else { tr!("Mute", in "a button in a call: turns your microphone off") }, muted);
-        let loud = button(Press::Speaker, tr!("Speaker", in "a button in a call: the phone's loudspeaker"), speaker);
-        let decline = tr!("Decline", in "a button: turns a ringing call down");
+        let mute = |muted: bool| button(Press::Mute, if muted { WORDS.unmute } else { WORDS.mute }, muted);
+        let loud = button(Press::Speaker, WORDS.speaker, speaker);
         match self.card() {
             Some(Card::Incoming) => {
                 let l = self.direct.live.as_ref()?;
@@ -130,7 +131,7 @@ impl GroupCallState {
                     status: l.status(now),
                     bad: false,
                     ringing: true,
-                    buttons: vec![button(Press::Decline, decline, false), button(Press::Accept, tr!("Accept", in "a button: answers a ringing call"), false)],
+                    buttons: vec![button(Press::Decline, WORDS.decline, false), button(Press::Accept, WORDS.accept, false)],
                     tick: false,
                 });
             }
@@ -144,7 +145,7 @@ impl GroupCallState {
                     status: w.body,
                     bad: false,
                     ringing: true,
-                    buttons: vec![button(Press::Decline, decline, false), button(Press::Join, tr!("Join", in "a button: joins a group's call that's ringing"), false)],
+                    buttons: vec![button(Press::Decline, WORDS.decline, false), button(Press::Join, WORDS.join, false)],
                     tick: false,
                 });
             }
@@ -157,7 +158,7 @@ impl GroupCallState {
                 status: l.status(now),
                 bad: false,
                 ringing: false,
-                buttons: vec![mute(l.mute.mic_off()), loud, button(Press::Hangup, tr!("End", in "a button: hangs up a call"), false)],
+                buttons: vec![mute(l.mute.mic_off()), loud, button(Press::Hangup, WORDS.hang_up, false)],
                 tick: l.phase == DirectPhase::Connected,
             });
         }
@@ -165,7 +166,7 @@ impl GroupCallState {
             let p = names.place(&g.group);
             // A stage's audience can't talk: no Mute to press.
             let mut buttons = if self.listener() { vec![] } else { vec![mute(g.mute.mic_off())] };
-            buttons.extend([loud, button(Press::Hangup, tr!("Leave", in "a button: leaves a group's call, which goes on without you"), false)]);
+            buttons.extend([loud, button(Press::Hangup, WORDS.leave, false)]);
             return Some(CallScreen {
                 key: format!("group-{}", g.group.to_base64()),
                 title: words::place_label(&p.place, p.server.as_deref()),
@@ -225,7 +226,7 @@ mod tests {
         s.on_input(CallInput::ToggleMute, &Around::default(), 3_000);
         let talking = s.call_screen(&n, false, 45_000).unwrap();
         assert_eq!((talking.status.as_str(), talking.tick), ("Connected · 0:42", true));
-        assert_eq!((talking.buttons[0].label, talking.buttons[0].on, talking.buttons[2].label), ("Unmute", true, "End"));
+        assert_eq!((talking.buttons[0].label, talking.buttons[0].on, talking.buttons[2].label), ("Unmute", true, "Hang Up"));
         phase(&mut s, CallPhase::Ended("ConnectionFailure".into()), 50_000);
         let gone = s.call_screen(&n, false, 50_000).unwrap();
         assert_eq!((gone.title.as_str(), gone.status.as_str(), gone.bad, gone.buttons.len()), ("Ada", "Connection lost", true, 0));

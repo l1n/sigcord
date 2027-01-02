@@ -94,9 +94,11 @@ if [ "$group" = desktop ]; then
   # As ./dev linux test: a display of its own, Mesa's Vulkan on the CPU, and
   # no sound card but ALSA's null device. PipeWire and its headers are the
   # screen share tests', which build a desktop to share
-  # (screen_share/stand_in.rs). The other headers only to build.
+  # (screen_share/stand_in.rs). The other headers only to build, and the
+  # last four only for the demo's pictures (ci_shots.py): real keys, and a
+  # sound server for what goes by its sound.
   packages=(pipewire libpipewire-0.3-dev xvfb xauth dbus-daemon mesa-vulkan-drivers libvulkan1 libasound2t64 libfontconfig1 libfreetype6 libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 fonts-dejavu-core)
-  [ "$only" = run ] || packages+=(libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev)
+  [ "$only" = run ] || packages+=(libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev xdotool pulseaudio pulseaudio-utils libasound2-plugins)
   # A slow mirror is given up on, and nothing already running is restarted.
   apt=(sudo NEEDRESTART_SUSPEND=1 apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20)
   "${apt[@]}" update
