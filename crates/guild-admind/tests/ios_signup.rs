@@ -167,7 +167,7 @@ fn an_iphone_from_the_open_page_to_install_link() {
     let dir = tmp();
     let data = dir.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../guild-signalcli/tests/fake_signal_cli.py");
+    let fake = format!("{}/../guild-signalcli/tests/fake_signal_cli.py", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let sc = dir.join("signal-cli");
     script(&sc, &format!("#!/bin/sh\nexec python3 -I '{fake}' \"$@\"\n"));
 

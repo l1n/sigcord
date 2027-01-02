@@ -94,19 +94,19 @@ impl GuildApp {
             .children(notify)
             .when(manage, |d| {
                 d.child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
-                    .child(item("cat-menu-edit", guild_core::menu_words::EDIT_CATEGORY, false).on_click(cx.listener(move |this, _, w, cx| {
+                    .child(item("cat-menu-edit", guild_core::menu_words::EDIT_CATEGORY.text(), false).on_click(cx.listener(move |this, _, w, cx| {
                         this.cat_menu = None;
                         this.open_rename_category(&m1, w, cx);
                     })))
-                    .child(item("cat-menu-channel", guild_core::menu_words::CREATE_CHANNEL, false).on_click(cx.listener(move |this, _, w, cx| {
+                    .child(item("cat-menu-channel", guild_core::menu_words::CREATE_CHANNEL.text(), false).on_click(cx.listener(move |this, _, w, cx| {
                         this.cat_menu = None;
                         if let Some(f) = forms::open_create_channel(cx.entity(), this, w, cx) {
                             let id = m2.id.clone();
-                            f.update(cx, |f, _| f.category = Some(id));
+                            f.update(cx, |f, _| f.set_category(Some(id)));
                         }
                     })))
                     .child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
-                    .child(item("cat-menu-delete", guild_core::menu_words::DELETE_CATEGORY, true).on_click(cx.listener(move |this, _, w, cx| {
+                    .child(item("cat-menu-delete", guild_core::menu_words::DELETE_CATEGORY.text(), true).on_click(cx.listener(move |this, _, w, cx| {
                         this.cat_menu = None;
                         this.confirm_delete_category(&m3, w, cx);
                     })))
@@ -117,7 +117,7 @@ impl GuildApp {
 
     pub(super) fn open_rename_category(&mut self, menu: &CatMenu, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sid) = self.server_id() else { return };
-        let name = forms::input(window, cx, "Category name", &menu.name);
+        let name = forms::input(window, cx, guild_core::menu_words::CATEGORY_NAME.text(), &menu.name);
         let (app, id) = (cx.entity(), CategoryId(menu.id.clone()));
         let name2 = name.clone();
         let submit = forms::Submit::closing(move |_, cx| {
@@ -127,7 +127,7 @@ impl GuildApp {
         let enter = submit.on_enter(&name, window, cx);
         window.open_dialog(cx, move |d, _, cx| {
             let _ = &enter;
-            d.title(guild_core::menu_words::EDIT_CATEGORY).w(px(400.)).child(forms::label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name).aria_label(guild_core::menu_words::CATEGORY_NAME)).footer(submit.footer("Save", cx))
+            d.title(guild_core::menu_words::EDIT_CATEGORY.text()).w(px(400.)).child(forms::label(guild_core::lang::capitals(guild_core::menu_words::CATEGORY_NAME.text()))).child(Input::new(&name).aria_label(guild_core::menu_words::CATEGORY_NAME.text())).footer(submit.footer(guild_core::button_words::SAVE.text(), cx))
         });
     }
 

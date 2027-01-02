@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 
 import 'emoji.dart' show EmojiText;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -42,7 +43,7 @@ Future<String?> confirmModeration(BuildContext context, GuildStore store, Json a
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
         FilledButton(
           key: const ValueKey('confirm-action'),
           style: ask['danger'] == true ? FilledButton.styleFrom(backgroundColor: Palette.dangerFill, foregroundColor: Colors.white) : null,

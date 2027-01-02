@@ -63,7 +63,7 @@ impl GuildApp {
             .gap_3()
             .child(div().flex_1().min_w(px(0.)).child(chips))
             .when(ch.can_send || (ch.joined && self.must_agree()), |d| {
-                d.child(Button::new("new-post").primary().label(forum_words::NEW_POST).on_click(cx.listener(move |this, _, w, cx| {
+                d.child(Button::new("new-post").primary().label(forum_words::NEW_POST.text()).on_click(cx.listener(move |this, _, w, cx| {
                     // Rules first, then posting.
                     if this.must_agree() {
                         this.open_rules(w, cx)
@@ -158,7 +158,7 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w(px(0.)).text_base().font_weight(FontWeight::BOLD).text_color(title).child(tw::line(&p.name, px(18.))))
-                    .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED))),
+                    .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED.text()))),
             )
             .when(!p.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(p.tags.iter().map(|t| tag_pill(t)))))
             .when(!preview_of(p).is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).line_clamp(2).text_ellipsis().child(SharedString::from(preview_of(p)))))
@@ -233,7 +233,7 @@ impl GuildApp {
                             .text_xs()
                             .text_color(t::faint())
                             .child(tw::icon("message-square", px(12.)).text_color(t::faint()))
-                            .child(SharedString::from(format!("{replies} · {}", p.created_by_name))),
+                            .child(SharedString::from(guild_core::lang::facts([replies.as_str(), &p.created_by_name]))),
                     ),
             )
             .says(guild_core::spoken::line([p.name.clone(), forum_words::replies(p.count), p.created_by_name.clone()]))
@@ -338,7 +338,7 @@ impl GuildApp {
                 app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.set_thread_tags(&sid, &id, &tags).await }));
                 w.close_dialog(cx);
             });
-            d.title(guild_core::thread_words::POST_TAGS).w(px(420.)).child(picker.clone()).footer(
+            d.title(guild_core::thread_words::POST_TAGS.text()).w(px(420.)).child(picker.clone()).footer(
                 div().flex().justify_end().gap_2().pt_3().child(Button::new("tags-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
@@ -477,7 +477,7 @@ impl Render for TagPicker {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_sm().text_color(t::muted()).child(if self.tags.is_empty() { guild_core::thread_words::TAGS_NONE } else { guild_core::thread_words::TAGS_PICK }))
+            .child(div().text_sm().text_color(t::muted()).child(if self.tags.is_empty() { guild_core::thread_words::TAGS_NONE.text() } else { guild_core::thread_words::TAGS_PICK.text() }))
             .child(chips)
     }
 }

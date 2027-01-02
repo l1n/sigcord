@@ -1,6 +1,8 @@
 //! What the log's header says about where it ran: the OS and its version,
 //! and the device model. Read from the system itself, so every platform
 //! fills it in the same way (Android's system properties, Apple's sysctl).
+//!
+//! Not translated: in the log.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -320,5 +320,5 @@ fn afinfo_and_core_agree_where_afinfo_reads_lengths() {
 fn where_else_it_plays() {
     use crate::desktop_os::DesktopOs;
     assert!(plays_elsewhere(DesktopOs::Web).contains("downloaded"));
-    assert_eq!(plays_elsewhere(DesktopOs::Linux), PLAYS_ELSEWHERE);
+    assert_eq!(plays_elsewhere(DesktopOs::Linux), PLAYS_ELSEWHERE.text());
 }

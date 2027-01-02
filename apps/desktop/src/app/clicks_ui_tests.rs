@@ -42,6 +42,7 @@ mod map_buzz;
 mod map_person;
 mod menu_buttons;
 mod moving_emoji;
+mod name_tag;
 mod names;
 mod new_group;
 mod own_username;

@@ -334,7 +334,8 @@ sim_smoke() {
   fi
   xcrun simctl bootstatus "$udid" -b >/dev/null
   xcrun simctl install "$udid" "$appdir"
-  xcrun simctl launch --terminate-running-process "$udid" "$bundle" >/dev/null
+  # SG_OPEN: a picture's run, so iOS doesn't ask about notifications over it.
+  SIMCTL_CHILD_SG_OPEN="${SG_OPEN:-chat}" xcrun simctl launch --terminate-running-process "$udid" "$bundle" >/dev/null
   echo "… running $bundle on ${SG_SIM_DEVICE:-iPhone 17} ($udid); screenshot in ${SG_SIM_WAIT:-20}s"
   sleep "${SG_SIM_WAIT:-20}"
   xcrun simctl io "$udid" screenshot "$shot" >/dev/null 2>&1

@@ -160,8 +160,8 @@ impl GuildApp {
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("at-sign", px(32.)).text_color(t::faint())))
                     // Core's words, the phone's too.
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::inbox_words::EMPTY))
-                    .child(div().text_center().text_sm().text_color(t::muted()).words(guild_core::inbox_words::EMPTY_NOTE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::inbox_words::EMPTY.text()))
+                    .child(div().text_center().text_sm().text_color(t::muted()).words(guild_core::inbox_words::EMPTY_NOTE.text())),
             );
         }
         for (i, it) in items.into_iter().enumerate() {

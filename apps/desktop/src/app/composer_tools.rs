@@ -65,7 +65,7 @@ impl GuildApp {
                 }
                 let on = self.composer_picker == Some(picker);
                 tool.cursor_pointer()
-                    .says_tip(tip)
+                    .says_tip(tip.text())
                     .aria_expanded(on)
                     .child(tw::icon(icon, px(22.)).text_color(if on { t::text_strong() } else { t::muted() }).group_hover(id, |s| s.text_color(t::text_strong())))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -99,10 +99,10 @@ impl GuildApp {
         // anywhere else closes it.
         let over = div().id(id).debug_selector(move || id.into()).occlude().absolute().bottom(relative(1.)).closes(cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_composer_picker(cx)));
         Some(match picker {
-            ComposerPicker::Emoji(_) => over.right(side).aria_label(w.open_emoji).child(self.render_picker(ix, PickTarget::Composer(at), in_server, cx)),
+            ComposerPicker::Emoji(_) => over.right(side).aria_label(w.open_emoji.text()).child(self.render_picker(ix, PickTarget::Composer(at), in_server, cx)),
             // (Nearly as wide as the thread's column.)
-            ComposerPicker::Stickers(_) => over.right(if at == Stage::Thread { px(2.) } else { side }).aria_label(w.open_stickers).child(self.render_sticker_picker(cx)),
-            ComposerPicker::Gifs(_) => over.right(side).aria_label(w.open_gifs).child(self.render_gif_picker(cx)),
+            ComposerPicker::Stickers(_) => over.right(if at == Stage::Thread { px(2.) } else { side }).aria_label(w.open_stickers.text()).child(self.render_sticker_picker(cx)),
+            ComposerPicker::Gifs(_) => over.right(side).aria_label(w.open_gifs.text()).child(self.render_gif_picker(cx)),
             ComposerPicker::Plus(_) => over.left(side).child(self.render_attach_menu(at, cx)),
         }
         .into_any_element())

@@ -51,6 +51,7 @@ pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
         .fetch_master_key()
         .await
         .map_err(other)?
+        // Not translated: for the log.
         .ok_or_else(|| other("no storage key yet (the phone sends it after linking)"))?;
     let storage = StorageService::new(admin::identified_push(m)?, StorageServiceKey::from_master_key(&master_key)).await.map_err(other)?;
     let manifest = match last.as_ref() {

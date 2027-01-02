@@ -10,6 +10,7 @@
 //! phone. And neither the username nor the link is for a log: whoever has
 //! the link can find us, so neither type here says them in its `Debug`.
 
+use crate::tr;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +40,7 @@ impl OwnUsername {
 
 impl std::fmt::Debug for OwnUsername {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Not translated: for the log.
         write!(f, "OwnUsername(set: {}, link: {})", !self.name.is_empty(), self.link.is_some())
     }
 }
@@ -76,6 +78,7 @@ pub struct OwnUsernameView {
 
 impl std::fmt::Debug for OwnUsernameView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Not translated: for the log.
         write!(f, "OwnUsernameView(name: {}, link: {}, none: {:?})", self.name.is_some(), self.link.is_some(), self.none)
     }
 }
@@ -86,30 +89,30 @@ pub fn view(read: Option<&OwnUsername>) -> OwnUsernameView {
     let set = read.filter(|u| !u.name.is_empty());
     let link = set.and_then(|u| u.link.clone());
     let (none, note) = match (read, set) {
-        (_, Some(_)) => (None, "People can find you on Signal by it. It isn't the name shown in chats: that's your profile's name."),
+        (_, Some(_)) => (None, tr!("People can find you on Signal by it. It isn't the name shown in chats: that's your profile's name.", in "about your username")),
         (Some(_), None) => (
-            Some("No username yet"),
-            "Make one in Signal on your phone: Settings, your profile, Username. People can then find you by it. It isn't the name shown in chats.",
+            Some(tr!("No username yet")),
+            tr!("Make one in Signal on your phone: Settings, your profile, Username. People can then find you by it. It isn't the name shown in chats.", in "about a username: Settings, your profile, Username are the words of Signal's own app"),
         ),
-        (None, None) => (Some("Not read from Signal yet"), "It shows here once this device has read your account's settings from Signal."),
+        (None, None) => (Some(tr!("Not read from Signal yet", in "in place of your username")), tr!("It shows here once this device has read your account's settings from Signal.", in "about your username")),
     };
     let link_note = set.map(|_| match link {
-        Some(_) => "Anyone with this link or QR code can find you on Signal and write to you. To change your username or reset the link, use Signal on your phone.",
-        None => "No link yet. Make one in Signal on your phone: Settings, your profile, QR code or link.",
+        Some(_) => tr!("Anyone with this link or QR code can find you on Signal and write to you. To change your username or reset the link, use Signal on your phone."),
+        None => tr!("No link yet. Make one in Signal on your phone: Settings, your profile, QR code or link.", in "a link to your username: Settings, your profile, QR code or link are the words of Signal's own app"),
     });
     OwnUsernameView {
-        title: "Username",
+        title: tr!("Username", in "a heading in your profile"),
         name: set.map(|u| u.name.clone()),
         link,
         none,
         note,
         link_note,
-        copy: "Copy",
-        copy_link: "Copy Link",
-        share_link: "Share Link",
-        copied: "Username copied.",
-        link_copied: "Username link copied.",
-        menu: "Copy Username",
+        copy: tr!("Copy", in "a button: copies your username"),
+        copy_link: tr!("Copy Link", in "a button: copies the link to your username"),
+        share_link: tr!("Share Link", in "a button: gives the link to your username to another app"),
+        copied: tr!("Username copied."),
+        link_copied: tr!("Username link copied."),
+        menu: tr!("Copy Username"),
     }
 }
 

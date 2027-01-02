@@ -14,7 +14,7 @@ impl GuildApp {
     /// The hover bar's quick reactions, before Add Reaction, as Signal's
     /// row of six: a click puts one on, or takes ours back.
     pub(super) fn quick_bar(&mut self, ix: usize, mref: &MessageRef, m: &MessageView, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let words = guild_core::spoken::words();
+        use guild_core::spoken::{does, Does};
         let mut bar: Vec<AnyElement> = self
             .client
             .quick_reactions()
@@ -35,7 +35,7 @@ impl GuildApp {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::emoji(&e, px(18.)))
                     .tooltip_text(tip)
-                    .says(if mine { words.take_back } else { words.react_with }.replace("{}", &e))
+                    .says(does(if mine { Does::TakeBack } else { Does::ReactWith }, &e))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_reaction(target.clone(), emoji.clone(), !mine, cx)))
                     .into_any_element()
             })

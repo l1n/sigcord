@@ -1,0 +1,19 @@
+{
+ "about": "The buttons nearly every form and question has, where they say no more than this. What keeps a form's changes is \"Save Changes\" on the computer and \"Save\" on the phone.",
+ "core": "guild_core::button_words::WORDS",
+ "pure": "button_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "cancel": "Cancel",
+    "close": "Close",
+    "save": "Save",
+    "save_changes": "Save Changes",
+    "back": "Back",
+    "done": "Done"
+   }
+  }
+ ]
+}

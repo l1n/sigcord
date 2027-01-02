@@ -10,32 +10,31 @@
 //! filter (any of the tags picked).
 
 use crate::when::{self, Local};
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 use serde::Serialize;
 
-pub const NEW_POST: &str = "New Post";
+pub const NEW_POST: Word = word!("New Post", in "a button: in a forum");
 
 /// A post marked archived.
-pub const ARCHIVED: &str = "Archived";
+pub const ARCHIVED: Word = word!("Archived", in "on a forum's post: it's closed");
 
 /// What a media post's file has to be.
-pub const NOT_MEDIA: &str = "A media post is a picture or a video.";
+pub const NOT_MEDIA: Word = word!("A media post is a picture or a video.");
 
 /// "No replies", "1 reply", "12 replies".
 pub fn replies(count: u32) -> String {
     match count {
-        0 => "No replies".into(),
-        1 => "1 reply".into(),
-        n => format!("{n} replies"),
+        0 => tr!("No replies").into(),
+        n => tr_n!(n, "1 reply", "{n} replies"),
     }
 }
 
 /// A post's foot: who started it, and when its last message was ("Ada ·
 /// Today at 2:05 PM"; who alone before any).
 pub fn post_line(by: &str, last_at: Option<Local>, now: Local, clock24: bool) -> String {
-    match last_at.filter(|a| a.ms > 0) {
-        Some(at) => format!("{by} · {}", when::when_label(at, now, clock24)),
-        None => by.to_string(),
-    }
+    let last = last_at.filter(|a| a.ms > 0).map(|at| when::when_label(at, now, clock24));
+    lang::facts([by.to_string(), last.unwrap_or_default()])
 }
 
 /// A post's replies and foot, together (`sg_pure`'s `forum_post_words`).
@@ -68,9 +67,9 @@ pub struct Empty {
 /// a filter that leaves none. `media`: a media channel.
 pub fn empty(any: bool, media: bool) -> Empty {
     let (title, body) = match (any, media) {
-        (true, _) => ("No posts with those tags", "Pick other tags, or none to see every post."),
-        (false, true) => ("No posts yet", "Share a picture or video: each post gets its own thread for replies."),
-        (false, false) => ("No posts yet", "Start one: each post gets its own thread for replies."),
+        (true, _) => (tr!("No posts with those tags"), tr!("Pick other tags, or none to see every post.")),
+        (false, true) => (tr!("No posts yet"), tr!("Share a picture or video: each post gets its own thread for replies.")),
+        (false, false) => (tr!("No posts yet"), tr!("Start one: each post gets its own thread for replies.", in "under: No posts yet")),
     };
     Empty { title: title.into(), body: body.into() }
 }
@@ -99,18 +98,18 @@ pub struct PostForm {
 /// New Post in the forum (or media channel, `media`) named `channel`.
 pub fn post_form(channel: &str, media: bool) -> PostForm {
     PostForm {
-        title: format!("{NEW_POST} in #{channel}"),
-        file: "Picture or Video".into(),
-        choose: "Choose Picture or Video…".into(),
-        change: "Change…".into(),
-        no_file: "No file chosen".into(),
-        name: "Post Title".into(),
+        title: tr!("New Post in #{channel}", in "a dialog's title: in that forum"),
+        file: tr!("Picture or Video", in "a heading: the file to post").into(),
+        choose: tr!("Choose Picture or Video…", in "a button: the file to post").into(),
+        change: tr!("Change…", in "a button: to post another file than the one chosen").into(),
+        no_file: tr!("No file chosen").into(),
+        name: tr!("Post Title", in "a heading: the title of a forum's post").into(),
         max: crate::thread_words::NAME_MAX,
-        body: "Message".into(),
-        body_hint: if media { "Say something about it (optional)" } else { "What's it about?" }.into(),
-        tags: "Tags".into(),
-        note: "The post goes to the channel's Signal group, headed by its title; replies gather in its thread.".into(),
-        action: "Post".into(),
+        body: tr!("Message", in "a heading: what a forum's post says").into(),
+        body_hint: if media { tr!("Say something about it (optional)", in "what the box says while it's empty: the picture or video") } else { tr!("What's it about?", in "what the box says while it's empty: a forum's post") }.into(),
+        tags: tr!("Tags", in "a heading: the tags of a forum's post").into(),
+        note: tr!("The post goes to the channel's Signal group, headed by its title; replies gather in its thread.").into(),
+        action: tr!("Post", in "a button: sends a new post to a forum").into(),
     }
 }
 
@@ -119,11 +118,11 @@ pub fn post_form(channel: &str, media: bool) -> PostForm {
 pub fn post_problem(title: &str, media: bool, has_file: bool) -> Option<String> {
     let max = crate::thread_words::NAME_MAX;
     if title.trim().is_empty() {
-        Some("Give the post a title.".into())
+        Some(tr!("Give the post a title.").into())
     } else if title.trim().chars().count() > max {
-        Some(format!("Keep the title to {max} characters."))
+        Some(tr_n!(n = max, "Keep the title to 1 character.", "Keep the title to {n} characters."))
     } else if media && !has_file {
-        Some("Choose a picture or video to post.".into())
+        Some(tr!("Choose a picture or video to post.").into())
     } else {
         None
     }
@@ -149,7 +148,7 @@ pub struct Words {
 }
 
 pub fn words() -> Words {
-    Words { new_post: NEW_POST, archived: ARCHIVED, not_media: NOT_MEDIA }
+    Words { new_post: NEW_POST.text(), archived: ARCHIVED.text(), not_media: NOT_MEDIA.text() }
 }
 
 #[cfg(test)]

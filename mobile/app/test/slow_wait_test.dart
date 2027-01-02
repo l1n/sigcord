@@ -9,7 +9,7 @@ import 'package:signal_guilds/slow_wait.dart';
 void main() {
   testWidgets('says what it waits for, then what to do', (t) async {
     var again = 0;
-    await t.pumpWidget(MaterialApp(home: SlowWait('Opening the files…', again: () => again++)));
+    await t.pumpWidget(MaterialApp(home: SlowWait('Opening the files…', log: 'the files', again: () => again++)));
     await t.pump(const Duration(seconds: 4));
     expect(find.textContaining('Opening'), findsNothing);
     await t.pump(const Duration(seconds: 2));

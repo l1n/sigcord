@@ -1,6 +1,8 @@
 //! Linux: the Secret Service (GNOME Keyring, KWallet, KeePassXC), or in a
 //! sandbox the portal's own, both through oo7. Always the default keyring:
 //! the session one is forgotten at logout.
+//!
+//! Not translated: for the log: people get guild-core-files' at_rest/words.rs.
 
 use guild_core::at_rest::{KeyStore, Trouble};
 use oo7::{dbus, Keyring};

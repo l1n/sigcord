@@ -4,6 +4,7 @@
 
 use super::{Aci, FriendMap};
 pub use crate::days::{day, Days};
+use crate::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -101,11 +102,11 @@ pub struct ClosestView {
 impl FriendMap {
     pub fn closest_view(&self, name: &dyn Fn(&Aci) -> String) -> ClosestView {
         ClosestView {
-            title: "Closest friends",
-            intro: "Worked out on this device from how often you meet on the map, write to each other and call. Only you see it, and nobody is told.",
+            title: tr!("Closest friends", in "friends you meet, write to and call most: a page of the friend map"),
+            intro: tr!("Worked out on this device from how often you meet on the map, write to each other and call. Only you see it, and nobody is told.", in "under: Closest friends"),
             on: !self.state.extras.closeness.off,
-            switch: "Put closest friends first",
-            empty: "Nobody yet. It takes a few days of meeting, writing or calling.",
+            switch: tr!("Put closest friends first", in "a switch: in the lists of the friend map"),
+            empty: tr!("Nobody yet. It takes a few days of meeting, writing or calling.", in "where your closest friends would stand"),
             friends: self.closest().into_iter().map(|a| super::Person { name: name(&a), aci: a }).collect(),
         }
     }

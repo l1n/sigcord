@@ -44,6 +44,12 @@ const rules = {
   'buzz_back': 'Buzz back',
 };
 
+/// A status's `full`, and a look's `doing`: what they're doing is bold.
+List<Json> forLong(String doing, [String? rest]) => [
+      {'text': doing, 'bold': true},
+      if (rest != null) {'text': rest, 'bold': false},
+    ];
+
 Json burst({int id = 1, int count = 12, String kind = 'emoji', bool going = false, bool mine = false}) => {
       'aci': 'ada', 'name': 'Ada', 'mine': mine, 'id': id, 'kind': kind, 'art': kind == 'emoji' ? wave : null, //
       'count': count, 'counter': '×$count', 'line': 'Ada to you', 'going': going, 'full': false, 'at': 0,
@@ -644,7 +650,7 @@ void main() {
     final saved = <Json>[];
     Json seen(Json p) => {
           'aci': 'ada', 'name': 'Ada', 'title': 'How Ada sees you', 'line': 'line', //
-          'pin': (p['share'] as Map?)?['mode'] == 'off' ? null : {'aci': 'me', 'name': 'You', 'mode': 'ghost', 'lat': null, 'lon': null, 'status': {'icon': 'ghost', 'line': 'On the map'}},
+          'pin': (p['share'] as Map?)?['mode'] == 'off' ? null : {'aci': 'me', 'name': 'You', 'mode': 'ghost', 'lat': null, 'lon': null, 'status': {'icon': 'ghost', 'line': 'On the map', 'full': forLong('On the map')}},
           'story': {'items': <Json>[]},
         };
     Future<void> chooser(WidgetTester tester, Json share) async {
@@ -723,15 +729,19 @@ void main() {
   testWidgets('a status says how long, and the ring only shows with a story', (tester) async {
     await show(
         tester,
-        const Column(children: [
-          StatusLine({'icon': 'home', 'line': 'At home', 'lasting': 'for 2 h', 'aside': 'The kettle has been on'}, aside: true),
-          StatusLine(null),
-          StoryRing(key: ValueKey('none'), story: {'count': 0, 'unseen': 0}, size: 40, child: SizedBox()),
-          StoryRing(key: ValueKey('some'), story: {'count': 4, 'unseen': 2}, size: 40, child: SizedBox()),
-          LookingLine(line: 'Ada is looking'),
+        Column(children: [
+          StatusLine({'icon': 'home', 'line': 'At home', 'full': forLong('At home', ' for 2 h'), 'aside': 'The kettle has been on'}, aside: true),
+          // A language that says how long first.
+          StatusLine({'icon': 'work', 'line': 'Am Platz', 'full': forLong('Am Platz', ' für 3 h').reversed.toList()}),
+          StatusLine({'icon': 'on_my_way', 'line': 'En route', 'full': forLong('En route', ' · encore environ 45 min de trajet')}),
+          const StatusLine(null),
+          const StoryRing(key: ValueKey('none'), story: {'count': 0, 'unseen': 0}, size: 40, child: SizedBox()),
+          const StoryRing(key: ValueKey('some'), story: {'count': 4, 'unseen': 2}, size: 40, child: SizedBox()),
+          const LookingLine(line: 'Ada is looking'),
         ]));
     await tester.pumpAndSettle();
     expect(find.textContaining('At home for\u00a02\u00a0h', findRichText: true), findsOneWidget);
+    expect(find.textContaining('En route · encore environ 45\u00a0min de trajet', findRichText: true), findsOneWidget);
     expect(find.text('The kettle has been on'), findsOneWidget);
     Finder painted(String k) => find.descendant(of: find.byKey(ValueKey(k)), matching: find.byType(CustomPaint));
     expect(painted('none'), findsNothing);

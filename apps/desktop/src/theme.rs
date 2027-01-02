@@ -7,6 +7,8 @@
 //! blurple, yellow for what wants your eye. The Flutter app has the same
 //! tokens with the same values (`mobile/app/lib/theme.dart`); a test below
 //! keeps the two in step.
+//!
+//! Not translated: themes by what settings keep, and fonts' names.
 
 use gpui_kit::{px, rgb, rgba, Hsla, Rgba, Styled};
 use guild_core::chat_style::ink::{readable, Ground, Look};
@@ -685,6 +687,13 @@ pub fn role_color(c: Option<u32>) -> Hsla {
         Some(c) if c != 0 => rgb(ON_PAPER.get().map_or(c, |on| readable(c, on.ground))).into(),
         _ => text_strong().into(),
     }
+}
+
+/// A service's own colour (Discord's blurple), or the nearest to it its
+/// mark stands out in here; `high` is the system's increased contrast.
+pub fn brand(c: u32, high: bool) -> Rgba {
+    use guild_core::chat_style::ink::{mark_ink, plain_ground};
+    rgb(mark_ink(c, ON_PAPER.get().map_or_else(|| plain_ground(&for_looks(high)), |on| on.ground)))
 }
 
 // Nested's frames. Each pane is a rounded frame inset from the window, and

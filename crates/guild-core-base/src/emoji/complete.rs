@@ -45,7 +45,7 @@ pub fn query_at_utf16(text: &str, cursor: usize, picked: &[(usize, usize)]) -> O
 
 /// The list's heading.
 pub fn header(query: &str) -> String {
-    format!("EMOJI MATCHING :{}", query.to_uppercase())
+    crate::tr!("EMOJI MATCHING :{name}", in "a heading: the emoji whose name begins as what's typed: :FI", name = query.to_uppercase())
 }
 
 /// What `query` offers: the server's own that match, then the standard

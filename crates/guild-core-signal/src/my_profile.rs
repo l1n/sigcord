@@ -10,6 +10,7 @@
 //! applied first, so a phone photo stays the right way up.
 
 use crate::backend::{AvatarUpdate, ProfileUpdate};
+use crate::{lang, tr, tr_n};
 use image::{DynamicImage, ImageDecoder as _, ImageFormat};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
@@ -104,29 +105,57 @@ pub struct MyProfileView {
     pub has_avatar: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// A box of the form with text in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    FirstName,
+    LastName,
+    About,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfileError {
-    #[error("Enter a first name: Signal needs one.")]
     NameMissing,
-    #[error("{field} is too long: Signal allows {max} characters.")]
-    TooLong { field: &'static str, max: usize },
-    #[error("{field} can't have line breaks or control characters.")]
-    Control { field: &'static str },
-    #[error("About's emoji must be a single emoji.")]
+    TooLong { field: Field, max: usize },
+    Control { field: Field },
     NotEmoji,
     /// A backend was handed text that [`check`] would have trimmed.
-    #[error("Names and About can't start or end with spaces.")]
     Untrimmed,
-    #[error("That picture isn't a JPEG, PNG, WebP or GIF.")]
     PhotoFormat,
-    #[error("That picture is too big: pick one under 40 MB.")]
     PhotoTooBig,
-    #[error("Couldn't read that picture: {0}")]
     PhotoUnreadable(String),
     /// A backend was handed a photo that didn't come from [`prepare_photo`].
-    #[error("The photo isn't ready to upload (a square JPEG of at most 640 px, without metadata).")]
     PhotoNotPrepared,
 }
+
+/// For the person whose profile it is, in their language.
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            ProfileError::NameMissing => tr!("Enter a first name: Signal needs one."),
+            ProfileError::TooLong { field, max } => {
+                return f.write_str(&match field {
+                    Field::FirstName => tr_n!(max = *max, "First name is too long: Signal allows {max} characters."),
+                    Field::LastName => tr_n!(max = *max, "Last name is too long: Signal allows {max} characters."),
+                    Field::About => tr_n!(max = *max, "About is too long: Signal allows {max} characters.", in "the line about yourself in your profile"),
+                })
+            }
+            ProfileError::Control { field: Field::FirstName } => tr!("First name can't have line breaks or control characters."),
+            ProfileError::Control { field: Field::LastName } => tr!("Last name can't have line breaks or control characters."),
+            ProfileError::Control { field: Field::About } => tr!("About can't have line breaks or control characters.", in "the line about yourself in your profile"),
+            ProfileError::NotEmoji => tr!("About's emoji must be a single emoji.", in "the line about yourself in your profile"),
+            ProfileError::PhotoFormat => tr!("That picture isn't a JPEG, PNG, WebP or GIF."),
+            ProfileError::PhotoTooBig => tr!("That picture is too big: pick one under 40 MB."),
+            ProfileError::PhotoUnreadable(why) => return f.write_str(&lang::because(tr!("Couldn't read that picture"), why)),
+            // Not translated: an app handed on what it hadn't checked.
+            ProfileError::Untrimmed => "Names and About can't start or end with spaces.",
+            // Not translated: the same.
+            ProfileError::PhotoNotPrepared => "The photo isn't ready to upload (a square JPEG of at most 640 px, without metadata).",
+        })
+    }
+}
+
+impl std::error::Error for ProfileError {}
 
 /// Characters as Signal counts them for its limits (as people see them: a
 /// flag or a family emoji is one), after trimming.
@@ -134,7 +163,7 @@ pub fn length(s: &str) -> usize {
     s.trim().graphemes(true).count()
 }
 
-fn text(field: &'static str, s: &str, max_chars: usize, max_bytes: usize) -> Result<String, ProfileError> {
+fn text(field: Field, s: &str, max_chars: usize, max_bytes: usize) -> Result<String, ProfileError> {
     let s = s.trim();
     if s.chars().any(char::is_control) {
         return Err(ProfileError::Control { field });
@@ -151,12 +180,12 @@ fn some(s: String) -> Option<String> {
 
 /// The text fields, checked and trimmed: (given, family, about, emoji).
 fn check_text(given: &str, family: &str, about: &str, emoji: &str) -> Result<(String, Option<String>, Option<String>, Option<String>), ProfileError> {
-    let given = text("First name", given, NAME_MAX_CHARS, NAME_MAX_BYTES)?;
+    let given = text(Field::FirstName, given, NAME_MAX_CHARS, NAME_MAX_BYTES)?;
     if given.is_empty() {
         return Err(ProfileError::NameMissing);
     }
-    let family = text("Last name", family, NAME_MAX_CHARS, NAME_MAX_BYTES)?;
-    let about = text("About", about, ABOUT_MAX_CHARS, ABOUT_MAX_BYTES)?;
+    let family = text(Field::LastName, family, NAME_MAX_CHARS, NAME_MAX_BYTES)?;
+    let about = text(Field::About, about, ABOUT_MAX_CHARS, ABOUT_MAX_BYTES)?;
     let emoji = emoji.trim();
     if !emoji.is_empty() && (emoji.len() > EMOJI_MAX_BYTES || emoji.graphemes(true).count() != 1 || !crate::emoji::is_signal_reaction_emoji(emoji)) {
         return Err(ProfileError::NotEmoji);
@@ -234,7 +263,7 @@ pub(crate) fn decode_with(bytes: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>
     let mut img = DynamicImage::from_decoder(decoder).map_err(unreadable)?;
     img.apply_orientation(orientation);
     if img.width() == 0 || img.height() == 0 {
-        return Err(ProfileError::PhotoUnreadable("it has no pixels".into()));
+        return Err(ProfileError::PhotoUnreadable(tr!("it has no pixels", in "why a picture couldn't be read").into()));
     }
     Ok((img, icc))
 }
@@ -404,17 +433,17 @@ mod tests {
         assert_eq!(u.joined_name(), "Ada Lovelace");
         // 26 characters, counted as people see them (a flag is one).
         assert!(check(&edit(&"a".repeat(26))).is_ok());
-        assert_eq!(check(&edit(&"a".repeat(27))), Err(ProfileError::TooLong { field: "First name", max: 26 }));
+        assert_eq!(check(&edit(&"a".repeat(27))), Err(ProfileError::TooLong { field: Field::FirstName, max: 26 }));
         assert!(check(&edit(&"🇳🇴".repeat(13))).is_ok(), "13 flags are 13 characters and 104 bytes");
         assert_eq!((length(" 🇳🇴🇳🇴 "), length("👩‍👩‍👧‍👦"), length("Ada")), (2, 1, 3));
         // ... and 128 bytes, whichever comes first.
-        assert_eq!(check(&edit(&"👩‍👩‍👧‍👦".repeat(6))), Err(ProfileError::TooLong { field: "First name", max: 26 }), "6 families are 150 bytes");
+        assert_eq!(check(&edit(&"👩‍👩‍👧‍👦".repeat(6))), Err(ProfileError::TooLong { field: Field::FirstName, max: 26 }), "6 families are 150 bytes");
         let long_family = ProfileEdit { given_name: "Ada".into(), family_name: "b".repeat(27), ..Default::default() };
-        assert_eq!(check(&long_family), Err(ProfileError::TooLong { field: "Last name", max: 26 }));
+        assert_eq!(check(&long_family), Err(ProfileError::TooLong { field: Field::LastName, max: 26 }));
         // The name's two parts are joined by a NUL in the profile: no
         // control characters, so a part can't fake one.
-        assert_eq!(check(&edit("Ada\0Mallory")), Err(ProfileError::Control { field: "First name" }));
-        assert_eq!(check(&edit("Ada\nLovelace")), Err(ProfileError::Control { field: "First name" }));
+        assert_eq!(check(&edit("Ada\0Mallory")), Err(ProfileError::Control { field: Field::FirstName }));
+        assert_eq!(check(&edit("Ada\nLovelace")), Err(ProfileError::Control { field: Field::FirstName }));
     }
 
     #[test]
@@ -423,10 +452,10 @@ mod tests {
         let u = with(" engines ", "⚙️").unwrap();
         assert_eq!((u.about.as_deref(), u.about_emoji.as_deref()), (Some("engines"), Some("⚙️")));
         assert!(with(&"x".repeat(140), "").is_ok());
-        assert_eq!(with(&"x".repeat(141), ""), Err(ProfileError::TooLong { field: "About", max: 140 }));
+        assert_eq!(with(&"x".repeat(141), ""), Err(ProfileError::TooLong { field: Field::About, max: 140 }));
         assert_eq!(with(&"é".repeat(140), "").map(|_| ()), Ok(()), "140 characters, 280 bytes");
-        assert_eq!(with(&"👍🏽".repeat(70), ""), Err(ProfileError::TooLong { field: "About", max: 140 }), "70 characters but 560 bytes");
-        assert_eq!(with("line\nbreak", ""), Err(ProfileError::Control { field: "About" }));
+        assert_eq!(with(&"👍🏽".repeat(70), ""), Err(ProfileError::TooLong { field: Field::About, max: 140 }), "70 characters but 560 bytes");
+        assert_eq!(with("line\nbreak", ""), Err(ProfileError::Control { field: Field::About }));
         assert!(with("", "👍🏽").is_ok());
         for bad in ["a", "🦉🦉", ":owl:", "🦉 x"] {
             assert_eq!(with("", bad), Err(ProfileError::NotEmoji), "{bad}");

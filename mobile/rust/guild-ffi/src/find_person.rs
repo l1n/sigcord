@@ -7,6 +7,7 @@
 //!   notice: why not, or null)
 //! ```
 
+use crate::refusal::bad_request;
 use super::Session;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -27,7 +28,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if head.get("method")?.as_str()? != "find_person" {
         return None;
     }
-    let out = serde_json::from_value::<Req>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|Req::FindPerson { query }| {
+    let out = serde_json::from_value::<Req>(head).map_err(bad_request).and_then(|Req::FindPerson { query }| {
         let c = s.client()?;
         Ok(serde_json::to_value(s.rt.block_on(c.find_person(&query)))?)
     });

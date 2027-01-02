@@ -8,8 +8,11 @@
 //! ```text
 //! demo_slowmode {seconds} → {server, channel, group}   (once we're in Owl Watchers)
 //! ```
+//!
+//! Not translated: the demo's own.
 
 use crate::Session;
+use crate::refusal::panicked;
 use guild_core::client::ChannelEdit;
 use guild_core::ServerId;
 use serde_json::{json, Value};
@@ -24,7 +27,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
         return None;
     }
     let seconds = head["seconds"].as_u64().unwrap_or(30).min(6 * 3600) as u32;
-    let out = catch_unwind(AssertUnwindSafe(|| slowmode(s, seconds))).unwrap_or_else(|_| Err(anyhow::anyhow!("internal error (panic)")));
+    let out = catch_unwind(AssertUnwindSafe(|| slowmode(s, seconds))).unwrap_or_else(|_| Err(panicked()));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
         Err(e) => json!({"err": e.to_string()}).to_string(),

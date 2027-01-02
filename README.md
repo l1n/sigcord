@@ -100,7 +100,9 @@ working on the code.
 * sigcord is free software under the GNU Affero General Public License,
   version 3 only ([LICENSE](LICENSE)). `third_party/` holds Signal's
   RingRTC (AGPL-3.0) with our patch. Twemoji's graphics (CC-BY 4.0) are
-  fetched at build time, not kept here.
+  fetched at build time, not kept here. Discord's logo
+  (`assets/icons/discord.svg`, its trademark) is from
+  [Simple Icons](https://simpleicons.org) (CC0).
 
 ## Developing
 

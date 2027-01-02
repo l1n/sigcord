@@ -903,14 +903,18 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "bytes",
  "guild-core",
  "guild-core-signal",
  "hex",
+ "prost",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "uuid",
+ "verified-garbage",
 ]
 
 [[package]]

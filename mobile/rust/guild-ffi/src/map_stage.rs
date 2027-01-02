@@ -10,6 +10,7 @@
 //!   the caller's to keep, not to read)
 //! map_words                          → the map's words (map_stage::look::Words)
 //! map_together {names}               → "Ada, Grace and 3 more"
+//! map_spot {names, friends: [[name, line]]} → "Ada and Bo. Ada, at home.": a pin, said aloud
 //! map_message_words {name}           → {hint, sent} (the box on a friend's card)
 //! ```
 
@@ -24,10 +25,11 @@ enum Req {
     MapFrame { stage: Stage, #[serde(default)] acts: Vec<Act>, pins: Vec<Pin>, view: View },
     MapWords,
     MapTogether { names: Vec<String> },
+    MapSpot { names: Vec<String>, friends: Vec<(String, String)> },
     MapMessageWords { name: String },
 }
 
-pub(crate) const METHODS: [&str; 5] = ["map_opening", "map_frame", "map_words", "map_together", "map_message_words"];
+pub(crate) const METHODS: [&str; 6] = ["map_opening", "map_frame", "map_words", "map_together", "map_spot", "map_message_words"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
@@ -38,6 +40,10 @@ pub(crate) fn route(request: &str) -> Option<String> {
         }
         Req::MapWords => json!(look::WORDS),
         Req::MapTogether { names } => json!(look::together(&names.iter().map(String::as_str).collect::<Vec<_>>())),
+        Req::MapSpot { names, friends } => {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            json!(look::spot(&names, &friends.iter().map(|(n, l)| (n.as_str(), l.as_str())).collect::<Vec<_>>()))
+        }
         Req::MapMessageWords { name } => json!({"hint": look::message_hint(&name), "sent": look::messaged(&name)}),
     })
 }

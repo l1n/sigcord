@@ -44,10 +44,9 @@ pub fn present_label(from_newest: f32, view: f32, unseen: usize) -> Option<Strin
         return None;
     }
     match unseen {
-        0 if from_newest > view => Some("You're viewing older messages".into()),
+        0 if from_newest > view => Some(crate::tr!("You're viewing older messages").into()),
         0 => None,
-        1 => Some("1 new message".into()),
-        n => Some(format!("{n} new messages")),
+        n => Some(crate::tr_n!(n, "1 new message", "{n} new messages")),
     }
 }
 

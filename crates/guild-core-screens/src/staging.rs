@@ -10,6 +10,7 @@
 //! reply on that one ([`crate::client::Client::start_attachments`]).
 
 use crate::paste::Composer;
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 pub use crate::files::MAX_FILE_BYTES;
@@ -92,15 +93,14 @@ pub fn stage(waiting: &[File], adding: &[File]) -> Staged {
     let mut words = vec![];
     match too_big.as_slice() {
         [] => {}
-        [one] => words.push(format!("{one} is over Signal's 100 MB limit for a file.")),
-        many => words.push(format!("{} files are over Signal's 100 MB limit for a file.", many.len())),
+        [one] => words.push(tr!("{name} is over Signal's 100 MB limit for a file.", name = one)),
+        many => words.push(tr_n!(n = many.len(), "1 file is over Signal's 100 MB limit for a file.", "{n} files are over Signal's 100 MB limit for a file.")),
     }
     match over {
         0 => {}
-        1 => words.push(format!("Up to {MAX_WAITING} files can wait to send: 1 more wasn't added.")),
-        n => words.push(format!("Up to {MAX_WAITING} files can wait to send: {n} more weren't added.")),
+        n => words.push(tr_n!(n, "Up to {most} files can wait to send: 1 more wasn't added.", "Up to {most} files can wait to send: {n} more weren't added.", most = MAX_WAITING)),
     }
-    Staged { notice: (!words.is_empty()).then(|| words.join(" ")), room: MAX_WAITING - seen.len(), take }
+    Staged { notice: (!words.is_empty()).then(|| lang::sentences(words)), room: MAX_WAITING - seen.len(), take }
 }
 
 /// Whether what waits may go view-once (Signal's ①): one photo or video
@@ -120,8 +120,9 @@ pub fn view_once_ok(waiting: &[File], at: Composer) -> bool {
 pub fn unread_notice(failed: usize) -> Option<String> {
     match failed {
         0 => None,
-        1 => Some("One file couldn't be read (files over 100 MB can't be sent).".into()),
-        n => Some(format!("{n} files couldn't be read or were past the first {MAX_WAITING}.")),
+        1 => Some(tr!("One file couldn't be read (files over 100 MB can't be sent).").into()),
+        // For translators: {most} is how many go at once: the files after the first 10 didn't come along.
+        n => Some(tr_n!(n, "{n} files couldn't be read or were past the first {most}.", most = MAX_WAITING)),
     }
 }
 

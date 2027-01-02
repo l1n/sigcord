@@ -4,6 +4,8 @@
 //! it (`engine/data_settings.rs`).
 
 use crate::admin_view::Confirm;
+use crate::lang::Word;
+use crate::{lang, tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 const DAY: u64 = 86_400_000;
@@ -24,10 +26,10 @@ impl Keep {
 
     pub fn label(self) -> &'static str {
         match self {
-            Keep::Forever => "Forever",
-            Keep::Year => "1 year",
-            Keep::SixMonths => "6 months",
-            Keep::Month => "30 days",
+            Keep::Forever => tr!("Forever", in "for how long messages are kept"),
+            Keep::Year => tr!("1 year", in "for how long messages are kept"),
+            Keep::SixMonths => tr!("6 months", in "for how long messages are kept"),
+            Keep::Month => tr!("30 days", in "for how long messages are kept"),
         }
     }
 
@@ -46,14 +48,9 @@ impl Keep {
 pub const LENGTHS: [Option<u32>; 5] = [None, Some(5000), Some(1000), Some(500), Some(100)];
 
 pub fn length_label(n: Option<u32>) -> String {
-    n.map_or_else(|| "None".into(), |n| format!("{} messages", grouped(n)))
-}
-
-/// "5,000".
-fn grouped(n: u32) -> String {
     match n {
-        0..1000 => n.to_string(),
-        n => format!("{},{:03}", grouped(n / 1000), n % 1000),
+        None => tr!("None", in "the most messages kept in a chat: no limit").into(),
+        Some(n) => tr_n!(n = lang::Grouped(n.into()), "1 message", "{n} messages"),
     }
 }
 
@@ -77,12 +74,12 @@ impl Limits {
     }
 }
 
-pub const TITLE: &str = "Chat limits";
-pub const KEEP: &str = "Keep messages";
-pub const KEEP_NOTE: &str = "Messages older than the selected time will be permanently deleted from this device, with their files.";
-pub const LENGTH: &str = "Chat length limit";
-pub const LENGTH_NOTE: &str = "Messages exceeding the selected length will be permanently deleted from this device, with their files.";
-const HERE: &str = "This device only: your other devices and everyone else in the chats keep theirs. It can't be undone.";
+pub const TITLE: Word = word!("Chat limits", in "a heading: how long messages stay, and how many of them");
+pub const KEEP: Word = word!("Keep messages", in "a setting: for how long");
+pub const KEEP_NOTE: Word = word!("Messages older than the selected time will be permanently deleted from this device, with their files.");
+pub const LENGTH: Word = word!("Chat length limit", in "a setting: how many messages a chat has at most");
+pub const LENGTH_NOTE: Word = word!("Messages exceeding the selected length will be permanently deleted from this device, with their files.");
+const HERE: Word = word!("This device only: your other devices and everyone else in the chats keep theirs. It can't be undone.");
 
 /// The question before `next` takes `now`'s place, if it deletes more.
 pub fn confirm(now: &Limits, next: &Limits) -> Option<Confirm> {
@@ -91,12 +88,22 @@ pub fn confirm(now: &Limits, next: &Limits) -> Option<Confirm> {
     }
     let mut what = vec![];
     if next.keep > now.keep {
-        what.push(format!("All messages and their files older than {} will be deleted, in every chat, from now on.", next.keep.label()));
+        what.push(match next.keep {
+            // Never more than what there was, so not asked.
+            Keep::Forever => String::new(),
+            Keep::Year => tr!("All messages and their files older than 1 year will be deleted, in every chat, from now on.").into(),
+            Keep::SixMonths => tr!("All messages and their files older than 6 months will be deleted, in every chat, from now on.").into(),
+            Keep::Month => tr!("All messages and their files older than 30 days will be deleted, in every chat, from now on.").into(),
+        });
     }
     if let Some(n) = next.length.filter(|n| now.length.is_none_or(|had| *n < had)) {
-        what.push(format!("Every chat will be cut to its {} most recent messages, from now on. The files of the rest go too.", grouped(n)));
+        what.push(tr_n!(
+            n = lang::Grouped(n.into()),
+            "Every chat will be cut to its most recent message, from now on. The files of the rest go too.",
+            "Every chat will be cut to its {n} most recent messages, from now on. The files of the rest go too."
+        ));
     }
-    Some(Confirm { title: "Delete older messages?".into(), body: format!("{} {HERE}", what.join(" ")), action: "Delete".into(), danger: true, reason: None })
+    Some(Confirm { title: tr!("Delete older messages?").into(), body: lang::sentences(what.into_iter().chain([HERE.text().into()])), action: tr!("Delete", in "a button: deletes the older messages").into(), danger: true, reason: None })
 }
 
 #[cfg(test)]

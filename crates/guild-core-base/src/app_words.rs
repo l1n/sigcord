@@ -7,34 +7,34 @@
 //! sentence case on the phone. Discord's words and casing.
 
 use crate::lang::Word;
-use crate::word;
+use crate::{tr, word};
 use serde::Serialize;
 
 /// A chat's, channel's or server's menu item, and the unread bar's.
 pub const MARK_READ: Word = word!("Mark As Read");
 
 /// A message's, chat's or channel's menu item.
-pub const MARK_UNREAD: &str = "Mark Unread";
+pub const MARK_UNREAD: Word = word!("Mark Unread");
 
 /// The bar over a chat scrolled up from its newest (Discord's casing).
-pub const JUMP_TO_PRESENT: &str = "Jump To Present";
+pub const JUMP_TO_PRESENT: Word = word!("Jump To Present", in "a button: to a chat's newest message");
 
 /// Discord's: makes someone's phone buzz, on the friend map and a person's menu.
-pub const BUZZ: &str = "Buzz";
+pub const BUZZ: Word = word!("Buzz", in "a button: makes a friend's phone buzz");
 
 /// A chat header's pins button and the list it opens.
-pub const PINNED_MESSAGES: &str = "Pinned Messages";
+pub const PINNED_MESSAGES: Word = word!("Pinned Messages");
 
 /// A chat header's button back to the channels (Home's: the chats), where a
 /// computer's window has room for only one of the two.
-pub const TO_CHANNELS: &str = "Back to the channels";
+pub const TO_CHANNELS: Word = word!("Back to the channels");
 
 /// The server menus' rows (the header's and the rail's), and the pages
 /// they open.
-pub const SERVER_SETTINGS: &str = "Server Settings";
-pub const INVITE_PEOPLE: &str = "Invite People";
-pub const COPY_INVITE_LINK: &str = "Copy Invite Link";
-pub const LEAVE_SERVER: &str = "Leave Server";
+pub const SERVER_SETTINGS: Word = word!("Server Settings");
+pub const INVITE_PEOPLE: Word = word!("Invite People", in "to a server: a menu's row, and the page it opens");
+pub const COPY_INVITE_LINK: Word = word!("Copy Invite Link");
+pub const LEAVE_SERVER: Word = word!("Leave Server", in "a menu's row, and the button that does it");
 
 /// The composer's placeholder in a chat of `kind` (a channel view's, or
 /// "thread" for a thread's panel) named `name`, as Discord's: "Message
@@ -44,8 +44,8 @@ pub const LEAVE_SERVER: &str = "Leave Server";
 /// someone's: no "@".
 pub fn placeholder(kind: &str, name: &str, note_to_self: bool) -> String {
     match kind {
-        "dm" if !note_to_self => format!("Message @{name}"),
-        _ => format!("Message {}", crate::place::chat_name(kind, name)),
+        "dm" if !note_to_self => tr!("Message @{name}", in "what the box to write in says while it's empty"),
+        _ => tr!("Message {chat}", in "what the box to write in says while it's empty: Message #general, Message Family", chat = crate::place::chat_name(kind, name)),
     }
 }
 
@@ -65,13 +65,13 @@ pub struct Words {
 pub fn words() -> Words {
     Words {
         mark_read: MARK_READ.text(),
-        mark_unread: MARK_UNREAD,
-        jump_to_present: JUMP_TO_PRESENT,
-        pinned_messages: PINNED_MESSAGES,
-        server_settings: SERVER_SETTINGS,
-        invite_people: INVITE_PEOPLE,
-        copy_invite_link: COPY_INVITE_LINK,
-        leave_server: LEAVE_SERVER,
+        mark_unread: MARK_UNREAD.text(),
+        jump_to_present: JUMP_TO_PRESENT.text(),
+        pinned_messages: PINNED_MESSAGES.text(),
+        server_settings: SERVER_SETTINGS.text(),
+        invite_people: INVITE_PEOPLE.text(),
+        copy_invite_link: COPY_INVITE_LINK.text(),
+        leave_server: LEAVE_SERVER.text(),
     }
 }
 

@@ -259,8 +259,8 @@ impl GuildApp {
                     .items_center()
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("messages-square", px(32.)).text_color(t::faint())))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(thread_words::EMPTY_TITLE))
-                    .child(div().text_center().text_sm().text_color(t::muted()).words(thread_words::EMPTY_BODY)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(thread_words::EMPTY_TITLE.text()))
+                    .child(div().text_center().text_sm().text_color(t::muted()).words(thread_words::EMPTY_BODY.text())),
             );
         }
         // Core's parts, active then archived (the phone's too).
@@ -303,7 +303,7 @@ impl GuildApp {
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&tv.name, px(16.))))
                             .child(div().text_xs().text_color(t::muted()).child(tw::line(&line, px(14.)))),
                     )
-                    .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(guild_core::forum_words::ARCHIVED)))
+                    .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(guild_core::forum_words::ARCHIVED.text())))
                     .says(guild_core::spoken::line([tv.name.clone(), line.clone()]))
                     .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
                     .on_mouse_down(MouseButton::Right, {
@@ -332,7 +332,7 @@ impl GuildApp {
                     this.closing_press = Some(ev.position);
                     cx.notify();
                 }))
-                .aria_label(thread_words::THREADS)
+                .aria_label(thread_words::THREADS.text())
                 .child(
                     div()
                         .h(px(48.))
@@ -343,7 +343,7 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("messages-square", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(thread_words::THREADS)),
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(thread_words::THREADS.text())),
                 )
                 .child(list)
                 .into_any_element(),
@@ -417,7 +417,7 @@ impl GuildApp {
             div()
                 .flex()
                 .gap_1()
-                .child(Self::icon_btn("thread-rename", "pencil", thread_words::RENAME, false).on_click(cx.listener(move |_, _, w, cx| {
+                .child(Self::icon_btn("thread-rename", "pencil", thread_words::RENAME.text(), false).on_click(cx.listener(move |_, _, w, cx| {
                     let (app, sid, id) = (cx.entity(), s1.clone(), i1.clone());
                     prompt_name(w, cx, guild_core::thread_words::rename_form(&n1), move |name, _, cx| {
                         let (sid, id) = (sid.clone(), id.clone());
@@ -425,12 +425,12 @@ impl GuildApp {
                     });
                 })))
                 .child(
-                    Self::icon_btn("thread-archive", if archived { "archive-restore" } else { "archive" }, if archived { thread_words::UNARCHIVE } else { thread_words::ARCHIVE }, false).on_click(cx.listener(move |this, _, _, cx| {
+                    Self::icon_btn("thread-archive", if archived { "archive-restore" } else { "archive" }, if archived { thread_words::UNARCHIVE.text() } else { thread_words::ARCHIVE.text() }, false).on_click(cx.listener(move |this, _, _, cx| {
                         let (sid, id) = (s2.clone(), i2.clone());
                         this.run(cx, move |c| async move { c.edit_thread(&sid, &id, None, Some(!archived)).await });
                     })),
                 )
-                .child(Self::icon_btn("thread-delete", "trash", thread_words::DELETE, true).on_click(cx.listener(move |_, _, w, cx| {
+                .child(Self::icon_btn("thread-delete", "trash", thread_words::DELETE.text(), true).on_click(cx.listener(move |_, _, w, cx| {
                     let (app, sid, id) = (cx.entity(), s3.clone(), i3.clone());
                     // Core's question, the phone's too.
                     forms::confirm_asked(w, cx, guild_core::asks::delete_thread_confirm(&n3), None, move |_, cx| {
@@ -489,8 +489,8 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(tw::icon("tag", px(12.)).text_color(t::link()))
-                            .child(if view.tags.is_empty() { thread_words::ADD_TAGS } else { thread_words::EDIT_TAGS })
-                            .says(if view.tags.is_empty() { thread_words::ADD_TAGS } else { thread_words::EDIT_TAGS })
+                            .child(if view.tags.is_empty() { thread_words::ADD_TAGS.text() } else { thread_words::EDIT_TAGS.text() })
+                            .says(if view.tags.is_empty() { thread_words::ADD_TAGS.text() } else { thread_words::EDIT_TAGS.text() })
                             .on_click(cx.listener(move |this, _, w, cx| this.open_post_tags(id.clone(), current.clone(), w, cx))),
                     )
                 })
@@ -561,7 +561,8 @@ impl GuildApp {
             div()
                 .flex()
                 .flex_col()
-                .when_some(reply, |d, (_, who)| {
+                .when_some(reply, |d, (to, who)| {
+                    let tag = self.thread.as_ref().and_then(|t| name_tag::of_target(&t.messages, &to));
                     d.child(
                         div()
                             .flex()
@@ -573,8 +574,8 @@ impl GuildApp {
                             .bg(t::sidebar())
                             .text_xs()
                             .text_color(t::muted())
-                            .words(format!("Replying to {who}"))
-                            .child(div().id("thread-cancel-reply").px_1().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(t::hover_strong())).child(tw::icon("x", px(14.)).text_color(t::muted())).says(guild_core::spoken::words().cancel_reply).on_click(cx.listener(|this, _, _, cx| {
+                            .child(div().min_w(px(0.)).flex().items_center().gap_1().children(name_tag::of_replied(tag)).child(div().min_w(px(0.)).words(format!("Replying to {who}"))))
+                            .child(div().id("thread-cancel-reply").px_1().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(t::hover_strong())).child(tw::icon("x", px(14.)).text_color(t::muted())).says(guild_core::spoken::words().cancel_reply.text()).on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(t) = this.thread.as_mut() {
                                     t.reply = None;
                                 }

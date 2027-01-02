@@ -15,8 +15,8 @@ own, never a person's.
   itself in the manifest's `bridges` (`id`, `name`, `host`, `created_by`;
   at most 10, added by someone with manage_webhooks, with themselves as
   `created_by` and a member as `host`). Its posts headed `🪝 Name` show as
-  Name with an APP tag, in any channel. A header from anyone else is just
-  text. Official Signal users see the header line.
+  Name with Discord's mark (below), in any channel. A header from anyone
+  else is just text. Official Signal users see the header line.
 * **Layout:** Discord categories and text, announcement and forum channels
   become ours (`bridge_layout`, one manifest edit). The server's own first
   category and channel are taken over by the first ones mirrored, so it
@@ -32,7 +32,10 @@ own, never a person's.
   in, so a guild's admins alone mustn't be able to send it into someone
   else's server: the sidecar answers with a code, and goes ahead only once
   someone with Manage server there sends the bridge account that code 1:1.
-  Codes live in memory for 30 minutes; the agreement is kept. Discord
+  Codes live in memory for 30 minutes; the agreement is kept. Only the
+  bridge has signal-cli's 1:1 messages (`SignalCliOptions::direct`), and
+  they stop at it (tap.rs): what people write to the account is looked
+  through for a code and kept nowhere. Discord
   channels go to the server's own of the same name (any case) or the one
   named for them, and a missing one is made, in the category of the same
   name. The server stays its admins': the bridge never renames it, never
@@ -72,8 +75,8 @@ own, never a person's.
   header). It's an attachment pointer, so the apps fetch it through
   `Client::attachment` and it's cached with other media; nothing ever
   goes to Discord's CDN. Our apps draw it beside the post, in search
-  results, the mentions inbox and pins (with the author's name and the
-  APP tag, never the host's), on notifications, and on the author's card
+  results, the mentions inbox and pins (with the author's name and its
+  mark, never the host's), on notifications, and on the author's card
   (desktop and mobile: a tap on the picture or name), which says what
   they were bridged from (`MessageView::bridged_from`) and by whose
   account, and opens the host's own profile. The initial stands in when
@@ -85,13 +88,18 @@ own, never a person's.
   "@Dee …" (`QuoteView` takes the name from the header and drops it),
   and "Replying to Dee". Only a bridge or the channel's webhook host gets
   a name from a quoted header, as with posts.
-* **Copied history** (`Client::bridge_import`): Fletcher sends a channel's
-  past oldest first, in batches. Each message is stored as the bridge
-  account's own old post, at its original time, headed with its author,
-  and is never sent through Signal: no flood, no notifications. Members get
-  it the way new members get history, marked imported, in place. Official
-  Signal apps never see it. Files in it are links, since signal-cli's
-  attachment ids can't be shared.
+The sidecar can't delete members' messages yet (signal-cli has no admin
+delete), so a member's message deleted on Discord stays on sigcord.
+
+### Copied history
+
+(`Client::bridge_import`; guild-admind `bridge/files.rs`; guild-signalcli
+`uploads/`.) Fletcher sends a channel's past oldest first, in batches. Each
+message is stored as the bridge account's own old post, at its original
+time, headed with its author, and is never sent through Signal: no flood, no
+notifications. Members get it the way new members get history, marked
+imported, in place. Official Signal apps never see it.
+
 * **No gaps:** an oldest-first copy would hand a member who asks midway the
   newest 200 copied so far. What's copied after that would fall between
   those and the live messages, where no request for older pages reaches.
@@ -108,8 +116,164 @@ own, never a person's.
   it already has. A batch is saved to disk before it's recorded as placed,
   so a crash in between means a resend that's skipped.
 
-The sidecar can't delete members' messages yet (signal-cli has no admin
-delete), so a member's message deleted on Discord stays on sigcord.
+* **Its photos and files are Signal attachments**, as a live post's are.
+  signal-cli uploads only what it sends, so the sidecar uploads these
+  itself: encrypted as Signal's apps do it (padding, AES-256-CBC,
+  HMAC-SHA256), with the login in signal-cli's own account file, and named
+  by the same pointer guild-presage makes, byte for byte, as its tests
+  check. The server has one file at a time and keeps none: Fletcher fetches
+  it from Discord into the outbox and gives it over (`file`), it's cleaned
+  as a live post's is (`Client::bridge_file`: place, camera and dates out),
+  uploaded, and deleted, and only then comes the next. The batch's messages
+  follow (`history`) and take their files by Discord's ids. A file that
+  Discord or Signal won't give or take after some tries, or that's too big,
+  is a link to its message, and the copy goes on. An older Fletcher or
+  sidecar makes links of them all: `ready` says whether files are taken.
+* **How fast.** Signal counts an account's uploads, live posts' among them:
+  some in hand, and one back every so often. Its source says 50 and one
+  every 1.2 s, and 1 GB and 1 MB back a second (Signal-Server at 6bfe101c,
+  `service/src/main/java/org/whispersystems/textsecuregcm/limits/RateLimiters.java`,
+  lines 22 and 23, asked by `controllers/AttachmentControllerV4.java`, lines
+  84 to 132), but its servers can be told otherwise: on 2027-01-01 it was
+  some 60 in hand and one every 7.5 s. So ours go one at a time, behind
+  everything else (No room on Signal's servers, below), at most 700 KB a
+  second, and one each 10 s to begin with. Each makes that a little
+  shorter, and when Signal says to wait, it's measured: from one refusal to
+  the next it gave back as many as went. After a refusal they rest until ten
+  are in hand again, as many as a Discord message has. In other trouble a
+  file is tried for some 20 minutes, and a broken upload goes on from where
+  it broke. So 15,000 messages take 10 minutes and their files come on top:
+  1,000 in some 2 hours, if few are over 5 MB.
+* **How big.** Signal takes 100 MiB, encrypted and padded (its
+  `global.attachments.maxBytes`; the apps' own default, as
+  Signal-Android's `RemoteConfig.kt` at c05596c6, lines 1053 to 1057), which is a
+  file of some 97 MB. Live posts' `file_limit` is the same now, and a
+  message with such a file has a quarter of an hour to go.
+* **How long they're there.** Signal deletes a file after some 45 days. For
+  each the sidecar keeps, beside the Discord message, its pointer and its
+  seal (`bridge.redb`, `files`): 20 bytes, the IV and the length, with which
+  the same file makes the same encrypted bytes. So one that's gone can be
+  fetched from Discord again and shown to be the same
+  (`Bridge::file_again`). Nothing asks for that yet. It rests on
+  `Client::bridge_file` making the same bytes every time, so a change to how
+  files are cleaned costs the files uploaded before it.
+* **Bridged first, copied later** (`--no-history`, then
+  `!sigcord-history --all`): someone may have written in an old thread
+  meanwhile, which then hangs off a `🧵 name` line, newer than what was said
+  in it. That line is placed under its first message's id but doesn't count
+  as that message (`Bridge::has_old`), so the copy still brings it; and a
+  thread shows what's in it from when it began, not from its root
+  (`Thread::since`). Apps from before that don't show the older part.
+* **Few control messages.** Every member's app gets each of those, and
+  official Signal apps too. Old threads are added to the server 50 at a time
+  (`State::unnamed` keeps those to come over a restart), and the last once
+  the channel is done. Authors' pictures are one message each, so Fletcher
+  sends them 5 s apart beside the copy, and only of those who are still in
+  the guild: 200 authors make at most 200, over 17 minutes. 1,000 messages
+  by 20 people with 60 old threads make 24: 3 for the threads, 20 pictures,
+  and the word that it's done (`bridge/tests/quiet.rs`). None goes in the
+  channel.
+* **Who hands it on.** A member's app asks in the control group, and the
+  server's owner answers at once: the bridge, in a server it made. Pointers
+  go on as they are, opened or not. What someone got as history isn't taken
+  from them as history by the next, so the bridge alone hands on the copy,
+  and while it's down newcomers wait for it. In a server it was let into, the
+  owner answers first, with what was said there since; the copy comes as
+  they scroll up to it.
+* **Not done yet: live posts' files for those who join later.** The bridge
+  answers them, and its own copy of a live post has no file (signal-cli
+  names none it sent), nor can anyone open the file ids it has for members'
+  posts. They get the words. It's to upload each such file once more and
+  keep that pointer and seal.
+
+`guild-admind --account … --upload-check FILE` puts a file of yours on
+Signal's servers with the account's login, fetches it back and says whether
+it's the same; no message is sent.
+
+### No room on Signal's servers
+
+(guild-signalcli `uploads/room.rs`, guild-admind `bridge/refused.rs` and
+`bridge/tell.rs`.) What signal-cli uploads comes out of the same allowance:
+live posts' files, answers to apps that ask for history, authors' pictures,
+and words over 2,000 bytes. When there's none left, its `send` fails with
+"Retry after 4 seconds", and the message would be lost, words and all. On
+2027-01-01 that was the answers to the first channel copied: the copy was
+done, and nobody saw it.
+
+* **It goes again.** signal-cli uploads everything before it sends anything
+  (`AttachmentHelper.uploadAttachments`), so after that error nothing has
+  arrived, and a second try can't make a second message. After any other, a
+  timeout say, it may have, and it isn't sent again. signal-cli asks for all
+  of a post's files at once and starts over when one is refused, so for
+  several we wait until there's room for all.
+* **In order.** Live posts, then history, then pictures, and old files when
+  nothing else waits; but one that has waited a minute goes before all but
+  live posts, for members may ask for history all day.
+* **A live post, for 45 s.** Then it goes as words with a link to it on
+  Discord; words too long for a message are cut, with the same link, and so
+  is an edit. Fletcher's requests go one at a time, so that a delete can't
+  overtake its post: one that waits holds up those behind it, of other
+  channels too, and Fletcher gives each 120 s. So live posts wait for 75 s in
+  all within any two minutes. Files going up don't count: Fletcher gives
+  their time on top, and a big one ahead costs nobody their wait.
+* **History, for just under ten minutes,** when the app may ask again. If it's
+  lost after all, in whatever trouble, the apps are told once more that
+  there's history (`HistoryReady`), which makes them ask: each channel every
+  ten minutes at most, and not while Signal has no room for over a minute.
+  `told` in the store says that a channel needs it no more; it's missing for
+  those copied before this, and so they're told again, once.
+* **A picture, for 100 s,** beside Fletcher's other requests. One that can't
+  go is asked for again with its author's next post.
+* **When it's stopped** nothing waits any longer: a live post goes as words,
+  what Fletcher asked for is answered (for 10 s at most), and an answer
+  that waited is given up, its file removed, and the apps told again after
+  the start. A crash leaves the file, which goes at the next start.
+
+### Discord's mark (`name_tag.rs`, `Bridge::channels`)
+
+Who a bridge brings is a person, not an app, so Discord's logo stands
+where a webhook's post has APP: after their name in the chat, search, the
+inbox, pins and their card, and where they're replied to. A bridged
+channel has it too, in grey, after its name in the list and over the
+chat. Core says which mark a name gets and its words (`MessageView::tag`,
+`QuoteView::tag`, `ChannelView::bridged`: "from Discord", "bridged with
+Discord" for a screen reader and the tooltip); the apps draw it. It's
+Discord's only for a bridge called "Discord", in any case: another
+service gets a link and its own name. It's in Discord's blurple, or the
+nearest to that it stands out in on the theme or the wallpaper, 3:1 as
+any mark (`ink::mark_ink`).
+Posts and threads of a bridged channel don't say it again. The logo is
+Simple Icons' (CC0), one colour and unaltered: `assets/icons/discord.svg`,
+and the same path in `name_tag.dart`.
+
+Which channels are bridged only the bridge knows, so it says so, in
+`channels` on its own entry of the manifest (`bridge/channels.rs`): after
+a guild is mirrored, attached or unbridged, and once as it starts, for
+those bridged before it said. That's one edit, or none when it's said
+already, and it never fails what Fletcher asked for.
+
+* **Empty isn't absent.** A bridge that carries nothing says `[]`. Left
+  out, the field means a bridge from before it said, which is guessed at
+  (below).
+* **Older apps** drop the field, so it sits outside a change's id, and a
+  snapshot's, as a moderator's reason does (Control group protocol): in it,
+  they'd refuse the bridge's edit and everything after it. So they take the
+  edit, show what they did before, and what they change themselves says
+  nothing of `bridges` and leaves the list alone. Since they can't see it,
+  nobody refuses a change over what it says, either; ids of channels that
+  are gone just match nothing. A snapshot's list is only as good as whoever
+  sent it, too: it decides a mark and nothing else. An older app that
+  changes `bridges` (a second bridge that adds itself, of a version from
+  before this) drops the list, and so does a whole snapshot that came from
+  one, or that an app kept from before it was updated: that app guesses
+  until the bridge next says something new.
+* **The guess:** while a bridge doesn't say, a channel counts as bridged
+  once we have a post it carried there. `BridgeState::carried` notes it as
+  posts arrive, are imported or are loaded, and keeps it over a restart,
+  so no chat is read for it: one that was bridged and quiet since before
+  the app was updated has no mark until it's opened. It can't tell a
+  channel that was unbridged, either. Once the bridge has a list, only
+  that counts.
 
 ## Custom emoji on a bridge (`bridge_emoji.rs`, guild-admind `bridge/emoji.rs` and `bridge/reactions.rs`)
 

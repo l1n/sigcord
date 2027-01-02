@@ -110,7 +110,7 @@ impl Mic for Recorder {
 
     fn start(&mut self, path: &Path) -> Result<(), StartError> {
         self.cancel();
-        let device = cpal::default_host().default_input_device().ok_or(StartError::Said(vn::NO_MIC))?;
+        let device = cpal::default_host().default_input_device().ok_or(StartError::Said(vn::NO_MIC.text()))?;
         let config = pick(&device).map_err(refused)?;
         let channels = usize::from(config.channels()).max(1);
         let enc = Encoder::new(config.sample_rate())?;
@@ -225,7 +225,7 @@ fn refused(e: cpal::Error) -> StartError {
         // WASAPI's E_ACCESSDENIED (0x80070005), which cpal passes on
         // unclassified: the privacy switch is off.
         _ if text.contains("0x80070005") || text.contains("-2147024891") => StartError::Denied,
-        cpal::ErrorKind::DeviceNotAvailable => StartError::Said(vn::NO_MIC),
+        cpal::ErrorKind::DeviceNotAvailable => StartError::Said(vn::NO_MIC.text()),
         cpal::ErrorKind::DeviceBusy => StartError::Said(vn::mic_busy(super::system())),
         _ => StartError::Failed(text),
     }
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(refused(cpal::ErrorKind::PermissionDenied.into()), StartError::Denied);
         assert_eq!(refused(e(cpal::ErrorKind::BackendError, "Access is denied. (0x80070005)")), StartError::Denied);
         assert_eq!(refused(e(cpal::ErrorKind::BackendError, "Access is denied. (os error -2147024891)")), StartError::Denied);
-        assert_eq!(refused(cpal::ErrorKind::DeviceNotAvailable.into()), StartError::Said(vn::NO_MIC));
+        assert_eq!(refused(cpal::ErrorKind::DeviceNotAvailable.into()), StartError::Said(vn::NO_MIC.text()));
         assert_eq!(refused(cpal::ErrorKind::DeviceBusy.into()), StartError::Said(vn::mic_busy(super::super::system())));
         assert_eq!(refused(e(cpal::ErrorKind::BackendError, "snd_pcm_open failed")), StartError::Failed("snd_pcm_open failed".into()));
         if cfg!(windows) {

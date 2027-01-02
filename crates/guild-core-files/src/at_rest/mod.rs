@@ -76,6 +76,20 @@ impl From<io::Error> for Trouble {
     }
 }
 
+/// Whether `why`, what the system or SQLite says of something that failed,
+/// is that the storage is full. With no room for even the files it locks with,
+/// SQLite says "disk I/O error" or "unable to open database file", which could
+/// be anything: then it's asked of `dir`, where the database is.
+// Not translated: the system's own words, to know them by.
+pub fn is_full(why: &str, dir: Option<&std::path::Path>) -> bool {
+    let full = if cfg!(windows) { "(os error 112)" } else { "(os error 28)" };
+    if why.contains("disk is full") || why.contains(full) {
+        return true;
+    }
+    let unsure = why.contains("disk I/O error") || why.contains("unable to open database file");
+    unsure && dir.is_some_and(|d| moving::room(d).is_err())
+}
+
 /// The system's place for secrets. Stores and returns bytes under a name,
 /// or says why it can't; decides nothing.
 pub trait KeyStore: Send + Sync {
@@ -86,6 +100,7 @@ pub trait KeyStore: Send + Sync {
     fn remove(&self, name: &str) -> Result<(), Trouble>;
 }
 
+// Not translated: no system of ours runs out of it.
 pub fn random(out: &mut [u8]) -> io::Result<()> {
     getrandom::fill(out).map_err(|e| io::Error::other(format!("no randomness: {e}")))
 }
@@ -125,6 +140,7 @@ impl Key {
     /// A key of its own for each use (and, with its salt, each file).
     pub fn derive(&self, label: &str, salt: &[u8]) -> [u8; 32] {
         let mut out = [0u8; 32];
+        // Not translated: a key's label.
         Hkdf::<Sha256>::new(Some(salt), &self.bytes).expand(format!("sigcord at rest 1: {label}").as_bytes(), &mut out).expect("32 bytes");
         out
     }
@@ -192,6 +208,7 @@ impl std::fmt::Debug for Vault {
     }
 }
 
+// Not translated: the app opens its files with the key, or not at all.
 fn no_key(path: &Path) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is encrypted, and we don't have its key", path.file_name().unwrap_or_default().to_string_lossy()))
 }

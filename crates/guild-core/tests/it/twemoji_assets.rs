@@ -3,7 +3,7 @@
 
 #[test]
 fn every_emoji_has_a_twemoji_image() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/twemoji/72x72");
+    let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../assets/twemoji/72x72");
     if !dir.exists() {
         eprintln!("skipping: run scripts/fetch-twemoji.sh first");
         return;

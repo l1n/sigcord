@@ -67,6 +67,13 @@ pub enum Payload {
     /// The device that sends our location keeps them, as of `at`.
     #[serde(rename = "rk")]
     Kept { at: u64 },
+    /// To our own other devices, from the one that sends our location: whom
+    /// it goes to, in any way (own_devices.rs).
+    #[serde(rename = "sw")]
+    Sharing { to: std::collections::BTreeSet<crate::ids::Aci> },
+    /// To our own other devices: whom do we share with?
+    #[serde(rename = "wh")]
+    Whom,
     /// A sticker for you, new or changed.
     #[serde(rename = "st")]
     Sticker(super::stickers::Wire),
@@ -107,7 +114,7 @@ pub enum Payload {
 impl Payload {
     /// Only our own devices send these.
     pub fn is_own(&self) -> bool {
-        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. } | Payload::OwnSticker(_) | Payload::Rules { .. } | Payload::Kept { .. })
+        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. } | Payload::OwnSticker(_) | Payload::Rules { .. } | Payload::Kept { .. } | Payload::Sharing { .. } | Payload::Whom)
     }
 }
 
@@ -168,16 +175,16 @@ impl Weather {
     pub fn sky(&self) -> &'static str {
         match self.c {
             0 => tr!("Clear", in "the weather"),
-            1 => tr!("Mostly clear"),
-            2 => tr!("Partly cloudy"),
-            3 => tr!("Cloudy"),
-            45 | 48 => tr!("Fog"),
-            51..=57 => tr!("Drizzle"),
-            61..=67 => tr!("Rain"),
-            71..=77 => tr!("Snow"),
-            80..=82 => tr!("Showers"),
-            85 | 86 => tr!("Snow showers"),
-            95..=99 => tr!("Thunderstorms"),
+            1 => tr!("Mostly clear", in "the weather"),
+            2 => tr!("Partly cloudy", in "the weather"),
+            3 => tr!("Cloudy", in "the weather"),
+            45 | 48 => tr!("Fog", in "the weather"),
+            51..=57 => tr!("Drizzle", in "the weather"),
+            61..=67 => tr!("Rain", in "the weather"),
+            71..=77 => tr!("Snow", in "the weather"),
+            80..=82 => tr!("Showers", in "the weather"),
+            85 | 86 => tr!("Snow showers", in "the weather"),
+            95..=99 => tr!("Thunderstorms", in "the weather"),
             _ => "",
         }
     }
@@ -186,17 +193,17 @@ impl Weather {
     pub fn line(&self) -> String {
         let degrees = super::words::temperature(self.t);
         match self.c {
-            0 => tr!("{degrees}, clear"),
-            1 => tr!("{degrees}, mostly clear"),
-            2 => tr!("{degrees}, partly cloudy"),
-            3 => tr!("{degrees}, cloudy"),
-            45 | 48 => tr!("{degrees}, fog"),
-            51..=57 => tr!("{degrees}, drizzle"),
-            61..=67 => tr!("{degrees}, rain"),
-            71..=77 => tr!("{degrees}, snow"),
-            80..=82 => tr!("{degrees}, showers"),
-            85 | 86 => tr!("{degrees}, snow showers"),
-            95..=99 => tr!("{degrees}, thunderstorms"),
+            0 => tr!("{degrees}, clear", in "the weather: 13°C, clear"),
+            1 => tr!("{degrees}, mostly clear", in "the weather: 13°C, mostly clear"),
+            2 => tr!("{degrees}, partly cloudy", in "the weather: 13°C, partly cloudy"),
+            3 => tr!("{degrees}, cloudy", in "the weather: 13°C, cloudy"),
+            45 | 48 => tr!("{degrees}, fog", in "the weather: 13°C, fog"),
+            51..=57 => tr!("{degrees}, drizzle", in "the weather: 13°C, drizzle"),
+            61..=67 => tr!("{degrees}, rain", in "the weather: 13°C, rain"),
+            71..=77 => tr!("{degrees}, snow", in "the weather: 13°C, snow"),
+            80..=82 => tr!("{degrees}, showers", in "the weather: 13°C, showers"),
+            85 | 86 => tr!("{degrees}, snow showers", in "the weather: 13°C, snow showers"),
+            95..=99 => tr!("{degrees}, thunderstorms", in "the weather: 13°C, thunderstorms"),
             // One we don't know, of a newer app.
             _ => degrees,
         }
@@ -231,6 +238,7 @@ pub fn clip(s: &str) -> String {
     s.chars().take(MAX_NAME).collect()
 }
 
+// Not translated: for the log.
 pub fn encode(p: &Payload) -> Result<Vec<u8>, String> {
     let json = serde_json::to_vec(p).map_err(|e| e.to_string())?;
     let need = MAGIC.len() + 2 + json.len();
@@ -357,6 +365,9 @@ mod tests {
             assert!(old(&p).is_none(), "{p:?}");
         }
         assert!(Payload::OwnSticker(mine).is_own());
+        for p in [Payload::Sharing { to: [crate::ids::Aci::new("bea")].into() }, Payload::Whom] {
+            assert!(old(&p).is_none() && p.is_own() && decode(&encode(&p).unwrap()) == Some(p.clone()), "{p:?}");
+        }
         // And we ignore a kind newer than us the same way.
         let json = br#"{"t":"zz","x":1}"#;
         let mut b = MAGIC.to_vec();

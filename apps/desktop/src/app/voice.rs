@@ -199,7 +199,7 @@ impl GuildApp {
         let p = self.playing.as_ref().filter(|p| p.key == key);
         let (ms, played) = (p.and_then(|p| p.ms).or(file), p.map(Playing::elapsed_ms));
         let clock = match self.voice_files.get(key) {
-            Some(VoiceFile::Failed) => vp::UNAVAILABLE.to_string(),
+            Some(VoiceFile::Failed) => vp::UNAVAILABLE.text().to_string(),
             _ => vp::clock(ms, played),
         };
         Face { clock, progress: vp::progress(ms, played), playing: p.is_some(), paused: p.is_some_and(|p| p.paused.is_some()) }

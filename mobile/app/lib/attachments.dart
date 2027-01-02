@@ -532,7 +532,7 @@ class _FileTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Palette.link, fontWeight: FontWeight.w600)),
-                  Text(note ?? [if (size.isNotEmpty) size, mime].join(' · '),
+                  Text(note ?? Pure.facts([size, mime]),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
                 ]),
               ),

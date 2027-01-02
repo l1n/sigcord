@@ -12,7 +12,7 @@ impl Client {
     /// chat to retry, and needs it till then), as a searched GIF's.
     pub async fn send_debug_log(&self, developer: &Aci, path: &str, line: &str) -> CResult<u64> {
         let queued = if *developer == self.me() {
-            Err(ClientError::Invalid("the developer contact is this account".into()))
+            Err(ClientError::Invalid(word!("the developer contact is this account").into()))
         } else {
             self.open_dm(developer).and_then(|g| Ok((g, self.file_message(&g, path, line, OutgoingMessage::default())?)))
         };

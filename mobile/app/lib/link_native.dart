@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/services.dart';
 
 import 'background.dart';
+import 'pure.dart';
 
 class LinkNative {
   static const ch = MethodChannel('signal_guilds/linking');
@@ -47,7 +48,7 @@ class LinkNative {
   /// Why one of these didn't work, for the person.
   static String why(Object e) => switch (e) {
         PlatformException(:final message?) => message,
-        MissingPluginException() => 'This version of sigcord can’t do it.',
+        MissingPluginException() => Pure.start('cant'),
         _ => '$e',
       };
 }

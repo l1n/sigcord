@@ -97,7 +97,7 @@ impl MapScreen {
             .bg(t::accent())
             .cursor_pointer()
             .child(tw::icon("send-horizontal", px(14.)).text_color(t::on_accent()))
-            .says_tip(WORDS.message)
+            .says_tip(WORDS.message.text())
             .on_click(cx.listener(|s, _, window, cx| s.send_message(window, cx)));
         let field = message_box::frame(Textarea::new(&self.message).small());
         div().flex().items_end().gap_1().debug_selector(|| "map-message".into()).child(div().flex_1().min_w_0().child(field)).child(send)
@@ -115,20 +115,19 @@ impl MapScreen {
         let nav = div()
             .flex()
             .items_center()
-            .child(step("map-card-previous", "chevron-left", WORDS.previous).on_click(cx.listener(|s, _, _, cx| s.step(-1, cx))))
-            .child(step("map-card-next", "chevron-right", WORDS.next).on_click(cx.listener(|s, _, _, cx| s.step(1, cx))))
+            .child(step("map-card-previous", "chevron-left", WORDS.previous.text()).on_click(cx.listener(|s, _, _, cx| s.step(-1, cx))))
+            .child(step("map-card-next", "chevron-right", WORDS.next.text()).on_click(cx.listener(|s, _, _, cx| s.step(1, cx))))
             .child(div().flex_1())
-            .child(step("map-card-close", "x", WORDS.close).on_click(cx.listener(|s, _, _, cx| s.select(None, cx))));
+            .child(step("map-card-close", "x", WORDS.close.text()).on_click(cx.listener(|s, _, _, cx| s.select(None, cx))));
         // What they're doing and since when, then how far and how fresh.
         let status = f.status.as_ref().map(|s| {
-            let lasting = s.lasting.as_ref().filter(|x| !l.near.contains(x.as_str())).map(|x| format!(" {x}")).unwrap_or_default();
             div()
                 .flex()
                 .items_center()
                 .gap_1()
                 .text_color(t::text())
                 .child(tw::icon(doing_icon(s.icon), px(13.)).text_color(t::muted()))
-                .child(div().min_w_0().words(format!("{}{lasting}", s.line)))
+                .child(div().min_w_0().words(l.doing.as_ref().map(|d| d.plain()).unwrap_or_default()))
         });
         let head = div()
             .flex()
@@ -162,24 +161,24 @@ impl MapScreen {
         let mut actions = div().flex().flex_wrap();
         if self.can_call {
             let who = f.aci.clone();
-            actions = actions.child(action("map-call", "phone", WORDS.call).on_click(cx.listener(move |s, _, _, cx| {
+            actions = actions.child(action("map-call", "phone", WORDS.call.text()).on_click(cx.listener(move |s, _, _, cx| {
                 let who = who.clone();
                 let _ = s.app.update(cx, |a, cx| a.call_from_map(who, cx));
             })));
         }
         let (a, name) = (f.aci.clone(), f.name.clone());
-        actions = actions.child(action("map-omw-friend", "navigation", WORDS.on_my_way).on_click(cx.listener(move |s, _, _, cx| {
+        actions = actions.child(action("map-omw-friend", "navigation", WORDS.on_my_way.text()).on_click(cx.listener(move |s, _, _, cx| {
             s.trip_pick = Some((TripDest::Friend { aci: a.clone(), name: name.clone() }, BTreeSet::from([a.clone()])));
             cx.notify();
         })));
-        for (id, icon, word, kind, may) in [("map-ask-hang", "hand", words.hang, AskKind::Hang, f.play.ask_hang), ("map-ask-location", "map-pin", words.ask_location, AskKind::Location, f.play.ask_location)] {
+        for (id, icon, word, kind, may) in [("map-ask-hang", "hand", words.hang.text(), AskKind::Hang, f.play.ask_hang), ("map-ask-location", "map-pin", words.ask_location.text(), AskKind::Location, f.play.ask_location)] {
             if may {
                 let who = f.aci.clone();
                 actions = actions.child(action(id, icon, word).on_click(cx.listener(move |s, _, _, cx| s.ask(who.clone(), kind, cx))));
             }
         }
         let (a, name) = (f.aci.clone(), f.name.clone());
-        actions = actions.child(action("map-sticker-friend", "sticker", WORDS.sticker).on_click(cx.listener(move |s, _, _, cx| s.put_sticker(At::Friend(a.clone()), Some(name.clone()), cx))));
+        actions = actions.child(action("map-sticker-friend", "sticker", WORDS.sticker.text()).on_click(cx.listener(move |s, _, _, cx| s.put_sticker(At::Friend(a.clone()), Some(name.clone()), cx))));
 
         // What the top doesn't say already; the icons are ours.
         let mut facts = div().flex().flex_col().gap_1();
@@ -193,11 +192,11 @@ impl MapScreen {
         let common = self.render_in_common(&f.aci, cx);
         let compare = self.render_compare(&f.aci, cx);
         let a = f.aci.clone();
-        let seen = row("map-card-seen", "eye", words.seen_as).on_click(cx.listener(move |s, _, _, cx| s.see_as(&a, cx)));
+        let seen = row("map-card-seen", "eye", words.seen_as.text()).on_click(cx.listener(move |s, _, _, cx| s.see_as(&a, cx)));
         let share = self.view.shares.iter().find(|s| s.aci == f.aci).cloned();
         let label = share.as_ref().map(|s| words::share_label(&s.mode, s.until, guild_core::ids::now_ms())).unwrap_or_else(|| words::share_label("off", None, 0));
         let (a, muted) = (f.aci.clone(), f.play.muted);
-        let sharing = row("map-card-sharing", "share-2", WORDS.sharing).child(note(label)).on_click(cx.listener(move |s, _, _, cx| {
+        let sharing = row("map-card-sharing", "share-2", WORDS.sharing.text()).child(note(label).flex_none().max_w(relative(super::panel::BESIDE)).text_right()).on_click(cx.listener(move |s, _, _, cx| {
             if s.view.source {
                 s.share_with(&a, cx);
             } else {
@@ -266,7 +265,7 @@ impl MapScreen {
             let mut col = div().flex().flex_col().gap_1().children(s.empty.clone().map(note));
             for (i, x) in s.items.iter().enumerate() {
                 let whole = whole.clone();
-                let line = [Some(x.when.clone()), x.detail.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let line = guild_core::lang::facts([x.when.clone(), x.detail.clone().unwrap_or_default()]);
                 col = col.child(
                     div()
                         .id(("map-story", i))

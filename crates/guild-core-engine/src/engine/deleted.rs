@@ -31,7 +31,7 @@ impl Engine {
     pub fn begin_deleting(&mut self, sid: &ServerId) -> Result<Vec<Change>, Rejection> {
         let cur = &self.servers.get(sid).ok_or(Rejection::WrongServer)?.manifest;
         if cur.owner != self.me {
-            return Err(Rejection::Invalid("only the owner can delete the server".into()));
+            return Err(Rejection::OwnerOnly);
         }
         let mut next = cur.next_version(&self.me);
         next.deleted = true;
@@ -43,6 +43,7 @@ impl Engine {
     /// Why [`Self::begin_dropping_pni_server`] would refuse, as we know
     /// the server's groups now, or `None`.
     pub fn pni_server_refusal(&self, sid: &ServerId, pni: &Aci) -> Option<String> {
+        // Not translated: for a caller that made one up.
         let Some(s) = self.servers.get(sid) else { return Some("No server with that id.".into()) };
         crate::delete_server::pni_refusal(&s.manifest, &self.groups, &self.me, pni)
     }
@@ -114,8 +115,8 @@ impl Engine {
         // The device deleting it knows; everyone else, the owner's other
         // devices too, is told.
         if finishing.is_none() && m.is_member(&self.me) {
-            let by = if m.owner == self.me { "You".to_string() } else { self.display_name(&m.owner, Some(&m)) };
-            changes.push(Change::Notice { text: crate::delete_server::notice(&by, &m.name) });
+            let by = (m.owner != self.me).then(|| self.display_name(&m.owner, Some(&m)));
+            changes.push(Change::Notice { text: crate::delete_server::notice(by.as_deref(), &m.name) });
         }
         self.deleted.insert(sid.clone(), DeletedServer { name: m.name.clone(), owner: m.owner.clone(), at: self.wall(), groups, finishing });
         self.state_dirty = true;

@@ -20,8 +20,9 @@ so both apps say the same.
   poll adds is in the line too.
 - A server, a channel, a folder and a member say their state after their
   name: "Night Owls, 1 mention, unread, muted", "general, text channel".
-- What shows only a picture has a name in `Words`: "Profile of {}", "Show
-  spoilers", "Record a voice message". A colour is "dark teal", not its hex;
+- What shows only a picture has a name in `Words` ("Show spoilers", "Record
+  a voice message"), or, where it's of something, in `spoken::does`:
+  "Profile of Ada", "Invite, Linus". A colour is "dark teal", not its hex;
   a chat colour or a wallpaper is its name and what it looks like: "Ember,
   orange to dark red". The wallpaper behind a chat isn't said at all.
 - Which messages are said by themselves as they come is `spoken::news`:

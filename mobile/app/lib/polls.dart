@@ -65,7 +65,7 @@ class PollCard extends StatelessWidget {
                   onTap: voters == 0 ? null : () => showVoters(context, store, msg),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text('${words['tally'] ?? ''}${closed == null ? '' : ' · $closed'}',
+                    child: Text(Pure.facts([words['tally'] as String?, closed]),
                         style: TextStyle(fontSize: 12.5, color: voters == 0 ? Palette.muted : Palette.link)),
                   ),
                 )),
@@ -169,7 +169,7 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
                 controller: question,
                 autofocus: true,
                 maxLength: w['question_max'] as int,
-                decoration: InputDecoration(hintText: w['question_hint'] as String, counterText: ''),
+                decoration: InputDecoration(hintText: w['question_hint'] as String, hintMaxLines: 2, counterText: ''),
                 onChanged: (_) => set(() {}),
               ),
               const SizedBox(height: 12),

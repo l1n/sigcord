@@ -119,7 +119,7 @@ impl DemoCalls {
     }
 
     pub(super) fn read_link(&self, link: &str) -> Result<CallLinkInfo, LinkFail> {
-        let room = LinkKey::parse(link).ok_or_else(|| LinkFail::Other(NOT_A_LINK.into()))?.room();
+        let room = LinkKey::parse(link).ok_or_else(|| LinkFail::Other(NOT_A_LINK.text().into()))?.room();
         let mut l = self.links.lock().unwrap();
         match l.fail.take() {
             Some(f) => Err(f),
@@ -128,7 +128,7 @@ impl DemoCalls {
     }
 
     pub(super) fn change_link(&self, link: &str, passkey: &[u8], change: &LinkChange) -> Result<Option<CallLinkInfo>, LinkFail> {
-        let room = LinkKey::parse(link).ok_or_else(|| LinkFail::Other(NOT_A_LINK.into()))?.room();
+        let room = LinkKey::parse(link).ok_or_else(|| LinkFail::Other(NOT_A_LINK.text().into()))?.room();
         let on = self.group.lock().unwrap().as_ref().is_some_and(|(g, _)| *g == room);
         let mut l = self.links.lock().unwrap();
         if let Some(f) = l.fail.take() {
@@ -152,9 +152,9 @@ impl DemoCalls {
     }
 
     pub(super) fn join_link(&self, link: &str) -> Result<GroupId, String> {
-        let room = LinkKey::parse(link).ok_or(NOT_A_LINK)?.room();
+        let room = LinkKey::parse(link).ok_or(NOT_A_LINK.text())?.room();
         if self.taken() {
-            return Err(words::ALREADY_IN_CALL.into());
+            return Err(words::ALREADY_IN_CALL.text().into());
         }
         let ours = self.client.link_passkey(&room).ok().flatten().is_some();
         let (waits, regulars) = {

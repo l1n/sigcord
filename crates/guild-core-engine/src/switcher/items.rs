@@ -85,7 +85,7 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
                 name: t.name.clone(),
                 server: Some(s.id.clone()),
                 group: Some(group.clone()),
-                context: format!("#{chan} · {}", s.name),
+                context: crate::lang::facts([format!("#{chan}"), s.name.clone()]),
                 channel_kind: String::new(),
                 icon: None,
                 unread: 0,

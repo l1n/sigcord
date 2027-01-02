@@ -10,6 +10,8 @@
 //! "5 minutes ago" where the phone gave core's "Today at 2:05 PM", as
 //! Discord's log does. One copy: Discord's names, and its log.
 
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::Serialize;
 
 /// A settings page's key (as `ServerCaps` names them, with the
@@ -23,45 +25,53 @@ pub struct Page {
 /// Discord's names. Emoji and stickers share a page here; Webhooks, Slash
 /// Commands and Channels Followed are the Integrations page's parts (the
 /// phone opens each on its own).
-pub const PAGES: [(&str, &str); 16] = [
-    ("overview", "Overview"),
-    ("roles", "Roles"),
-    ("emoji", "Emoji & Stickers"),
-    ("automod", "AutoMod"),
-    ("rules", "Rules Screening"),
-    ("onboarding", "Onboarding"),
-    ("invites", "Invites"),
-    ("join_requests", "Join Requests"),
-    ("discovery", "Discovery"),
-    ("integrations", "Integrations"),
-    ("webhooks", "Webhooks"),
-    ("commands", "Slash Commands"),
-    ("follows", "Channels Followed"),
-    ("bans", "Bans"),
-    ("template", "Server Template"),
-    ("audit", "Audit Log"),
+pub const PAGES: [(&str, Word); 16] = [
+    ("overview", word!("Overview", in "a page of a server's settings")),
+    ("roles", word!("Roles", in "a page of a server's settings")),
+    ("emoji", word!("Emoji & Stickers", in "a page of a server's settings")),
+    ("automod", word!("AutoMod", in "a page of a server's settings")),
+    ("rules", word!("Rules Screening", in "a page of a server's settings")),
+    ("onboarding", word!("Onboarding", in "a page of a server's settings")),
+    ("invites", word!("Invites", in "a page of a server's settings")),
+    ("join_requests", word!("Join Requests", in "a page of a server's settings")),
+    ("discovery", word!("Discovery", in "a page of a server's settings")),
+    ("integrations", word!("Integrations", in "a page of a server's settings")),
+    ("webhooks", word!("Webhooks", in "a page of a server's settings")),
+    ("commands", word!("Slash Commands", in "a page of a server's settings")),
+    ("follows", word!("Channels Followed", in "a page of a server's settings")),
+    ("bans", word!("Bans", in "a page of a server's settings")),
+    ("template", word!("Server Template", in "a page of a server's settings")),
+    ("audit", word!("Audit Log", in "a page of a server's settings")),
 ];
 
 /// A page's name, by its key ("" for none).
 pub fn label(key: &str) -> &'static str {
-    PAGES.iter().find(|p| p.0 == key).map(|p| p.1).unwrap_or("")
+    PAGES.iter().find(|p| p.0 == key).map_or("", |p| p.1.text())
 }
 
 pub fn pages() -> Vec<Page> {
-    PAGES.iter().map(|&(key, label)| Page { key, label }).collect()
+    PAGES.iter().map(|&(key, label)| Page { key, label: label.text() }).collect()
 }
 
 /// The audit log's filter that shows every kind. Its others are
 /// `admin_view::AUDIT_GROUPS`, all of them, as Discord lists every action.
-pub const AUDIT_ALL: &str = "All Actions";
+pub const AUDIT_ALL: Word = word!("All Actions", in "the audit log, when it isn't narrowed to one kind of change");
+
+/// Over the computer's: what it is, and why it can be trusted.
+pub const AUDIT_NOTE: Word = word!("What's been changed, and by whom. Every member's app keeps this from the server's history, so nobody can quietly rewrite it.", in "over a server's audit log");
+
+/// On the computer's filter: the kind it shows.
+pub fn audit_filter(kind: &str) -> String {
+    tr!("Filter: {kind}", in "a button over the audit log: which kind of change it shows")
+}
 
 /// What an empty audit log says: nothing at all yet, or nothing of the
 /// kind picked.
 pub fn audit_empty(filtered: bool) -> &'static str {
     if filtered {
-        "Nothing of that kind yet."
+        tr!("Nothing of that kind yet.", in "an audit log that's narrowed to one kind of change")
     } else {
-        "Nothing yet. Changes to the server, its channels, roles and members show up here."
+        tr!("Nothing yet. Changes to the server, its channels, roles and members show up here.")
     }
 }
 
@@ -75,7 +85,7 @@ pub struct AuditWords {
 }
 
 pub fn audit_words() -> AuditWords {
-    AuditWords { title: label("audit"), all: AUDIT_ALL, empty: audit_empty(false), empty_filtered: audit_empty(true) }
+    AuditWords { title: label("audit"), all: AUDIT_ALL.text(), empty: audit_empty(false), empty_filtered: audit_empty(true) }
 }
 
 #[cfg(test)]

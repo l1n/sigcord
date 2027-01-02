@@ -21,6 +21,7 @@
 
 use super::*;
 use gpui_kit::component::WindowExt as _;
+use guild_core::tr;
 
 /// What a key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,18 +324,19 @@ fn chord(mac: bool, keys: &[&str]) -> String {
     keys.iter()
         .map(|k| match (*k, mac) {
             ("cmd", true) => "⌘",
-            ("cmd", false) => "Ctrl",
+            ("cmd", false) => tr!("Ctrl", in "a key, as it's called on the keyboard"),
             ("alt", true) => "⌥",
-            ("alt", false) => "Alt",
+            ("alt", false) => tr!("Alt", in "a key, as it's called on the keyboard"),
             ("shift", true) => "⇧",
-            ("shift", false) => "Shift",
+            ("shift", false) => tr!("Shift", in "a key, as it's called on the keyboard"),
             ("up", _) => "↑",
             ("down", _) => "↓",
-            ("esc", _) => "Esc",
+            ("esc", _) => tr!("Esc", in "a key, as it's called on the keyboard"),
             ("enter", true) => "↩",
-            ("enter", false) => "Enter",
-            ("pageup", _) => "Page Up",
-            ("pagedown", _) => "Page Down",
+            ("enter", false) => tr!("Enter", in "a key, as it's called on the keyboard"),
+            ("pageup", _) => tr!("Page Up", in "a key, as it's called on the keyboard"),
+            ("pagedown", _) => tr!("Page Down", in "a key, as it's called on the keyboard"),
+            ("tab", _) => tr!("Tab", in "a key, as it's called on the keyboard"),
             ("[", _) => "[",
             ("]", _) => "]",
             (k, _) => k,
@@ -346,38 +348,38 @@ fn chord(mac: bool, keys: &[&str]) -> String {
 /// The shortcuts list (Ctrl/⌘+/): what each does, and its keys.
 pub fn shortcuts(mac: bool) -> Vec<(&'static str, String)> {
     vec![
-        ("Find or start a conversation", chord(mac, &["cmd", "K"])),
-        ("Previous or next channel", format!("{} / {}", chord(mac, &["alt", "up"]), chord(mac, &["alt", "down"]))),
-        ("Previous or next unread channel", format!("{} / {}", chord(mac, &["alt", "shift", "up"]), chord(mac, &["alt", "shift", "down"]))),
-        ("Previous or next server", format!("{} / {}", chord(mac, &["cmd", "alt", "up"]), chord(mac, &["cmd", "alt", "down"]))),
-        ("Previous or next channel with a mention", format!("{} / {}", chord(mac, &["cmd", "alt", "shift", "up"]), chord(mac, &["cmd", "alt", "shift", "down"]))),
-        ("Back or forward through chats", format!("{} / {}", chord(mac, &["cmd", "["]), chord(mac, &["cmd", "]"]))),
-        ("Open the inbox (recent mentions)", chord(mac, &["cmd", "I"])),
-        (guild_core::app_words::PINNED_MESSAGES, chord(mac, &["cmd", "P"])),
-        ("Search", chord(mac, &["cmd", "F"])),
-        ("Show or hide the member list", chord(mac, &["cmd", "U"])),
-        ("Scroll the chat up or down", format!("{} / {}", chord(mac, &["pageup"]), chord(mac, &["pagedown"]))),
-        ("Jump to the oldest unread message", chord(mac, &["shift", "pageup"])),
-        ("Mark channel read", chord(mac, &["esc"])),
-        ("Mark server read", chord(mac, &["shift", "esc"])),
-        ("Type a message (from anywhere)", "Start typing, or Tab".to_string()),
-        ("Edit your last message", format!("{} (in an empty message box)", chord(mac, &["up"]))),
-        ("Emoji picker", chord(mac, &["cmd", "E"])),
-        ("GIF picker", chord(mac, &["cmd", "G"])),
-        ("Sticker picker (in a server)", chord(mac, &["cmd", "S"])),
-        ("Upload a file", chord(mac, &["cmd", "shift", "U"])),
-        ("Paste a picture or copied files", chord(mac, &["cmd", "V"])),
-        ("Mute or unmute yourself (in a call)", chord(mac, &["cmd", "shift", "M"])),
-        ("Deafen or undeafen yourself (in a call)", chord(mac, &["cmd", "shift", "D"])),
-        ("Answer an incoming call", chord(mac, &["cmd", "enter"])),
-        ("Next or previous part of the window", format!("F6 / {}", chord(mac, &["shift", "F6"]))),
-        ("Next or previous button", format!("Tab / {}", chord(mac, &["shift", "Tab"]))),
-        ("Next or previous message or channel (on one)", format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
-        ("What a right click opens", if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
+        (tr!("Find or start a conversation"), chord(mac, &["cmd", "K"])),
+        (tr!("Previous or next channel"), format!("{} / {}", chord(mac, &["alt", "up"]), chord(mac, &["alt", "down"]))),
+        (tr!("Previous or next unread channel"), format!("{} / {}", chord(mac, &["alt", "shift", "up"]), chord(mac, &["alt", "shift", "down"]))),
+        (tr!("Previous or next server"), format!("{} / {}", chord(mac, &["cmd", "alt", "up"]), chord(mac, &["cmd", "alt", "down"]))),
+        (tr!("Previous or next channel with a mention"), format!("{} / {}", chord(mac, &["cmd", "alt", "shift", "up"]), chord(mac, &["cmd", "alt", "shift", "down"]))),
+        (tr!("Back or forward through chats"), format!("{} / {}", chord(mac, &["cmd", "["]), chord(mac, &["cmd", "]"]))),
+        (tr!("Open the inbox (recent mentions)"), chord(mac, &["cmd", "I"])),
+        (guild_core::app_words::PINNED_MESSAGES.text(), chord(mac, &["cmd", "P"])),
+        (tr!("Search", in "the list of keyboard shortcuts: into the search box"), chord(mac, &["cmd", "F"])),
+        (tr!("Show or hide the member list"), chord(mac, &["cmd", "U"])),
+        (tr!("Scroll the chat up or down"), format!("{} / {}", chord(mac, &["pageup"]), chord(mac, &["pagedown"]))),
+        (tr!("Jump to the oldest unread message"), chord(mac, &["shift", "pageup"])),
+        (tr!("Mark channel read"), chord(mac, &["esc"])),
+        (tr!("Mark server read"), chord(mac, &["shift", "esc"])),
+        (tr!("Type a message (from anywhere)"), tr!("Start typing, or Tab", in "the keys that do it: type a message").to_string()),
+        (tr!("Edit your last message"), tr!("{keys} (in an empty message box)", in "the keys that do it: edit your last message", keys = chord(mac, &["up"]))),
+        (tr!("Emoji picker", in "the list of keyboard shortcuts"), chord(mac, &["cmd", "E"])),
+        (tr!("GIF picker", in "the list of keyboard shortcuts"), chord(mac, &["cmd", "G"])),
+        (tr!("Sticker picker (in a server)"), chord(mac, &["cmd", "S"])),
+        (tr!("Upload a file", in "the list of keyboard shortcuts"), chord(mac, &["cmd", "shift", "U"])),
+        (tr!("Paste a picture or copied files"), chord(mac, &["cmd", "V"])),
+        (tr!("Mute or unmute yourself (in a call)"), chord(mac, &["cmd", "shift", "M"])),
+        (tr!("Deafen or undeafen yourself (in a call)"), chord(mac, &["cmd", "shift", "D"])),
+        (tr!("Answer an incoming call"), chord(mac, &["cmd", "enter"])),
+        (tr!("Next or previous part of the window"), format!("F6 / {}", chord(mac, &["shift", "F6"]))),
+        (tr!("Next or previous button"), format!("{} / {}", chord(mac, &["tab"]), chord(mac, &["shift", "tab"]))),
+        (tr!("Next or previous message or channel (on one)"), format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
+        (tr!("What a right click opens"), if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
         (guild_core::zoom::SHORTCUT.text(), format!("{} / {}", chord(mac, &["cmd", "+"]), chord(mac, &["cmd", "−"]))),
         (guild_core::zoom::SHORTCUT_ACTUAL.text(), chord(mac, &["cmd", "0"])),
-        ("Debug log", chord(mac, &["cmd", "shift", "L"])),
-        ("Show these shortcuts", chord(mac, &["cmd", "/"])),
+        (guild_core::debug_log_words::PAGE.title.text(), chord(mac, &["cmd", "shift", "L"])),
+        (tr!("Show these shortcuts"), chord(mac, &["cmd", "/"])),
     ]
 }
 
@@ -761,11 +763,11 @@ impl GuildApp {
                     .border_color(t::border())
                     .id(("shortcut", i))
                     .role(Role::Label)
-                    .aria_value(says::of(what, keys))
-                    .child(div().text_color(t::text()).child(*what))
-                    .child(div().px_2().py_0p5().rounded(px(4.)).bg(t::rail()).text_sm().text_color(t::text_strong()).child(SharedString::from(keys.clone())))
+                    .aria_value(guild_core::spoken::line([what.to_string(), keys.to_string()]))
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text()).child(*what))
+                    .child(div().flex_none().px_2().py_0p5().rounded(px(4.)).bg(t::rail()).text_sm().text_color(t::text_strong()).child(SharedString::from(keys.clone())))
             }));
-            d.title("Keyboard Shortcuts").w(px(520.)).child(list)
+            d.title(tr!("Keyboard Shortcuts", in "a window's title")).w(px(520.)).child(list)
         });
     }
 }

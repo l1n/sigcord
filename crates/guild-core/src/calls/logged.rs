@@ -21,5 +21,6 @@ pub async fn log_call(client: &Client, peer: &Aci, call: u64, at: u64, outgoing:
 /// see docs/design/calls.md, One call at a time). `at`: when, for a line
 /// that isn't there yet.
 pub async fn log_busy(client: &Client, peer: &Aci, call: u64, at: u64) {
+    // Not translated: for the log.
     log_call(client, peer, call, at, false, false, "Busy").await;
 }

@@ -7,7 +7,9 @@
 //! inbox's items ([`crate::engine::inbox::InboxItem`]). The computer's
 //! words, Discord's.
 
+use crate::lang::{self, Word};
 use crate::views::MessageView;
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// How a message mentions us.
@@ -29,31 +31,35 @@ pub const SHOWN: usize = 100;
 
 /// The inbox with nothing in it. The phone said "No recent mentions" and
 /// listed the kinds at length; the computer's words.
-pub const EMPTY: &str = "You're all caught up";
-pub const EMPTY_NOTE: &str = "Mentions of you, your roles and @everyone, and replies to you, show up here.";
+pub const EMPTY: Word = word!("You're all caught up");
+pub const EMPTY_NOTE: Word = word!("Mentions of you, your roles and @everyone, and replies to you, show up here.");
 
 /// Where a mention was: "#general · Night Owls", in a thread "#general ›
 /// Plans · Night Owls", or a Home chat's name.
 pub fn place(chat: &str, kind: &str, thread: Option<&str>, server: Option<&str>) -> String {
-    let mut out = crate::place::chat_name(kind, chat);
-    if let Some(t) = thread {
-        out = format!("{out} › {t}");
-    }
-    match server {
-        Some(s) => format!("{out} · {s}"),
-        None => out,
-    }
+    let chat = crate::place::chat_name(kind, chat);
+    let chat = match thread {
+        Some(thread) => tr!("{chat} › {thread}", in "where a message is: a channel, and the thread in it"),
+        None => chat,
+    };
+    lang::facts([chat.as_str(), server.unwrap_or_default()])
 }
 
 /// Said beside the place for a mention that isn't of us by name.
 pub fn why(kind: MentionKind) -> Option<&'static str> {
     match kind {
         MentionKind::Me => None,
-        MentionKind::Role => Some("your role"),
+        MentionKind::Role => Some(tr!("your role", in "why a message is in your inbox, beside where it was: it mentions a role you have")),
+        // Not translated: as it's typed.
         MentionKind::Everyone => Some("@everyone"),
-        MentionKind::Reply => Some("replied to you"),
+        MentionKind::Reply => Some(tr!("replied to you", in "why a message is in your inbox, beside where it was")),
     }
 }
+
+/// What a photo and a video are called where nothing else names them: a
+/// message's line here, the story composer's file.
+pub(crate) const PHOTO: Word = word!("Photo", in "a picture in a message or a story, in place of a name");
+pub(crate) const VIDEO: Word = word!("Video", in "a video in a message or a story, in place of a name");
 
 /// A line for what a message has besides its text (or instead of it): a
 /// poll's question, a view-once's (Signal's words), a contact, payment or
@@ -63,8 +69,8 @@ pub fn why(kind: MentionKind) -> Option<&'static str> {
 pub fn preview(m: &MessageView) -> Option<String> {
     // Photos and videos come without a name.
     let word = |a: &crate::backend::Attachment| match &a.content_type {
-        t if t.starts_with("image/") => Some("Photo"),
-        t if t.starts_with("video/") => Some("Video"),
+        t if t.starts_with("image/") => Some(PHOTO.text()),
+        t if t.starts_with("video/") => Some(VIDEO.text()),
         _ => None,
     };
     let files: Vec<Option<&str>> = m.attachments.iter().map(|a| a.file_name.as_deref().filter(|n| !n.trim().is_empty()).or_else(|| word(a))).collect();
@@ -75,24 +81,24 @@ pub fn preview(m: &MessageView) -> Option<String> {
 /// view-once, its special summary, a sticker, and its files' names.
 fn preview_of(deleted: bool, poll: Option<&str>, view_once: bool, special: Option<&str>, sticker: bool, files: &[Option<&str>]) -> Option<String> {
     if deleted {
-        return Some("This message was deleted.".into());
+        return Some(tr!("This message was deleted.").into());
     }
-    if let Some(q) = poll {
-        return Some(format!("Poll: {q}"));
+    if let Some(question) = poll {
+        return Some(tr!("Poll: {question}", in "a message in a list: a poll, and what it asks"));
     }
     if view_once {
-        return Some("View-once media".into());
+        return Some(tr!("View-once media", in "a message in a list: a photo or video that can be seen once").into());
     }
     if let Some(s) = special {
         return Some(s.into());
     }
     if sticker {
-        return Some("Sticker".into());
+        return Some(tr!("Sticker", in "a message in a list: a sticker").into());
     }
     match files {
         [] => None,
-        [one] => Some(one.filter(|n| !n.trim().is_empty()).map_or_else(|| "1 attachment".into(), str::to_string)),
-        n => Some(format!("{} attachments", n.len())),
+        [Some(name)] if !name.trim().is_empty() => Some(name.to_string()),
+        n => Some(tr_n!(n = n.len(), "1 attachment", "{n} attachments")),
     }
 }
 

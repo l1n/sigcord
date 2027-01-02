@@ -24,6 +24,7 @@
 
 use crate::{other, Mgr, Reply, State};
 use base64::Engine as _;
+use guild_core::{lang, tr};
 use guild_core::backend::{BResult, BackendError, BackendEvent, RequestAnswer};
 use guild_core::ids::{dm_peer, now_ms, Aci, GroupId};
 use presage::libsignal_service::protocol::ServiceId;
@@ -58,6 +59,7 @@ pub(crate) async fn handle(m: Mgr, st: &State, cmd: SpamCmd) {
 /// The path and body of one report, checked: an ACI and a GUID (both
 /// UUIDs, so nothing else can ride in the path), and the token as Signal's
 /// apps encode it (base64 with padding), or null.
+// Not translated: ours, or Signal's, and nothing a person can mend.
 pub(crate) fn request_parts(sender: &Aci, guid: &str, token: Option<&[u8]>) -> BResult<(String, Vec<u8>)> {
     let aci = Uuid::parse_str(&sender.0).map_err(|_| other("not an ACI"))?;
     let guid = Uuid::parse_str(guid).map_err(|_| other("not a server GUID"))?;
@@ -80,12 +82,13 @@ pub(crate) fn build(push: &PushService, sender: &Aci, guid: &str, token: Option<
 /// stops there, saying how many went.
 pub(crate) async fn report(m: &Mgr, sender: &Aci, guids: &[String]) -> BResult<()> {
     if guids.is_empty() || guids.len() > guild_core::report::MAX_GUIDS {
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         return Err(other("a spam report names one to three messages"));
     }
     let push = crate::admin::identified_push(m)?;
     let token = crate::mapping::uuid_of(sender).and_then(crate::spam_token::of);
     for (i, g) in guids.iter().enumerate() {
-        let sent = build(&push, sender, g, token.as_deref())?.send().await.map_err(|e| other(format!("could not reach Signal: {e}")));
+        let sent = build(&push, sender, g, token.as_deref())?.send().await.map_err(|e| other(lang::because(tr!("could not reach Signal", in "why something wasn't saved or sent, and what the system says follows"), &e.to_string())));
         if let Err(e) = match sent {
             Ok(resp) => crate::admin::checked_bytes(resp).await.map(|_| ()),
             Err(e) => Err(e),
@@ -102,6 +105,7 @@ pub(crate) async fn report(m: &Mgr, sender: &Aci, guids: &[String]) -> BResult<(
 /// (Signal-Android's `MultiDeviceMessageRequestResponseJob`): SPAM, or
 /// BLOCK_AND_SPAM, for the chat's person, or for the group by its id
 /// (Signal's 32-byte group identifier, which our `GroupId` is).
+// Not translated: ours, or Signal's, and nothing a person can mend.
 pub(crate) fn sync_message(chat: &GroupId, block: bool) -> BResult<SyncMessage> {
     let t = if block { Type::BlockAndSpam } else { Type::Spam };
     let mut r = MessageRequestResponse { r#type: Some(t as i32), ..Default::default() };

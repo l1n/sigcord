@@ -13,6 +13,7 @@ use super::session::{call_key, ring_key, Card, GroupCallState};
 use super::words::{self, Ring};
 use super::{DirectPhase, GroupCallPhase};
 use crate::ids::Aci;
+use crate::tr;
 
 /// The call screen: who or where, how it's going, and its buttons.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -101,12 +102,12 @@ fn button(id: Press, label: &'static str, on: bool) -> Button {
 /// A group call's state in a few words, for the call screen.
 pub fn group_status(phase: &GroupCallPhase) -> &'static str {
     match phase {
-        GroupCallPhase::Connecting => "Connecting…",
-        GroupCallPhase::Joining => "Joining…",
-        GroupCallPhase::Waiting => "Waiting to be let in…",
-        GroupCallPhase::Joined => "Voice connected",
-        GroupCallPhase::Reconnecting => "Reconnecting…",
-        GroupCallPhase::Left | GroupCallPhase::Ended(_) => "Call ended",
+        GroupCallPhase::Connecting => super::words::CONNECTING.text(),
+        GroupCallPhase::Joining => tr!("Joining…", in "a call you're about to be in"),
+        GroupCallPhase::Waiting => tr!("Waiting to be let in…", in "a call"),
+        GroupCallPhase::Joined => tr!("Voice connected", in "a call in a group or a channel: you're in it"),
+        GroupCallPhase::Reconnecting => tr!("Reconnecting…", in "a call"),
+        GroupCallPhase::Left | GroupCallPhase::Ended(_) => super::words::CALL_ENDED.text(),
     }
 }
 
@@ -117,8 +118,9 @@ impl GroupCallState {
     /// just ended (for as long as that's said). None: it goes. `speaker`:
     /// the phone's loudspeaker is on (the phone holds that, not the call).
     pub fn call_screen(&self, names: &Names, speaker: bool, now: u64) -> Option<CallScreen> {
-        let mute = |muted: bool| button(Press::Mute, if muted { "Unmute" } else { "Mute" }, muted);
-        let loud = button(Press::Speaker, "Speaker", speaker);
+        let mute = |muted: bool| button(Press::Mute, if muted { tr!("Unmute", in "a button in a call: your microphone is on again") } else { tr!("Mute", in "a button in a call: turns your microphone off") }, muted);
+        let loud = button(Press::Speaker, tr!("Speaker", in "a button in a call: the phone's loudspeaker"), speaker);
+        let decline = tr!("Decline", in "a button: turns a ringing call down");
         match self.card() {
             Some(Card::Incoming) => {
                 let l = self.direct.live.as_ref()?;
@@ -128,7 +130,7 @@ impl GroupCallState {
                     status: l.status(now),
                     bad: false,
                     ringing: true,
-                    buttons: vec![button(Press::Decline, "Decline", false), button(Press::Accept, "Accept", false)],
+                    buttons: vec![button(Press::Decline, decline, false), button(Press::Accept, tr!("Accept", in "a button: answers a ringing call"), false)],
                     tick: false,
                 });
             }
@@ -142,7 +144,7 @@ impl GroupCallState {
                     status: w.body,
                     bad: false,
                     ringing: true,
-                    buttons: vec![button(Press::Decline, "Decline", false), button(Press::Join, "Join", false)],
+                    buttons: vec![button(Press::Decline, decline, false), button(Press::Join, tr!("Join", in "a button: joins a group's call that's ringing"), false)],
                     tick: false,
                 });
             }
@@ -155,7 +157,7 @@ impl GroupCallState {
                 status: l.status(now),
                 bad: false,
                 ringing: false,
-                buttons: vec![mute(l.mute.mic_off()), loud, button(Press::Hangup, "End", false)],
+                buttons: vec![mute(l.mute.mic_off()), loud, button(Press::Hangup, tr!("End", in "a button: hangs up a call"), false)],
                 tick: l.phase == DirectPhase::Connected,
             });
         }
@@ -163,7 +165,7 @@ impl GroupCallState {
             let p = names.place(&g.group);
             // A stage's audience can't talk: no Mute to press.
             let mut buttons = if self.listener() { vec![] } else { vec![mute(g.mute.mic_off())] };
-            buttons.extend([loud, button(Press::Hangup, "Leave", false)]);
+            buttons.extend([loud, button(Press::Hangup, tr!("Leave", in "a button: leaves a group's call, which goes on without you"), false)]);
             return Some(CallScreen {
                 key: format!("group-{}", g.group.to_base64()),
                 title: words::place_label(&p.place, p.server.as_deref()),

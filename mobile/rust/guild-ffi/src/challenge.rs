@@ -14,6 +14,7 @@
 //! ```
 
 use crate::Session;
+use crate::refusal::{err_json, panicked};
 use guild_core::challenge::{CAPTCHA_URL, DEMO_PAGE};
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -26,10 +27,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !matches!(method, "challenge" | "answer_challenge" | "demo_demand_challenge") {
         return None;
     }
-    let out = catch_unwind(AssertUnwindSafe(|| handle(s, method, &head))).unwrap_or_else(|_| Err(anyhow::anyhow!("internal error (panic)")));
+    let out = catch_unwind(AssertUnwindSafe(|| handle(s, method, &head))).unwrap_or_else(|_| Err(panicked()));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -49,6 +50,7 @@ fn handle(s: &Arc<Session>, method: &str, req: &Value) -> anyhow::Result<Value> 
             json!(s.rt.block_on(c.answer_challenge(token, captcha))?)
         }
         _ => {
+            // Not translated: the demo.
             let (net, me) = demo.ok_or_else(|| anyhow::anyhow!("only the demo can ask for a check"))?;
             net.demand_challenge(&me);
             Value::Null

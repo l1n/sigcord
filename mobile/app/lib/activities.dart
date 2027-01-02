@@ -8,6 +8,7 @@
 import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -99,7 +100,7 @@ class ActivityTray extends StatelessWidget {
                 dense: true,
                 leading: _rocket(32, 18),
                 title: Text(a['name'] as String? ?? '', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
-                subtitle: Text('${a['app']} · ${a['host']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(Pure.facts([a['app'] as String?, a['host'] as String?]), maxLines: 1, overflow: TextOverflow.ellipsis),
                 onTap: () => onStart(a),
               ),
           ]),

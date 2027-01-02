@@ -7,21 +7,23 @@
 use crate::backend::Attachment;
 use crate::stored::StoredMessage;
 use crate::ids::Aci;
+use crate::lang::Word;
 use crate::media::{kind, Kind};
 use crate::when::Local;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// Opening it, from a chat's header or details.
-pub const TITLE: &str = "Photos, Files and Links";
+pub const TITLE: Word = word!("Photos, Files and Links");
 /// Under a list once it's all there. True of every device: one that was
 /// linked late has less.
-pub const END: &str = "That's all this device has. Anything older isn't on it.";
-pub const LOADING: &str = "Loading…";
+pub const END: Word = word!("That's all this device has. Anything older isn't on it.", in "under the last of a chat's photos, files or links");
+pub const LOADING: Word = word!("Loading…", in "under a list: more of it is on its way");
 /// There instead when a page couldn't be read, on the phone (the desktop
 /// asks core itself, which can't fail).
-pub const FAILED: &str = "Couldn't load the rest. Tap to try again.";
+pub const FAILED: Word = word!("Couldn't load the rest. Tap to try again.", in "under a chat's photos, files or links");
 /// An item's own action, beside Forward.
-pub const GO_TO: &str = "Go to Message";
+pub const GO_TO: Word = word!("Go to Message", in "a button on a photo, a file or a link: shows the message it came in");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,19 +41,19 @@ impl Tab {
 
     pub fn name(self) -> &'static str {
         match self {
-            Tab::Media => "Photos and Videos",
-            Tab::Files => "Files",
-            Tab::Links => "Links",
-            Tab::Audio => "Audio",
+            Tab::Media => tr!("Photos and Videos", in "a tab: which of the things in a chat are shown"),
+            Tab::Files => tr!("Files", in "a tab: which of the things in a chat are shown"),
+            Tab::Links => tr!("Links", in "a tab: which of the things in a chat are shown"),
+            Tab::Audio => tr!("Audio", in "a tab: which of the things in a chat are shown"),
         }
     }
 
     pub fn empty(self) -> &'static str {
         match self {
-            Tab::Media => "No photos or videos",
-            Tab::Files => "No files",
-            Tab::Links => "No links",
-            Tab::Audio => "No voice messages or other audio",
+            Tab::Media => tr!("No photos or videos", in "a chat has none"),
+            Tab::Files => tr!("No files", in "a chat has none"),
+            Tab::Links => tr!("No links", in "a chat has none"),
+            Tab::Audio => tr!("No voice messages or other audio", in "a chat has none"),
         }
     }
 
@@ -64,11 +66,11 @@ impl Tab {
 /// The screen's words that take nothing, for the phone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub title: &'static str,
-    pub end: &'static str,
-    pub loading: &'static str,
-    pub failed: &'static str,
-    pub go_to: &'static str,
+    pub title: Word,
+    pub end: Word,
+    pub loading: Word,
+    pub failed: Word,
+    pub go_to: Word,
     pub forward: &'static str,
     pub tabs: Vec<TabWords>,
 }
@@ -82,7 +84,7 @@ pub struct TabWords {
 
 pub fn words() -> Words {
     let tabs = Tab::ALL.into_iter().map(|t| TabWords { id: t, name: t.name(), empty: t.empty() }).collect();
-    Words { title: TITLE, end: END, loading: LOADING, failed: FAILED, go_to: GO_TO, forward: crate::forward::ACTION, tabs }
+    Words { title: TITLE, end: END, loading: LOADING, failed: FAILED, go_to: GO_TO, forward: crate::forward::ACTION.text(), tabs }
 }
 
 /// The tab an attachment goes under.
@@ -114,11 +116,18 @@ pub fn tabs_of(m: &StoredMessage) -> [bool; 4] {
 /// Under a file's name or a link's title: "12 KB · Ada · Today at 2:05
 /// PM", a link's without the size.
 pub fn line(size: Option<u64>, author: &str, at: Local, now: Local, clock24: bool) -> String {
-    let who = format!("{author} · {}", crate::when::when_label(at, now, clock24));
-    match size {
-        Some(n) => format!("{} · {who}", crate::fmt::size_text(n)),
-        None => who,
-    }
+    crate::lang::facts([size.map(crate::fmt::size_text).unwrap_or_default(), author.into(), crate::when::when_label(at, now, clock24)])
+}
+
+/// Under a picture that's open large: its size in pixels, its file's (0:
+/// not known), and which it is of several. Each app had them in an order
+/// of its own.
+pub fn picture_line(size: Option<(u32, u32)>, bytes: u64, at: usize, of: usize) -> String {
+    crate::lang::facts([
+        size.map(|(w, h)| format!("{w}×{h}")).unwrap_or_default(),
+        if bytes > 0 { crate::fmt::size_text(bytes) } else { String::new() },
+        if of > 1 { tr!("{at} of {all}", in "which one of several pictures this is: 2 of 5", at = at + 1, all = of) } else { String::new() },
+    ])
 }
 
 /// Where a list goes on: before this message, newest first.

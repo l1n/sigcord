@@ -53,7 +53,7 @@ List<PickedFile> takeFiles(List<PickedFile> adding,
   }
   final s = Pure.stageFiles(filesJson(waiting), filesJson(adding));
   final words = [if (went != null && s.take.isNotEmpty) went, if (s.notice != null) s.notice!];
-  if (words.isNotEmpty) say(words.join(' '));
+  if (words.isNotEmpty) say(Pure.sentences(words));
   return [for (final i in s.take) adding[i]];
 }
 

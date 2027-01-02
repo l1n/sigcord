@@ -58,8 +58,8 @@ impl Waiting {
 
     /// "Ada", "Ada and Linus", "Ada, Linus, Grace, Bo, Cy and others".
     pub fn names(&self) -> String {
-        let others = self.more.then(|| "others".to_string());
-        crate::plain_group::names_line(&self.faces.iter().map(|f| f.person.name.clone()).chain(others).collect::<Vec<_>>())
+        let names: Vec<&str> = self.faces.iter().map(|f| f.person.name.as_str()).collect();
+        if self.more { crate::lang::and_others(&names) } else { crate::lang::list(&names) }
     }
 }
 

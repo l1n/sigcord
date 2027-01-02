@@ -137,6 +137,7 @@ fn words_are_readable_everywhere_on_every_wallpaper() {
                         roles.iter().for_each(|r| need("a role", *r, on, words));
                         need("mention_text", i.mention_text, on, words);
                         need("unread", i.unread, on, marks);
+                        need("a service's mark", mark_ink(0x5865f2, l.ground.unwrap()), on, marks);
                         need("line", i.line, on, marks);
                         need("spoiler", i.spoiler, on, marks);
                     }
@@ -146,6 +147,22 @@ fn words_are_readable_everywhere_on_every_wallpaper() {
     }
     let some: Vec<String> = fail.iter().take(40).map(|(k, v)| format!("{k} {}", v.1)).collect();
     assert!(fail.is_empty(), "{} of them, such as\n{}", fail.len(), some.join("\n"));
+}
+
+/// Discord's logo where there's no wallpaper: blurple, or near it, and it
+/// stands out on a message that's hovered, jumped to or mentions us.
+#[test]
+fn a_services_mark_stands_out_in_every_theme() {
+    for (theme, base) in themes() {
+        for (high, least) in [(false, MARKS), (true, HIGH.1)] {
+            let t = Theme { high, ..base };
+            let ink = mark_ink(0x5865f2, plain_ground(&t));
+            for on in [t.chat, t.hover, mix(t.chat, t.mention_bar, 0.15), mix(t.chat, t.accent, 0.2)] {
+                assert!(contrast(ink, on) >= least, "{theme}, high {high}: {ink:06x} on {on:06x}");
+            }
+            assert!((Lch::of(ink).h - Lch::of(0x5865f2).h).abs() < 3.0, "{theme}: {ink:06x} is still blurple");
+        }
+    }
 }
 
 /// Without a wallpaper it's all as it was before there were tints: the

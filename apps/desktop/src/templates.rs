@@ -12,6 +12,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::button_words::CANCEL;
+use guild_core::server_words::{overview, template as words};
 use guild_core::template::Template;
 use std::time::{Duration, Instant};
 
@@ -55,11 +57,11 @@ impl TemplateForm {
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open Template".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(words::WORDS.open_title.text().into()) }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
-            let text = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()));
+            let text = std::fs::read_to_string(&path).map_err(|e| words::unreadable(&path.display().to_string(), &e.to_string()));
             let _ = this.update_in(cx, |f, w, cx| match text {
                 Ok(text) => {
                     f.json.update(cx, |s, cx| s.set_value(text, w, cx));
@@ -98,18 +100,14 @@ impl TemplateForm {
         .detach();
         let app = self.app.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let res = h.await;
+            let res = crate::outcome::of(h.await);
             let _ = this.update_in(cx, |f, w, cx| match res {
-                Ok(Ok(sid)) => {
+                Ok(sid) => {
                     w.close_dialog(cx);
                     app.update(cx, |a, cx| a.select_server(sid.0, cx));
                 }
-                Ok(Err(e)) => {
-                    f.step = Step::Failed(e.to_string());
-                    cx.notify()
-                }
-                Err(e) => {
-                    f.step = Step::Failed(e.to_string());
+                Err(why) => {
+                    f.step = Step::Failed(why);
                     cx.notify()
                 }
             });
@@ -142,9 +140,9 @@ impl TemplateForm {
 
 impl Render for TemplateForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
+        let label = |s: SharedString| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let parsed: AnyElement = match &self.parsed {
-            None => div().pt_1().text_xs().text_color(t::faint()).words("Paste a template someone shared, or open a .json file.").into_any_element(),
+            None => div().pt_1().text_xs().text_color(t::faint()).words(words::WORDS.empty_hint.text()).into_any_element(),
             Some(Err(e)) => div().pt_1().text_xs().text_color(t::danger_text()).words(e.clone()).into_any_element(),
             Some(Ok(t)) => div()
                 .pt_1()
@@ -153,8 +151,8 @@ impl Render for TemplateForm {
                 .gap_1p5()
                 .text_xs()
                 .text_color(t::green())
-                .child(tw::icon("circle-check", px(12.)).text_color(t::green()))
-                .words(format!("{} — {}", t.name, t.summary()))
+                .child(tw::icon("circle-check", px(12.)).flex_none().text_color(t::green()))
+                .child(div().min_w(px(0.)).words(t.line()))
                 .into_any_element(),
         };
         let progress: Option<AnyElement> = match &self.step {
@@ -174,20 +172,21 @@ impl Render for TemplateForm {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w(px(0.))
                                 .flex()
                                 .flex_col()
-                                .child(div().text_sm().text_color(t::text_strong()).words(format!("Creating {n} Signal group{} for the channels…", if *n == 1 { "" } else { "s" })))
-                                .child(div().text_xs().text_color(t::muted()).words(format!("Each channel is its own Signal group, made one at a time. {secs}s so far."))),
+                                .child(div().text_sm().text_color(t::text_strong()).words(words::creating(*n)))
+                                .child(div().text_xs().text_color(t::muted()).words(words::creating_note(secs))),
                         )
                         .into_any_element(),
                 )
             }
-            Step::Failed(e) => Some(div().mt_3().text_sm().text_color(t::danger_text()).words(format!("Couldn't create the server: {e}")).into_any_element()),
+            Step::Failed(e) => Some(div().mt_3().text_sm().text_color(t::danger_text()).words(words::not_made(e)).into_any_element()),
         };
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).words("A template brings channels, categories, roles, permissions, AutoMod and rules. Not members, messages or emoji."))
+            .child(div().text_sm().text_color(t::muted()).words(words::WORDS.create_intro.text()))
             .child(
                 div()
                     .pt_3()
@@ -195,13 +194,13 @@ impl Render for TemplateForm {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("TEMPLATE"))
-                    .child(Button::new("open-template").ghost().label("Open File…").on_click(cx.listener(|f, _, w, cx| f.open_file(w, cx)))),
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(words::WORDS.template_heading.text()))
+                    .child(Button::new("open-template").ghost().label(words::WORDS.open_file.text()).on_click(cx.listener(|f, _, w, cx| f.open_file(w, cx)))),
             )
-            .child(div().h(px(150.)).child(Textarea::new(&self.json).aria_label("Template").h_full()))
+            .child(div().h(px(150.)).child(Textarea::new(&self.json).aria_label(words::WORDS.template.text()).h_full()))
             .child(parsed)
-            .child(label("SERVER NAME"))
-            .child(Input::new(&self.name).aria_label("Server name"))
+            .child(label(overview::WORDS.name_heading.text().into()))
+            .child(Input::new(&self.name).aria_label(overview::WORDS.name.text()))
             .children(progress)
     }
 }
@@ -215,7 +214,7 @@ pub fn open_from_template(app: Entity<GuildApp>, json: Option<String>, window: &
         }
         s
     });
-    let name = cx.new(|cx| InputState::new(window, cx).placeholder("Server name"));
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder(overview::WORDS.name.text()));
     let form = cx.new(|cx| {
         let sub = cx.subscribe_in(&area, window, |f: &mut TemplateForm, _, ev: &InputEvent, w, cx| {
             if let InputEvent::Change = ev {
@@ -231,14 +230,14 @@ pub fn open_from_template(app: Entity<GuildApp>, json: Option<String>, window: &
     window.open_dialog(cx, move |d, _, cx| {
         let ready = f2.read(cx).ready();
         let f3 = f2.clone();
-        d.title("Create from Template").w(px(520.)).child(f2.clone()).footer(
+        d.title(words::WORDS.create_title.text()).w(px(520.)).child(f2.clone()).footer(
             div()
                 .flex()
                 .justify_end()
                 .gap_2()
                 .pt_3()
-                .child(Button::new("tpl-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
-                .child(Button::new("tpl-create").primary().label("Create Server").disabled(!ready).on_click(move |_, w, cx| f3.update(cx, |f, cx| f.create(w, cx)))),
+                .child(Button::new("tpl-cancel").ghost().label(CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx)))
+                .child(Button::new("tpl-create").primary().label(words::WORDS.create.text()).disabled(!ready).on_click(move |_, w, cx| f3.update(cx, |f, cx| f.create(w, cx)))),
         )
     });
     form
@@ -248,7 +247,7 @@ pub fn open_from_template(app: Entity<GuildApp>, json: Option<String>, window: &
 pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mut App) -> (AnyElement, Option<String>) {
     let json = app.read(cx).client.export_template(sid);
     let body: AnyElement = match &json {
-        Err(e) => div().text_sm().text_color(t::danger_text()).words(e.to_string()).into_any_element(),
+        Err(e) => div().text_sm().text_color(t::danger_text()).words(crate::outcome::why(e)).into_any_element(),
         Ok(j) => {
             let summary_line = Template::parse(j).map(|t| t.summary()).unwrap_or_default();
             let preview: String = j.lines().take(40).collect::<Vec<_>>().join("\n");
@@ -256,7 +255,7 @@ pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mu
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().flex().items_center().gap_2().text_sm().text_color(t::text_strong()).child(tw::icon("layout-template", px(16.)).text_color(t::muted())).words(summary_line))
+                .child(div().flex().items_center().gap_2().text_sm().text_color(t::text_strong()).child(tw::icon("layout-template", px(16.)).flex_none().text_color(t::muted())).child(div().min_w(px(0.)).words(summary_line)))
                 .child(
                     div()
                         .id("template-json")

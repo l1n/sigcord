@@ -14,6 +14,8 @@
 //! memory its pictures take are checked against the limits here before
 //! anything is decoded.
 
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
 use crate::desktop_os::DesktopOs;
 
 /// How to play.
@@ -118,6 +120,22 @@ pub fn picture_fits(width: u32, height: u32, kept: u32, bytes: u32) -> bool {
 
 // ------------------------------------------------------------- the words
 
+/// A picture's or a sound's format that isn't decoded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// By its own name, the same in every language.
+    Named(&'static str),
+    /// A kind of that one the decoder doesn't know, and its word for it
+    /// (none for a sound's).
+    Uncommon(&'static str, String),
+    Protected,
+    /// Only the sound's: the file doesn't say which.
+    Mp3OrOldAac,
+    /// Only the sound's.
+    Uncompressed,
+    Unknown,
+}
+
 /// Why a video can't play in the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -129,7 +147,7 @@ pub enum Why {
     /// and height.
     TooLarge(u32, u32),
     /// A format this player doesn't decode: "VP9", "WebM".
-    Format(String),
+    Format(Format),
     /// Damaged, cut short before its first picture, or not a video.
     Damaged,
     /// The file couldn't be read.
@@ -140,12 +158,15 @@ impl Why {
     /// What the person is told where the video would play.
     pub fn say(&self) -> String {
         match self {
-            Why::TooBig => format!("This video is over {} MB, too big to play here.", MOST_BYTES >> 20),
-            Why::TooLong => format!("This video is over {} hours long, too long to play here.", MOST_MS / 3_600_000),
-            Why::TooLarge(w, h) => format!("This video's picture is {w}×{h}, too large to play here."),
-            Why::Format(name) => format!("This video is {name}, which doesn't play here."),
-            Why::Damaged => "This video is damaged, so it can't play here.".into(),
-            Why::Unreadable => "This video's file couldn't be read.".into(),
+            Why::TooBig => tr!("This video is over {size} MB, too big to play here.", size = MOST_BYTES >> 20),
+            Why::TooLong => tr_n!(hours = MOST_MS / 3_600_000, "This video is over {hours} hours long, too long to play here."),
+            Why::TooLarge(w, h) => tr!("This video's picture is {width}×{height}, too large to play here.", width = w, height = h),
+            Why::Format(Format::Named(name)) => tr!("This video is {format}, which doesn't play here.", in "{format} is a name: VP9", format = name),
+            Why::Format(Format::Uncommon(name, what)) => tr!("This video is an uncommon kind of {format} ({what}), which doesn't play here.", in "{format} is a name: H.264", format = name),
+            Why::Format(Format::Protected) => tr!("This video is copy-protected, which doesn't play here.").into(),
+            Why::Format(_) => tr!("This video is in a format sigcord doesn't know, which doesn't play here.").into(),
+            Why::Damaged => tr!("This video is damaged, so it can't play here.").into(),
+            Why::Unreadable => tr!("This video's file couldn't be read.").into(),
         }
     }
 }
@@ -158,32 +179,38 @@ impl std::fmt::Display for Why {
 
 /// Said after [`Why::say`] where the system's player can have it instead
 /// (an ordinary video: not a GIF, never view-once).
-pub const ELSEWHERE: &str = "Open it in your video player instead.";
+pub const ELSEWHERE: Word = word!("Open it in your video player instead.", in "a video that doesn't play here");
 
 /// [`ELSEWHERE`] on that desktop: a browser can only download it.
-pub const fn elsewhere(os: DesktopOs) -> &'static str {
+pub fn elsewhere(os: DesktopOs) -> &'static str {
     match os {
-        DesktopOs::Web => "Download it to play it.",
-        _ => ELSEWHERE,
+        DesktopOs::Web => tr!("Download it to play it.", in "a video"),
+        _ => ELSEWHERE.text(),
     }
 }
 
 /// The button that does it.
-pub const fn elsewhere_button(os: DesktopOs) -> &'static str {
+pub fn elsewhere_button(os: DesktopOs) -> &'static str {
     match os {
-        DesktopOs::Web => "Download",
-        _ => "Open in your video player",
+        DesktopOs::Web => tr!("Download", in "a button on a video"),
+        _ => tr!("Open in your video player", in "a button on a video"),
     }
 }
 
 /// The mute button of a video whose sound is in a format the player
 /// doesn't decode.
-pub fn no_sound(format: &str) -> String {
-    format!("This video's sound is {format}, which doesn't play here")
+pub fn no_sound(format: &Format) -> String {
+    match format {
+        Format::Named(name) => tr!("This video's sound is {format}, which doesn't play here", in "{format} is a name: Opus", format = name),
+        Format::Uncommon(name, _) => tr!("This video's sound is an uncommon kind of {format}, which doesn't play here", in "{format} is a name: AAC", format = name),
+        Format::Mp3OrOldAac => tr!("This video's sound is MP3 or an old kind of AAC, which doesn't play here").into(),
+        Format::Uncompressed => tr!("This video's sound is uncompressed, which doesn't play here").into(),
+        _ => tr!("This video's sound is in a format sigcord doesn't know, which doesn't play here").into(),
+    }
 }
 
 /// The mute button where the computer has no sound output that opens.
-pub const NO_OUTPUT: &str = "No sound output: this video plays silently";
+pub const NO_OUTPUT: Word = word!("No sound output: this video plays silently");
 
 #[cfg(any(test, feature = "video"))]
 mod decode;

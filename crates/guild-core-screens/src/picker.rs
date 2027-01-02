@@ -5,6 +5,8 @@
 
 use crate::backend::Sticker;
 use crate::ids::PackRef;
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// The panel's three choices.
@@ -72,8 +74,8 @@ pub struct StickerSection {
 /// The title over the server's emoji among the stickers.
 pub fn server_emoji_title(server: &str) -> String {
     match server.trim() {
-        "" => "Server emoji, sent big".into(),
-        s => format!("{s} emoji, sent big"),
+        "" => tr!("Server emoji, sent big").into(),
+        server => tr!("{server} emoji, sent big", in "a server's own emoji, among the stickers"),
     }
 }
 
@@ -83,7 +85,7 @@ pub fn server_emoji_title(server: &str) -> String {
 /// the stickers; but as a sticker is the only way people on Signal's own
 /// app see one, they stay.
 pub fn in_order(recents: Vec<Sticker>, packs: Vec<StickerSection>) -> Vec<StickerSection> {
-    let recent = (!recents.is_empty()).then(|| StickerSection { key: "recent".into(), kind: SectionKind::Recent, title: WORDS.recent.into(), pack: None, cover: None, stickers: Some(recents) });
+    let recent = (!recents.is_empty()).then(|| StickerSection { key: "recent".into(), kind: SectionKind::Recent, title: WORDS.recent.text().into(), pack: None, cover: None, stickers: Some(recents) });
     let (emoji, packs): (Vec<_>, Vec<_>) = packs.into_iter().partition(|p| p.kind == SectionKind::Emoji);
     // A pack with nothing in it has nothing to show or jump to.
     recent.into_iter().chain(packs).chain(emoji).filter(|s| s.stickers.as_ref().is_none_or(|l| !l.is_empty())).collect()
@@ -106,66 +108,67 @@ pub fn suggest_query(text: &str) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
     /// The composer's button, and the same one while the panel is open.
-    pub open: &'static str,
-    pub keyboard: &'static str,
+    pub open: Word,
+    pub keyboard: Word,
     /// The computer's three buttons, each with a panel of its own.
-    pub open_emoji: &'static str,
-    pub open_gifs: &'static str,
-    pub open_stickers: &'static str,
-    pub emoji: &'static str,
-    pub gifs: &'static str,
-    pub stickers: &'static str,
+    pub open_emoji: Word,
+    pub open_gifs: Word,
+    pub open_stickers: Word,
+    pub emoji: Word,
+    pub gifs: Word,
+    pub stickers: Word,
     /// Each choice's search box.
-    pub search_emoji: &'static str,
-    pub search_gifs: &'static str,
-    pub search_stickers: &'static str,
-    pub clear_search: &'static str,
+    pub search_emoji: Word,
+    pub search_gifs: Word,
+    pub search_stickers: Word,
+    pub clear_search: Word,
     /// Sections: Recent for stickers, Frequently Used for emoji.
-    pub recent: &'static str,
-    pub frequent: &'static str,
-    pub results: &'static str,
-    pub no_emoji: &'static str,
-    pub no_stickers: &'static str,
+    pub recent: Word,
+    pub frequent: Word,
+    pub results: Word,
+    pub no_emoji: Word,
+    pub no_stickers: Word,
     /// The stickers' last tiles, and the button to manage packs.
-    pub add_pack: &'static str,
-    pub make_sticker: &'static str,
-    pub manage: &'static str,
+    pub add_pack: Word,
+    pub make_sticker: Word,
+    pub manage: Word,
     /// No packs at all.
-    pub none_yet: &'static str,
-    pub none_yet_note: &'static str,
+    pub none_yet: Word,
+    pub none_yet_note: Word,
     /// A pack whose list couldn't be read, with a tap to try again.
-    pub pack_failed: &'static str,
+    pub pack_failed: Word,
     /// The handle at the panel's top, for a screen reader.
-    pub taller: &'static str,
-    pub shorter: &'static str,
+    pub taller: Word,
+    pub shorter: Word,
 }
 
 pub const WORDS: Words = Words {
-    open: "Emoji, GIFs and stickers",
-    keyboard: "Keyboard",
-    open_emoji: "Select Emoji",
-    open_gifs: "Send a GIF",
-    open_stickers: "Send a Sticker",
-    emoji: "Emoji",
-    gifs: "GIFs",
-    stickers: "Stickers",
-    search_emoji: "Search emoji",
-    search_gifs: "Search GIPHY",
-    search_stickers: "Search stickers by emoji or name",
-    clear_search: "Clear search",
-    recent: "Recent",
-    frequent: "Frequently Used",
-    results: "Results",
-    no_emoji: "No emoji match that search.",
-    no_stickers: "No stickers match that. Try an emoji, or a word like “heart”.",
-    add_pack: "Add a pack",
-    make_sticker: "Make a sticker",
-    manage: "Manage sticker packs",
-    none_yet: "No stickers yet",
-    none_yet_note: "Sticker packs you install in Signal show here. Tap a sticker someone sent to add its pack.",
-    pack_failed: "Couldn’t load this pack. Tap to try again.",
-    taller: "Show more",
-    shorter: "Show less",
+    open: word!("Emoji, GIFs and stickers"),
+    keyboard: word!("Keyboard", in "a button: back to the keyboard, from the emoji, GIFs and stickers in its place"),
+    open_emoji: word!("Select Emoji", in "a button by the message box: opens the emoji"),
+    open_gifs: word!("Send a GIF"),
+    open_stickers: word!("Send a Sticker"),
+    emoji: word!("Emoji", in "a tab, beside GIFs and Stickers"),
+    gifs: word!("GIFs", in "a tab, beside Emoji and Stickers"),
+    stickers: word!("Stickers", in "a tab, beside Emoji and GIFs"),
+    search_emoji: word!("Search emoji", in "in an empty search box"),
+    search_gifs: word!("Search GIPHY", in "in an empty search box: GIPHY is the service the GIFs are from"),
+    search_stickers: word!("Search stickers by emoji or name"),
+    clear_search: word!("Clear search", in "a button: empties the search box"),
+    recent: word!("Recent", in "a heading: the stickers you sent last"),
+    frequent: word!("Frequently Used", in "a heading: the emoji you use most"),
+    results: word!("Results", in "a heading: the emoji or stickers a search found"),
+    no_emoji: word!("No emoji match that search."),
+    // For translators: “heart” is a word that finds stickers by their emoji. That works in English only.
+    no_stickers: word!("No stickers match that. Try an emoji, or a word like “heart”."),
+    add_pack: word!("Add a pack", in "a button: more stickers"),
+    make_sticker: word!("Make a sticker"),
+    manage: word!("Manage sticker packs"),
+    none_yet: word!("No stickers yet"),
+    none_yet_note: word!("Sticker packs you install in Signal show here. Tap a sticker someone sent to add its pack."),
+    pack_failed: word!("Couldn’t load this pack. Tap to try again.", in "a pack of stickers"),
+    taller: word!("Show more", in "a button, as a screen reader says it: makes the panel of emoji, GIFs and stickers taller"),
+    shorter: word!("Show less", in "a button, as a screen reader says it: makes the panel of emoji, GIFs and stickers shorter"),
 };
 
 #[cfg(test)]

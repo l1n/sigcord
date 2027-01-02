@@ -136,7 +136,7 @@ mod tests {
     /// only its own enum's methods have them: these must too.
     #[test]
     fn each_method_has_vectors() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+        let dir = format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap());
         let vectored: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
             .filter_map(|f| serde_json::from_str::<Value>(&std::fs::read_to_string(f.unwrap().path()).ok()?).ok())

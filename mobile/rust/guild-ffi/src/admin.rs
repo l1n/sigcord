@@ -22,6 +22,7 @@
 //! audit log's words ride on `channels`, `servers`, `members` and
 //! `audit_log`; the small pure helpers are `sg_pure`'s (pure.rs).
 
+use crate::refusal::{bad_request, err_json};
 use super::Session;
 use guild_core::{Aci, RoleId, ServerId};
 use serde::Deserialize;
@@ -51,12 +52,12 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
             if matches!(serde_json::from_value::<AdminReq>(json!({"method": m})), Ok(AdminReq::Other)) {
                 return None;
             }
-            Err(anyhow::anyhow!("bad request: {e}"))
+            Err(bad_request(e))
         }
     };
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -85,6 +86,11 @@ mod tests {
         let out = ask(h, req.clone());
         assert!(out.get("err").is_none(), "{req} -> {out}");
         out["ok"].clone()
+    }
+
+    /// An audit log entry's line, without what's drawn bold.
+    fn plain(entry: &Value) -> String {
+        entry["line"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap()).collect()
     }
 
     /// The demo, ready, and Night Owls' id.
@@ -167,7 +173,7 @@ mod tests {
         // The audit log in words.
         let log = ok(h, json!({"method": "audit_log", "server": sid}));
         for e in log.as_array().unwrap() {
-            assert!(!e["verb"].as_str().unwrap().is_empty() && !e["group"].as_str().unwrap().is_empty(), "{e}");
+            assert!(!plain(e).is_empty() && !e["group"].as_str().unwrap().is_empty(), "{e}");
         }
         stop(h);
     }
@@ -192,14 +198,13 @@ mod tests {
         ok(h, json!({"method": "ban", "server": sid, "member": linus, "reason": "spamming"}));
         let log = ok(h, json!({"method": "audit_log", "server": sid}));
         let entry = |kind: &str| log.as_array().unwrap().iter().find(|e| e["kind"] == kind).cloned().unwrap();
-        let ban = entry("member_ban");
-        assert_eq!((ban["verb"].as_str(), ban["target_label"].as_str(), ban["reason_label"].as_str()), (Some("banned"), Some("Linus"), Some(": spamming")), "{ban}");
-        assert_eq!(entry("member_timeout")["reason_label"], ": cool off");
+        assert!(plain(&entry("member_ban")).ends_with(" banned Linus: spamming"), "{log}");
+        assert!(plain(&entry("member_timeout")).ends_with(" timed out Ada: cool off"), "{log}");
         // Without one: as before.
         ok(h, json!({"method": "kick", "server": sid, "member": ada}));
         let log = ok(h, json!({"method": "audit_log", "server": sid}));
         let kick = log.as_array().unwrap().iter().find(|e| e["kind"] == "member_kick").unwrap();
-        assert_eq!((kick["target_label"].as_str(), kick["reason_label"].as_str()), (Some("Ada"), Some("")), "{kick}");
+        assert!(plain(kick).ends_with(" kicked Ada"), "{kick}");
         stop(h);
     }
 

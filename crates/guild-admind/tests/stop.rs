@@ -90,8 +90,13 @@ fn tmp(tag: &str) -> PathBuf {
 /// The daemon with these flags and `--data DIR/data`, on the fake
 /// signal-cli (which notes its pid), once it says it's up.
 fn start(tag: &str, flags: &[&str]) -> Daemon {
+    start_with(tag, flags, &[])
+}
+
+/// With these in its and the fake's environment.
+fn start_with(tag: &str, flags: &[&str], env: &[(&str, &str)]) -> Daemon {
     let dir = tmp(tag);
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/../guild-signalcli/tests/fake_signal_cli.py");
+    let fake = format!("{}/../guild-signalcli/tests/fake_signal_cli.py", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let sc = dir.join("signal-cli");
     let pid = dir.join("signal-cli.pid");
     std::fs::write(&sc, format!("#!/bin/sh\necho $$ > '{}'\nexec python3 -I '{fake}' \"$@\"\n", pid.display())).unwrap();
@@ -104,6 +109,7 @@ fn start(tag: &str, flags: &[&str]) -> Daemon {
         .arg(dir.join("data"))
         .env("SIGNAL_CLI", &sc)
         .env("RUST_LOG", "info")
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -174,8 +180,9 @@ fn exits(d: &mut Daemon, since: Instant, after: &str) -> ExitStatus {
 }
 
 /// SIG`sig` (INT or TERM) with stdin still open: a clean stop, then gone
-/// within [`PROMPT`], stdout closed and signal-cli with it.
-fn stops_on(mut d: Daemon, sig: &str) {
+/// within [`PROMPT`], stdout closed and signal-cli with it. What it still
+/// said on stdout.
+fn stops_on(mut d: Daemon, sig: &str) -> Vec<String> {
     assert!(alive(d.signal_cli()), "signal-cli running before the stop");
     let sent = Instant::now();
     assert!(Command::new("kill").arg(format!("-{sig}")).arg(d.child.id().to_string()).status().unwrap().success());
@@ -186,14 +193,16 @@ fn stops_on(mut d: Daemon, sig: &str) {
     assert!(log.contains(&format!("SIG{sig}: stopping")), "{log}");
     assert!(log.contains("saved; exiting"), "{log}");
     // stdout closed: how Fletcher knows.
+    let mut said = vec![];
     loop {
         match d.out.recv_timeout(PROMPT) {
-            Ok(_) => continue,
+            Ok(l) => said.push(l),
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => panic!("stdout still open after the exit"),
         }
     }
     assert!(d.stdin.is_some(), "stdin was held open throughout");
+    said
 }
 
 fn socket(d: &Daemon) -> PathBuf {
@@ -245,6 +254,37 @@ fn plain_exits_on_sigint() {
 #[test]
 fn plain_exits_on_sigterm() {
     stops_on(start("pterm", &[]), "TERM");
+}
+
+/// Stopped while a post with a photo waits for Signal to have room, and
+/// another behind it, as when it's restarted in the middle of a copy. Both
+/// go, in order and once, the first as words with a link, and Fletcher, which
+/// wouldn't send them again, is told of both.
+#[test]
+fn what_waits_goes_before_it_stops() {
+    let sent = tmp("posts-sent").with_extension("jsonl");
+    let mut d = start_with("posts", FLETCHER, &[("FAKE_SIGNAL_ROOM", "0,30"), ("FAKE_SIGNAL_SENT", sent.to_str().unwrap())]);
+    bridge_answers(&mut d);
+    let photo = d.dir.join("fl-0a0a0a0a0a0a-owl.png");
+    std::fs::write(&photo, guild_core::png::draw_emoji(32, 0x3D5AFE, guild_core::png::Face::Eyes)).unwrap();
+    let post = |id: u64, files: serde_json::Value| serde_json::json!({"channel": 20 + id % 2, "id": id, "author": {"name": "Dee"}, "content": format!("owl {id}"), "files": files});
+    for (id, op, data) in [
+        (2, "mirror", serde_json::json!({"guild": {"id": 1, "name": "Guild"}, "channels": [{"id": 20, "name": "general"}, {"id": 21, "name": "owls"}]})),
+        (3, "post", post(1001, serde_json::json!([{"path": photo}]))),
+        (4, "post", post(1002, serde_json::json!([]))),
+    ] {
+        writeln!(d.stdin.as_mut().unwrap(), "{}", serde_json::json!({"id": id, "op": op, "data": data})).unwrap();
+    }
+    d.logged("Signal has no room for a message's files (Live)");
+    let said: Vec<serde_json::Value> = stops_on(d, "INT").iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    for id in [3, 4] {
+        let a = said.iter().find(|v| v["re"] == id).unwrap_or_else(|| panic!("no answer to {id}: {said:?}"));
+        assert!(a["ok"]["sent_at"].is_u64(), "{a}");
+    }
+    let went = std::fs::read_to_string(&sent).unwrap();
+    let went: Vec<String> = went.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["message"].as_str().unwrap().to_string()).filter(|m| m.contains("\nowl ")).collect();
+    assert!(went.len() == 2 && went[0].contains("owl 1001\n📎 owl.png") && went[0].ends_with("https://discord.com/channels/1/21/1001") && went[1].ends_with("owl 1002"), "{went:?}");
+    let _ = std::fs::remove_file(&sent);
 }
 
 /// What it always did, now on its own stdin thread: Fletcher gone (stdin

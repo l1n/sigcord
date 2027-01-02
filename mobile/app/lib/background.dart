@@ -12,10 +12,14 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
 Color get _warn => Palette.warning;
+
+/// What this page says (settings_words).
+Map<String, dynamic> get _words => (Pure.settingsWords['background'] as Map).cast<String, dynamic>();
 
 class NativeBackground {
   static const ch = MethodChannel('signal_guilds/background');
@@ -131,8 +135,8 @@ class _BackgroundSettingsState extends State<BackgroundSettings> with WidgetsBin
         padding: const EdgeInsets.all(20),
         child: Text(
             Platform.isIOS
-                ? 'iOS lets only Signal’s own app wake for calls and messages, so this app gets them while it’s open.'
-                : 'Loading…',
+                ? _words['iphone'] as String
+                : _words['loading'] as String,
             style: TextStyle(color: Palette.muted)),
       );
     }
@@ -140,8 +144,8 @@ class _BackgroundSettingsState extends State<BackgroundSettings> with WidgetsBin
     return Column(mainAxisSize: MainAxisSize.min, children: [
       SwitchListTile(
         secondary: const Icon(Icons.wifi_tethering_rounded),
-        title: const Text('Stay connected'),
-        subtitle: const Text('Get messages and calls while the app is closed. A quiet notification shows while it’s on.'),
+        title: Text(_words['stay'] as String),
+        subtitle: Text(_words['about_staying'] as String),
         value: stay,
         onChanged: (on) async {
           final r = await NativeBackground.setStay(on);
@@ -152,15 +156,15 @@ class _BackgroundSettingsState extends State<BackgroundSettings> with WidgetsBin
       if (stay && v['battery_exempt'] != true)
         ListTile(
           leading: Icon(Icons.battery_alert_rounded, color: _warn),
-          title: const Text('Let it run in the background'),
-          subtitle: const Text('Android’s battery saving cuts the connection otherwise.'),
+          title: Text(_words['battery'] as String),
+          subtitle: Text(_words['about_battery'] as String),
           onTap: NativeBackground.askBatteryExempt,
         ),
       if (stay && v['full_screen'] != true)
         ListTile(
           leading: Icon(Icons.ring_volume_rounded, color: _warn),
-          title: const Text('Show calls on the lock screen'),
-          subtitle: const Text('Android asks you to allow full-screen notifications for calls.'),
+          title: Text(_words['lock_screen'] as String),
+          subtitle: Text(_words['about_lock_screen'] as String),
           onTap: NativeBackground.fullScreenSettings,
         ),
       const SizedBox(height: 8),

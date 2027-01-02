@@ -422,7 +422,7 @@ impl GuildApp {
                         .says("Jump to Present")
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_present(cx)))
                         .child(div().flex_1().min_w(px(0.)).child(tw::line(&label, px(16.))))
-                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(guild_core::app_words::JUMP_TO_PRESENT))
+                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(guild_core::app_words::JUMP_TO_PRESENT.text()))
                         .child(tw::icon("arrow-down", px(16.)).text_color(t::on_accent())),
                 )
                 .into_any_element(),

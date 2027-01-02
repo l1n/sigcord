@@ -122,11 +122,11 @@ impl Client {
     }
 
     async fn edit_newest(&self, at: &TypedIn, old: &str, new: &str) -> CResult<()> {
-        let no = |why: String| Err(ClientError::Invalid(why));
+        let no = |why: String| Err(ClientError::Invalid(why.into()));
         let list = self.seen_messages(at)?;
         // A webhook's or followed post goes under our account but isn't ours.
         let Some(m) = list.iter().rev().find(|m| m.is_me && m.call.is_none() && m.webhook.is_none() && m.crosspost.is_none()) else {
-            return no(ts::NOTHING_TO_EDIT.into());
+            return no(ts::NOTHING_TO_EDIT.text().into());
         };
         let target = MessageRef { group: at.group, author: self.me(), sent_at: m.sent_at };
         self.not_yet_sent(&target)?;
@@ -134,7 +134,7 @@ impl Client {
             if self.inner.engine.lock().unwrap().in_archived_thread(&target) {
                 return Err(ClientError::ThreadArchived);
             }
-            return no(ts::CANT_EDIT.into());
+            return no(ts::CANT_EDIT.text().into());
         }
         let source = if m.source.is_empty() { &m.body } else { &m.source };
         // `:tada:` typed here is the 🎉 it became there.
@@ -144,7 +144,7 @@ impl Client {
             return no(ts::not_in_it(old));
         };
         if text.trim().is_empty() {
-            return no(ts::WOULD_BE_EMPTY.into());
+            return no(ts::WOULD_BE_EMPTY.text().into());
         }
         if text.trim_end() == source.trim_end() {
             return Ok(());

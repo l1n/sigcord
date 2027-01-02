@@ -7,6 +7,9 @@
 //! tag; the nonce is the chunk's number and whether it's the last, so one
 //! missing, moved or cut off doesn't open. A log is records written one at
 //! a time, each its length, a random nonce, ciphertext and tag.
+//!
+//! Not translated: its errors are the log's: a damaged disk's, or a wrong key's, which
+//! at_rest/words.rs says.
 
 use super::{create_private, no_key, random, read_up_to, Key, KeyId};
 use std::io::{self, Read, Seek, SeekFrom, Write};

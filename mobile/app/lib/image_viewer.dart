@@ -634,11 +634,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   List<Widget> _chrome(BuildContext context, int n) {
     final it = item;
     final dims = _size(it);
-    final details = [
-      if (it.size > 0) Pure.sizeText(it.size),
-      if (dims != null) '${dims.width.round()}×${dims.height.round()}',
-      if (n > 1) '${index + 1} of $n',
-    ].join(' · ');
+    final details = Pure.pictureLine(dims == null ? null : (dims.width.round(), dims.height.round()), it.size, index, n);
     final bytes = _got[it];
     const fg = Colors.white;
     Widget action(String key, IconData icon, String label, VoidCallback? onTap) => TextButton.icon(

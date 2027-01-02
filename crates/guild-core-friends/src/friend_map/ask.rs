@@ -10,6 +10,7 @@ use super::urgency::Carry;
 use super::wire::Payload;
 use super::{FriendMap, MapEvent, Out};
 use crate::ids::Aci;
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 const HOUR: u64 = 3_600_000;
@@ -66,26 +67,34 @@ impl Ask {
 /// An ask that came in, as a notification says it.
 pub fn notice(kind: AskKind, name: &str) -> (String, String) {
     match kind {
-        AskKind::Location => (format!("{name} asks to see you on the map"), "Nothing is shared unless you choose it".into()),
-        AskKind::Hang => (format!("{name} wants to hang out"), "Around now, if you are".into()),
+        AskKind::Location => (tr!("{name} asks to see you on the map"), tr!("Nothing is shared unless you choose it").into()),
+        AskKind::Hang => (tr!("{name} wants to hang out"), tr!("Around now, if you are", in "under: Ada wants to hang out").into()),
     }
 }
 
 pub fn answered_notice(kind: AskKind, yes: bool, name: &str) -> (String, String) {
-    match (kind, yes) {
-        (AskKind::Hang, true) => (format!("{name} is in"), "You asked to hang out".into()),
-        (AskKind::Hang, false) => (format!("{name}: maybe later"), "You asked to hang out".into()),
-        (AskKind::Location, true) => (format!("{name} shares with you now"), "You asked to see them on the map".into()),
-        (AskKind::Location, false) => (format!("{name}: maybe later"), "You asked to see them on the map".into()),
-    }
+    let title = match (kind, yes) {
+        (AskKind::Hang, true) => tr!("{name} is in", in "a friend's answer: they want to hang out too"),
+        (AskKind::Location, true) => tr!("{name} shares with you now", in "where they are, on the friend map"),
+        (_, false) => tr!("{name}: maybe later", in "a friend's answer, when asked to hang out or where they are"),
+    };
+    (title, match kind {
+        AskKind::Hang => tr!("You asked to hang out"),
+        AskKind::Location => tr!("You asked to see them on the map"),
+    }.into())
 }
 
 /// The buttons under an ask of theirs.
 pub fn answers(kind: AskKind) -> Vec<AnswerButton> {
     let b = |id, label: &str, short| AnswerButton { id, label: label.into(), short };
+    let later = b(Answer::Later, tr!("Maybe later", in "a button: answers a friend who asks something"), Some(tr!("Later", in "a small button: answers a friend who asks something with maybe later")));
     match kind {
-        AskKind::Location => vec![b(Answer::Yes, "Choose what to share…", Some("Share…")), b(Answer::Later, "Maybe later", Some("Later")), b(Answer::Never, "Don't let them ask again", Some("Never"))],
-        AskKind::Hang => vec![b(Answer::Yes, "I'm in", None), b(Answer::Later, "Maybe later", Some("Later"))],
+        AskKind::Location => vec![
+            b(Answer::Yes, tr!("Choose what to share…", in "a button: answers a friend who asks where you are"), Some(tr!("Share…", in "a small button: answers a friend who asks where you are"))),
+            later,
+            b(Answer::Never, tr!("Don't let them ask again", in "a button: answers a friend who asks where you are"), Some(tr!("Never", in "a small button: don't let a friend ask where you are again"))),
+        ],
+        AskKind::Hang => vec![b(Answer::Yes, tr!("I'm in", in "a button: answers a friend who wants to hang out"), None), later],
     }
 }
 
@@ -93,8 +102,8 @@ pub fn answers(kind: AskKind) -> Vec<AnswerButton> {
 pub fn asked(kind: AskKind, name: &str) -> String {
     match kind {
         // They may not have a map to see it on, and we can't tell.
-        AskKind::Location => format!("Asked {name}. They'll see it if they use the friend map."),
-        AskKind::Hang => format!("Asked {name}"),
+        AskKind::Location => tr!("Asked {name}. They'll see it if they use the friend map."),
+        AskKind::Hang => tr!("Asked {name}", in "said once it's gone: whether a friend wants to hang out"),
     }
 }
 
@@ -103,22 +112,23 @@ impl FriendMap {
     /// caller has checked that we've a 1:1 chat.
     pub fn may_ask(&self, who: &Aci, kind: AskKind, now: u64) -> Result<(), String> {
         if !self.state.enabled {
-            return Err("turn the map on first".into());
+            return Err(tr!("turn the map on first").into());
         }
         match kind {
-            AskKind::Location if self.state.heard.contains_key(who) => return Err("they share with you already".into()),
-            AskKind::Hang if !self.is_friend(who, now) => return Err("that's for friends on your map".into()),
+            AskKind::Location if self.state.heard.contains_key(who) => return Err(tr!("they share with you already").into()),
+            AskKind::Hang if !self.is_friend(who, now) => return Err(tr!("that's for friends on your map").into()),
             _ => {}
         }
         let mine = || self.state.asks.iter().filter(|a| a.mine && a.kind == kind);
         if mine().any(|a| &a.who == who && now.saturating_sub(a.at) < again(kind)) {
             return Err(match kind {
-                AskKind::Location => "you've asked them lately: once a week is plenty".into(),
-                AskKind::Hang => "you've asked them lately: give it three hours".into(),
-            });
+                AskKind::Location => tr!("you've asked them lately: once a week is plenty"),
+                AskKind::Hang => tr!("you've asked them lately: give it three hours"),
+            }
+            .into());
         }
         if kind == AskKind::Location && mine().filter(|a| now.saturating_sub(a.at) < 24 * HOUR).count() >= A_DAY {
-            return Err("that's enough asking for today".into());
+            return Err(tr!("that's enough asking for today").into());
         }
         Ok(())
     }
@@ -126,7 +136,7 @@ impl FriendMap {
     pub fn ask(&mut self, who: &Aci, kind: AskKind, now: u64) -> Result<Vec<Out>, String> {
         self.may_ask(who, kind, now)?;
         if !self.limiter.allow_act(now, &self.timings.caps) {
-            return Err("too many updates to your friends just now: try again in a minute".into());
+            return Err(tr!("too many updates to your friends just now: try again in a minute").into());
         }
         self.state.next_id = self.state.next_id.wrapping_add(1);
         let id = self.state.next_id;
@@ -154,13 +164,13 @@ impl FriendMap {
     /// Answer theirs. A yes to a location only opens the editor.
     pub fn answer(&mut self, who: &Aci, kind: AskKind, answer: Answer, name: &str, now: u64) -> Result<(Answered, Vec<Out>), String> {
         let mut out = vec![];
-        let i = self.state.asks.iter().position(|a| !a.mine && &a.who == who && a.kind == kind && a.answer.is_none() && a.shown(now)).ok_or("that ask is over")?;
+        let i = self.state.asks.iter().position(|a| !a.mine && &a.who == who && a.kind == kind && a.answer.is_none() && a.shown(now)).ok_or(tr!("that ask is over"))?;
         if kind == AskKind::Location && answer == Answer::Yes {
             return Ok((Answered { open_share: true, said: None }, out));
         }
         if answer == Answer::Never {
             if kind != AskKind::Location {
-                return Err("that's for asks for your location".into());
+                return Err(tr!("that's for asks for your location").into());
             }
             self.state.refused.insert(who.clone());
         }
@@ -171,9 +181,9 @@ impl FriendMap {
         out.push(Out::Send { to: who.clone(), payload: Payload::Answer { k: kind, id, y: yes }, carry: Carry::Urgent });
         self.changed(&mut out);
         let said = match answer {
-            Answer::Yes => format!("Told {name} you're in"),
-            Answer::Later => format!("Told {name} maybe later"),
-            Answer::Never => format!("{name} can't ask for your location any more. They were told maybe later."),
+            Answer::Yes => tr!("Told {name} you're in", in "said once it's gone: you want to hang out too"),
+            Answer::Later => tr!("Told {name} maybe later", in "said once it's gone"),
+            Answer::Never => tr!("{name} can't ask for your location any more. They were told maybe later."),
         };
         Ok((Answered { open_share: false, said: Some(said) }, out))
     }
@@ -187,6 +197,7 @@ impl FriendMap {
         out
     }
 
+    // Not translated: for the log.
     pub(super) fn receive_ask(&mut self, from: &Aci, kind: AskKind, id: u32, now: u64, out: &mut Vec<Out>) -> Result<(), &'static str> {
         if kind == AskKind::Hang && !self.is_friend(from, now) {
             return Err("not from a friend this device knows on the map");
@@ -215,6 +226,7 @@ impl FriendMap {
         Ok(())
     }
 
+    // Not translated: for the log.
     pub(super) fn receive_answer(&mut self, from: &Aci, kind: AskKind, id: u32, yes: bool, now: u64, out: &mut Vec<Out>) -> Result<(), &'static str> {
         let Some(a) = self.state.asks.iter_mut().find(|a| a.mine && &a.who == from && a.kind == kind && a.id == id && a.answer.is_none()) else {
             return Err("to nothing we asked");
@@ -266,7 +278,7 @@ impl FriendMap {
                 let (title, body) = match (a.mine, answer) {
                     (false, _) => notice(a.kind, &n),
                     (true, Some(x)) => answered_notice(a.kind, x == Answer::Yes, &n),
-                    (true, None) => (if a.kind == AskKind::Hang { format!("You asked {n} to hang out") } else { format!("You asked to see {n} on the map") }, "No answer yet".into()),
+                    (true, None) => (if a.kind == AskKind::Hang { tr!("You asked {name} to hang out", name = n) } else { tr!("You asked to see {name} on the map", name = n) }, tr!("No answer yet").into()),
                 };
                 AskView { aci: a.who.clone(), name: n, kind: a.kind, mine: a.mine, at: a.at, title, body, answers: if a.mine || answer.is_some() { vec![] } else { answers(a.kind) }, answer }
             })

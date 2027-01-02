@@ -131,7 +131,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|st| st.rounded(px(16.)).bg(t::accent()).text_color(t::on_accent()))
             // Not over its menu: a press leaves one about to show.
-            .when(self.rail_menu.is_none(), |d| d.tooltip_text(if s.muted { format!("{} (muted)", s.name) } else { s.name.clone() }))
+            .when(self.rail_menu.is_none(), |d| d.tooltip_text(if s.muted { guild_core::server_words::people::muted(&s.name) } else { s.name.clone() }))
             .when(s.muted && !selected, |d| d.opacity(0.55))
             .child(face(s, 30.))
             .says_tab(s.spoken.clone(), selected)

@@ -6,6 +6,8 @@
 //! player while ours is open.
 
 use super::{words, Aci, FriendMap, Out, Payload, ShareMode};
+use crate::lang::{self, Word};
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -124,13 +126,13 @@ impl FriendMap {
     /// choice: a trip shown to them doesn't count.
     fn listening_held(&self, who: &Aci, now: u64) -> Option<&'static str> {
         if self.state.muted.contains(who) {
-            return Some("Not while they're muted");
+            return Some(tr!("Not while they're muted", in "why a friend doesn't see what you listen to"));
         }
         let s = self.state.shares.get(who).filter(|s| s.until.is_none_or(|u| now < u));
         match s.and_then(|s| s.mode) {
             // A rule may hold it (gates.rs), on the device that sends.
             Some(ShareMode::Precise) if !self.is_source() || self.given_mode(who, now) == Some(ShareMode::Precise) => None,
-            _ => Some("Only while they see exactly where you are"),
+            _ => Some(tr!("Only while they see exactly where you are", in "why a friend doesn't see what you listen to")),
         }
     }
 
@@ -265,10 +267,9 @@ impl FriendMap {
         if since >= SHOWN_MS {
             return None;
         }
-        let by = if t.a.is_empty() { String::new() } else { format!(" by {}", t.a) };
+        let line = if t.a.is_empty() { tr!("Listening to {title}", in "a friend: a song", title = t.t) } else { tr!("Listening to {title} by {artist}", in "a friend: a song", title = t.t, artist = t.a) };
         // We hear of a change at most every ten minutes: say how old it is.
-        let when = if since < 5 * 60_000 { String::new() } else { format!(" · {}", words::ago(t.at, now)) };
-        Some(format!("Listening to {}{by}{when}", t.t))
+        Some(if since < 5 * 60_000 { line } else { lang::facts([line, words::ago(t.at, now)]) })
     }
 }
 
@@ -299,27 +300,31 @@ pub struct ListeningView {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Ask {
-    pub title: &'static str,
-    pub body: [&'static str; 4],
-    pub go: &'static str,
-    pub not_now: &'static str,
+    pub title: Word,
+    pub body: [Word; 4],
+    pub go: Word,
+    pub not_now: Word,
     /// Chosen, but not allowed (any more).
-    pub missing: &'static str,
-    pub settings: &'static str,
+    pub missing: Word,
+    pub settings: Word,
 }
 
 const ASK: Ask = Ask {
-    title: "Android needs a big permission for this",
+    title: word!("Android needs a big permission for this", in "for friends to see what you listen to"),
     body: [
-        "To say what's playing, Android asks for notification access. It would let sigcord read all your notifications, and dismiss them.",
-        "sigcord doesn't. It asks Android to pass it no notifications at all, and only looks at which song your music app is playing. Browsers and video apps are left out.",
-        "The song's title and artist go to the friends you picked, end-to-end encrypted, at most every 10 minutes. Nobody else gets them.",
-        "If the switch is grey, open sigcord's App info, tap the three dots, then Allow restricted settings. You can turn it off in Android's settings whenever you like.",
+        // For translators: "notification access" as Android's settings call
+        // it in your language.
+        word!("To say what's playing, Android asks for notification access. It would let sigcord read all your notifications, and dismiss them."),
+        word!("sigcord doesn't. It asks Android to pass it no notifications at all, and only looks at which song your music app is playing. Browsers and video apps are left out.", in "after: It would let sigcord read all your notifications, and dismiss them."),
+        word!("The song's title and artist go to the friends you picked, end-to-end encrypted, at most every 10 minutes. Nobody else gets them."),
+        // For translators: "App info" and "Allow restricted settings" as
+        // Android calls them in your language.
+        word!("If the switch is grey, open sigcord's App info, tap the three dots, then Allow restricted settings. You can turn it off in Android's settings whenever you like."),
     ],
-    go: "Open settings",
-    not_now: "Not now",
-    missing: "Your friends don't see your music: notification access is off.",
-    settings: "Open settings",
+    go: word!("Open settings", in "a button: Android's"),
+    not_now: word!("Not now", in "a button: don't open Android's settings"),
+    missing: word!("Your friends don't see your music: notification access is off."),
+    settings: word!("Open settings", in "a button: Android's"),
 };
 
 impl FriendMap {
@@ -330,13 +335,13 @@ impl FriendMap {
         let mut rows: Vec<Row> = friends.into_iter().map(|a| Row { aci: a.clone(), name: name(a), on: l.with.contains(a), line: self.listening_line(a, now), held: self.listening_held(a, now).filter(|_| l.with.contains(a)) }).collect();
         rows.sort_by_key(|r| (r.line.is_none(), r.name.to_lowercase()));
         ListeningView {
-            title: "Listening",
-            intro: "Friends you pick see the song and artist your music app is playing, while they also see exactly where you are. Each friend separately; they don't have to show you theirs.",
-            nobody: "Friends on your map show here.",
+            title: tr!("Listening", in "a page of the friend map: what friends and you listen to"),
+            intro: tr!("Friends you pick see the song and artist your music app is playing, while they also see exactly where you are. Each friend separately; they don't have to show you theirs."),
+            nobody: tr!("Friends on your map show here."),
             rows,
-            now: self.extras.listening.now.as_ref().map(|t| if t.a.is_empty() { format!("Now: {}", t.t) } else { format!("Now: {} by {}", t.t, t.a) }),
+            now: self.extras.listening.now.as_ref().map(|t| if t.a.is_empty() { tr!("Now: {title}", in "the song you're listening to", title = t.t) } else { tr!("Now: {title} by {artist}", in "the song you're listening to", title = t.t, artist = t.a) }),
             ask: ASK,
-            cannot: "sigcord can't see what this device is playing, so friends can't see your music from here. You see theirs.",
+            cannot: tr!("sigcord can't see what this device is playing, so friends can't see your music from here. You see theirs."),
         }
     }
 }

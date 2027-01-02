@@ -221,7 +221,7 @@ class _MapStoryScreenState extends State<MapStoryScreen> with SingleTickerProvid
             Positioned(bottom: 0, left: 0, right: 0, height: size.height * 0.4, child: _scrim(ground, Alignment.bottomCenter, Alignment.topCenter)),
             Positioned.fill(
               child: Semantics(
-                label: it == null ? s['title'] as String? : '${it['line']}, ${it['when']}',
+                label: it == null ? s['title'] as String? : Pure.said([it['line'] as String?, it['when'] as String?]),
                 onTap: _next,
                 onIncrease: list.isEmpty ? null : _next,
                 onDecrease: list.isEmpty ? null : _back,

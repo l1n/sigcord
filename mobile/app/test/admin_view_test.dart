@@ -378,9 +378,12 @@ void main() {
           'kind': 'member_kick',
           'by_name': 'Ada',
           'at': 1,
-          'verb': 'kicked',
-          'target_label': 'Linus',
-          'reason_label': ': spamming invite links',
+          'line': [
+            {'text': 'Ada', 'bold': true},
+            {'text': ' kicked ', 'bold': false},
+            {'text': 'Linus', 'bold': true},
+            {'text': ': spamming invite links', 'bold': false}
+          ],
           'detail_label': '',
           'group': 'members'
         },
@@ -388,8 +391,11 @@ void main() {
           'kind': 'webhook_create',
           'by_name': 'Owner',
           'at': 2,
-          'verb': 'created webhook',
-          'target_label': 'CI bot',
+          'line': [
+            {'text': 'Owner', 'bold': true},
+            {'text': ' created webhook ', 'bold': false},
+            {'text': 'CI bot', 'bold': true}
+          ],
           'detail_label': 'In #general',
           'group': 'integrations'
         },

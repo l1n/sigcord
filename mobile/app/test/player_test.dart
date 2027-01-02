@@ -8,6 +8,7 @@ import 'dart:convert';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/attachments.dart';
@@ -225,6 +226,21 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // On a narrow phone with large text the line wraps: under the picture's
+  // middle, not from its left.
+  testWidgets('a video that can’t play says so in the middle', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Center(child: SizedBox(width: 200, height: 400, child: VideoStage(file: () async => null, active: true))))));
+    await _settle(tester);
+    final words = tester.renderObject<RenderParagraph>(find.descendant(of: find.byKey(const ValueKey('viewer-video-failed')), matching: find.byType(RichText)));
+    final lines = words.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: words.text.toPlainText().length));
+    expect(lines.length, greaterThan(1));
+    for (final l in lines) {
+      expect((l.left + l.right) / 2, closeTo(words.size.width / 2, 8), reason: '$l');
+    }
     await tester.pumpWidget(const SizedBox());
   });
 

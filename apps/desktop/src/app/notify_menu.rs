@@ -83,7 +83,8 @@ impl GuildApp {
                 .text_color(t::text())
                 .cursor_pointer()
                 .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                .child(label.clone())
+                // On two lines when it's long: what's beside it stays in.
+                .child(div().flex_1().min_w(px(0.)).child(label.clone()))
                 .says(label)
         };
         let back_selector = format!("{prefix}-notify-back");

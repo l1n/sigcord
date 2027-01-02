@@ -25,12 +25,13 @@ impl Client {
     /// and keep its pictures here so it shows at once.
     pub async fn publish_sticker_draft(&self, id: &str) -> CResult<DraftView> {
         if !self.capabilities().sticker_upload {
+            // Not translated: only bots have another.
             return Err(BackendError::Unsupported("sticker pack upload").into());
         }
         let drafts = self.sticker_drafts();
         let id2 = id.to_string();
         let d2 = drafts.clone();
-        let upload = tokio::task::spawn_blocking(move || d2.upload(&id2)).await.map_err(|e| ClientError::Invalid(e.to_string()))??;
+        let upload = tokio::task::spawn_blocking(move || d2.upload(&id2)).await.map_err(|e| ClientError::Invalid(e.to_string().into()))??;
         let upload = crate::clean_media::clean_pack(upload).map_err(BackendError::from)?;
         let title = upload.title.clone();
         let info = StickerPackInfo {

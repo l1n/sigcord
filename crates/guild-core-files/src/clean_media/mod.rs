@@ -33,18 +33,20 @@ mod tiff;
 mod tests;
 
 use crate::at_rest::Vault;
+use crate::lang::{self, Word};
+use crate::word;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// Why a picture or video can't go: what's in it can't be followed.
-pub const DAMAGED: &str = "This file is damaged, so its location and camera details can't be taken out. It wasn't sent.";
+pub const DAMAGED: Word = word!("This file is damaged, so its location and camera details can't be taken out. It wasn't sent.");
 
 /// Why a camera's raw photo can't go: developing it takes the maker's own
 /// notes, and those have the camera's serial number among them.
-pub const RAW: &str = "A camera's raw photo can't be sent without the serial number in it. Send it as a JPEG, HEIC or DNG instead.";
+pub const RAW: Word = word!("A camera's raw photo can't be sent without the serial number in it. Send it as a JPEG, HEIC or DNG instead.");
 
 /// Why one can't go now: there was no writing the copy without them.
-pub const NO_COPY: &str = "Couldn't make a copy of this file without its location and camera details, so it wasn't sent";
+pub const NO_COPY: Word = word!("Couldn't make a copy of this file without its location and camera details, so it wasn't sent");
 
 /// Why a file wasn't made ready to send.
 #[derive(Debug)]
@@ -70,12 +72,14 @@ impl From<io::Error> for Trouble {
     }
 }
 
+/// For the person whose file it is, in their language.
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Trouble::Damaged => f.write_str(DAMAGED),
-            Trouble::Raw => f.write_str(RAW),
-            Trouble::Io(e) => write!(f, "{NO_COPY}: {e}"),
+            Trouble::Damaged => f.write_str(DAMAGED.text()),
+            Trouble::Raw => f.write_str(RAW.text()),
+            Trouble::Io(e) => f.write_str(&lang::because(NO_COPY.text(), &e.to_string())),
+            // Not translated: they stopped it themselves.
             Trouble::Stopped => f.write_str("stopped"),
         }
     }
@@ -417,6 +421,7 @@ pub fn check_file(path: impl AsRef<Path>) -> Res<()> {
     }
     match plan_file(path)? {
         None => Ok(()),
+        // Not translated: only ours to mend.
         Some(_) => Err(Trouble::Io(io::Error::other("it still has them"))),
     }
 }

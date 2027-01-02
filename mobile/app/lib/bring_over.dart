@@ -16,6 +16,7 @@ import 'appearance.dart';
 import 'main.dart' show appDataDir;
 import 'mod_reason.dart' show confirmAsk;
 import 'move_offer.dart' show MoveOffer;
+import 'pure.dart';
 import 'scheduled.dart' show Scheduling;
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
@@ -165,8 +166,8 @@ class _BringingScreenState extends State<BringingScreen> {
 
   /// What the new app said of the copy, once it had it.
   String? get _refused => switch (widget.beside.refused) {
-        'space' => 'The new sigcord had no room for the copy: it needs about ${widget.beside.need} free. Make room, then try again.',
-        'failed' => 'The copy didn’t reach the new sigcord.',
+        'space' => Pure.moveNoRoom(widget.beside.need),
+        'failed' => Pure.moveOld('not_arrived'),
         _ => null,
       };
 
@@ -192,14 +193,11 @@ class _BringingScreenState extends State<BringingScreen> {
   Widget _body() {
     final why = at == _At.failed ? error : (at == _At.there ? _refused : null);
     final (title, text) = why != null
-        ? ('That didn’t work', 'Nothing here has changed, and this copy of sigcord works as before.')
+        ? (Pure.moveOld('didnt_work'), Pure.moveOld('nothing_changed'))
         : switch (at) {
-            _At.there => (
-                'Carry on in the new sigcord',
-                'It has the copy and is putting everything in place. This one keeps receiving until that’s done, then stops by itself.'
-              ),
-            _At.catchingUp => ('Bringing everything over…', 'Getting the last of your messages from Signal.'),
-            _ => ('Bringing everything over…', 'Making a copy of your servers, settings and message history. With a long history this takes a while.'),
+            _At.there => (Pure.moveOld('carry_on'), Pure.moveOld('about_carrying_on')),
+            _At.catchingUp => (Pure.moveOld('bringing'), Pure.moveOld('catching_up')),
+            _ => (Pure.moveOld('bringing'), Pure.moveOld('copying')),
           };
     final wide = FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14));
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -221,16 +219,16 @@ class _BringingScreenState extends State<BringingScreen> {
       Text(text, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted, height: 1.35)),
       const SizedBox(height: 28),
       if (why != null)
-        FilledButton(onPressed: _run, style: wide, child: const Text('Try again'))
+        FilledButton(onPressed: _run, style: wide, child: Text(Pure.start('try_again')))
       else if (at == _At.there)
         FilledButton.icon(
           onPressed: widget.out.openNew,
           style: wide,
           icon: const Icon(Icons.open_in_new_rounded, size: 18),
-          label: const Text('Open the new sigcord'),
+          label: Text(Pure.moveOld('open_new')),
         ),
       const SizedBox(height: 4),
-      TextButton(onPressed: _back, child: const Text('Go back to this copy')),
+      TextButton(onPressed: _back, child: Text(Pure.moveOld('go_back'))),
     ]);
   }
 }

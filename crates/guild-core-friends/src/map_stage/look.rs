@@ -1,8 +1,10 @@
 //! How a friend reads on the map: the line under their name, their battery
 //! when it matters, how far and how fresh. And the map's own words.
 
-use crate::friend_map::words::{ago, distance, Fact};
+use crate::friend_map::words::{ago, distance, percent, Fact, JUST_NOW_MS};
 use crate::friend_map::FriendView;
+use crate::lang::Word;
+use crate::{lang, tr, word};
 use serde::Serialize;
 
 /// At or under this, a battery is worth a mention.
@@ -19,9 +21,10 @@ pub struct Battery {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Look {
-    /// What they're doing, if we know.
+    /// What they're doing, if we know, and how long, unless `near` says "just
+    /// now" too: for their card.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub doing: Option<String>,
+    pub doing: Option<lang::Line>,
     /// How far and how fresh: "1.4 km away · 5 min ago" (how long is the
     /// status's to say).
     pub near: String,
@@ -41,21 +44,22 @@ pub struct Look {
 
 pub fn friend(f: &FriendView, now: u64) -> Look {
     // What they're doing is their status's to say (friend_map::shape).
-    let doing = f.status.as_ref().map(|s| s.line.clone());
+    let (seen, fresh) = (f.lat.is_some() && !f.live, now.saturating_sub(f.at) < JUST_NOW_MS);
+    let doing = f.status.as_ref().map(|s| if s.just && seen && fresh { lang::Line::marked(&lang::bold(&s.line)) } else { s.full.clone() });
     let mut near = vec![];
     if let Some(d) = f.distance_m {
-        near.push(format!("{} away", distance(d)));
+        near.push(tr!("{distance} away", in "how far off a friend is: 300 m away", distance = distance(d)));
     }
     if f.lat.is_some() {
-        near.push(if f.live { "Live".into() } else { ago(f.at, now) });
+        near.push(if f.live { tr!("Live", in "a friend on the map: where they are is known as they go").into() } else { ago(f.at, now) });
     }
-    let near = near.join(" · ");
+    let near = lang::facts(near);
     Look {
-        line: doing.clone().unwrap_or_else(|| near.clone()),
+        line: f.status.as_ref().map_or_else(|| near.clone(), |s| s.line.clone()),
         pin: f.status.as_ref().map(|s| s.short.clone().unwrap_or_else(|| s.line.clone())).or_else(|| f.stale.then(|| ago(f.at, now))),
         doing,
         near,
-        battery: f.battery.filter(|b| f.charging || *b <= LOW).map(|b| Battery { text: format!("{b}%"), low: b <= LOW && !f.charging, charging: f.charging }),
+        battery: f.battery.filter(|b| f.charging || *b <= LOW).map(|b| Battery { text: percent(b), low: b <= LOW && !f.charging, charging: f.charging }),
         heading: f.heading.filter(|_| !f.stale && f.speed.is_some_and(|s| s > MOVING)),
     }
 }
@@ -79,109 +83,117 @@ pub fn rest(f: &FriendView, l: &Look) -> Vec<Fact> {
 
 /// Who's in a gathered pin: "Ada and Grace", "Ada, Grace and 3 more".
 pub fn together(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [a] => a.to_string(),
-        [a, b] => format!("{a} and {b}"),
-        [a, b, c] => format!("{a}, {b} and {c}"),
-        [a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+    lang::list_some(names, 3, 2)
+}
+
+/// What a screen reader says of a pin: who's there (`names`, "You" among
+/// them if we are), then what each friend is doing. Only the phone said
+/// more than the names when several were.
+pub fn spot(names: &[&str], friends: &[(&str, &str)]) -> String {
+    let (who, doing) = (together(names), friends.iter().filter(|(_, line)| !line.is_empty()));
+    match friends {
+        [(_, line)] => lang::said([who, line.to_string()]),
+        _ => {
+            let each: Vec<String> = doing.map(|(name, line)| lang::ended(&lang::said([name.to_string(), line.to_string()]))).collect();
+            if each.is_empty() { who } else { lang::sentences(std::iter::once(lang::ended(&who)).chain(each)) }
+        }
     }
 }
 
 /// The map's own words, on every app.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Words {
-    pub title: &'static str,
-    pub back: &'static str,
-    pub settings: &'static str,
-    pub sharing: &'static str,
-    pub places: &'static str,
-    pub footprint: &'static str,
-    pub footprint_show: &'static str,
+    pub title: Word,
+    pub back: Word,
+    pub settings: Word,
+    pub sharing: Word,
+    pub places: Word,
+    pub footprint: Word,
+    pub footprint_show: Word,
     /// What's around the map (friend_map::extras).
-    pub explored: &'static str,
-    pub closest: &'static str,
-    pub listening: &'static str,
-    pub widgets: &'static str,
-    pub stickers: &'static str,
-    pub colours: &'static str,
+    pub explored: Word,
+    pub closest: Word,
+    pub listening: Word,
+    pub widgets: Word,
+    pub stickers: Word,
+    pub colours: Word,
     /// The colours that follow the app's theme.
-    pub colours_auto: &'static str,
+    pub colours_auto: Word,
     /// Whose map it is, folded away.
-    pub credits: &'static str,
-    pub locate: &'static str,
-    pub north: &'static str,
-    pub zoom_in: &'static str,
-    pub zoom_out: &'static str,
+    pub credits: Word,
+    pub locate: Word,
+    pub north: Word,
+    pub zoom_in: Word,
+    pub zoom_out: Word,
     /// The spot in the middle, for whoever can't hold one.
-    pub pick_middle: &'static str,
-    pub next: &'static str,
-    pub previous: &'static str,
-    pub close: &'static str,
-    pub more: &'static str,
-    pub message: &'static str,
-    pub call: &'static str,
-    pub buzz: &'static str,
-    pub on_my_way: &'static str,
-    pub sticker: &'static str,
+    pub pick_middle: Word,
+    pub next: Word,
+    pub previous: Word,
+    pub close: Word,
+    pub more: Word,
+    pub message: Word,
+    pub call: Word,
+    pub buzz: Word,
+    pub on_my_way: Word,
+    pub sticker: Word,
     /// Our own pin.
-    pub you: &'static str,
+    pub you: Word,
     /// Nobody's on the map.
-    pub nobody: &'static str,
-    pub invite: &'static str,
-    pub search: &'static str,
+    pub nobody: Word,
+    pub invite: Word,
+    pub search: Word,
     /// A search that finds nothing.
-    pub none: &'static str,
+    pub none: Word,
     /// Over a search's finds.
-    pub friends: &'static str,
-    pub your_places: &'static str,
+    pub friends: Word,
+    pub your_places: Word,
 }
 
 pub const WORDS: Words = Words {
-    title: "Friend Map",
-    back: "Close the map",
-    settings: "Map settings",
-    sharing: "Sharing",
-    places: "Your places",
-    footprint: "Footprint",
-    footprint_show: "Show on the map",
-    explored: "Explored",
-    closest: "Closest friends",
-    listening: "Listening",
-    widgets: "Home screen widgets",
-    stickers: "Stickers",
-    colours: "Map colours",
-    colours_auto: "Auto",
-    credits: "Whose map this is",
-    locate: "Where I am",
-    north: "Turn north up",
-    zoom_in: "Zoom in",
-    zoom_out: "Zoom out",
-    pick_middle: "Pick the middle of the map",
-    next: "Next friend",
-    previous: "Previous friend",
-    close: "Close",
-    more: "More",
-    message: "Message",
-    call: "Call",
-    buzz: "Buzz",
-    on_my_way: "On My Way",
-    sticker: "Sticker",
-    you: "You",
-    nobody: "Nobody is sharing with you yet",
-    invite: "Share your location with a friend, and ask them to share back.",
-    search: "Search friends and places",
-    none: "No friends or saved places by that name.",
-    friends: "Friends",
-    your_places: "Your places",
+    title: word!("Friend Map", in "its title: where your friends are"),
+    back: word!("Close the map", in "a button"),
+    settings: word!("Map settings", in "a button"),
+    sharing: word!("Sharing", in "who sees where you are: a page of the friend map, and a row that opens it"),
+    places: word!("Your places", in "a page of the friend map, and a row that opens it"),
+    footprint: word!("Footprint", in "where you've been, on the friend map"),
+    footprint_show: word!("Show on the map", in "a switch: where you've been"),
+    explored: word!("Explored", in "a page of the friend map: where you've been"),
+    closest: word!("Closest friends", in "friends you meet, write to and call most: a page of the friend map"),
+    listening: word!("Listening", in "a page of the friend map: what friends and you listen to"),
+    widgets: word!("Home screen widgets"),
+    stickers: word!("Stickers", in "a heading over those on the map"),
+    colours: word!("Map colors", in "a heading over the looks a map can have"),
+    colours_auto: word!("Auto", in "the map's colours: they follow the app's theme"),
+    credits: word!("Whose map this is", in "a button: shows who made the map's data"),
+    locate: word!("Where I am", in "a button: moves the map there"),
+    north: word!("Turn north up", in "a button: turns the map"),
+    zoom_in: word!("Zoom in", in "a button: of the map"),
+    zoom_out: word!("Zoom out", in "a button: of the map"),
+    pick_middle: word!("Pick the middle of the map", in "a button: chooses the spot there"),
+    next: word!("Next friend", in "a button: on the friend map"),
+    previous: word!("Previous friend", in "a button: on the friend map"),
+    close: word!("Close", in "a button: a friend's card on the map"),
+    more: word!("More", in "a button: more to do with a friend on the map"),
+    message: word!("Message", in "a button: writes to a friend from the map"),
+    call: word!("Call", in "a button: calls a friend from the map"),
+    buzz: crate::app_words::BUZZ,
+    on_my_way: word!("On My Way", in "a button: shows a friend that you're coming, and where you are until you're there"),
+    sticker: word!("Sticker", in "a button: puts one by a friend's pin on the map"),
+    you: word!("You", in "under your own face on the map"),
+    nobody: word!("Nobody is sharing with you yet", in "on an empty friend map"),
+    invite: word!("Share your location with a friend, and ask them to share back.", in "under: Nobody is sharing with you yet"),
+    search: word!("Search friends and places", in "in an empty search field"),
+    none: word!("No friends or saved places by that name."),
+    friends: word!("Friends", in "a heading over those a search of the map found"),
+    your_places: word!("Your places", in "a heading over those a search of the map found"),
 };
 
 /// The message box on a friend's card, and what's said once it's gone to
 /// their 1:1 chat.
 pub fn message_hint(name: &str) -> String {
-    format!("Message {name}")
+    tr!("Message {name}", in "in the empty box to write to a friend in, on the map")
 }
 
 pub fn messaged(name: &str) -> String {
-    format!("Sent to {name}")
+    tr!("Sent to {name}", in "said once a message has gone")
 }

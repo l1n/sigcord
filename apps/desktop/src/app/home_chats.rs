@@ -49,10 +49,6 @@ impl HomeChats {
     }
 }
 
-fn archive_label(count: usize) -> String {
-    format!("Archived chats ({count})")
-}
-
 impl GuildApp {
     /// Above Home's chats: Signal's folder tabs, the line saying plain
     /// chats are hidden, or the archive's header.
@@ -169,9 +165,9 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
                 .child(tw::icon("archive", px(18.)).text_color(t::muted()))
-                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(archive_label(v.archived.len())))
+                .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(SharedString::from(v.archived_label.clone())))
                 .when(unread > 0, |d| d.child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(unread.to_string()))))
-                .says(guild_core::spoken::unread(&archive_label(v.archived.len()), unread))
+                .says(guild_core::spoken::unread(&v.archived_label, unread))
                 .on_click(cx.listener(|this, _, _, cx| this.open_archive(true, cx)))
                 .into_any_element(),
         )
@@ -238,14 +234,9 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{archive_label, HomeChats, HOME};
+    use super::{HomeChats, HOME};
     use guild_core::engine::app_badge::count as dock_count;
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn words() {
-        assert_eq!(archive_label(2), "Archived chats (2)");
-    }
 
     /// The Dock badge (core's app badge, the phone's too) leaves hidden
     /// plain chats out (core zeroes Home's count), and keeps servers'

@@ -30,6 +30,7 @@
 //! maker_add_to_server {draft, server} → null
 //! ```
 
+use crate::refusal::{bad_request, panicked};
 use super::{refusal, Session, B64};
 use base64::Engine as _;
 use guild_core::sticker_maker::{Change, DraftList, StickerEdit};
@@ -64,8 +65,8 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !head.get("method")?.as_str()?.starts_with("maker_") {
         return None;
     }
-    let out = catch_unwind(AssertUnwindSafe(|| serde_json::from_value::<MakerReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r))))
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error (panic)")));
+    let out = catch_unwind(AssertUnwindSafe(|| serde_json::from_value::<MakerReq>(head).map_err(bad_request).and_then(|r| handle(s, r))))
+        .unwrap_or_else(|_| Err(panicked()));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
         Err(e) => refusal::err_json(&e),
@@ -89,7 +90,7 @@ fn handle(s: &Arc<Session>, r: MakerReq) -> anyhow::Result<Value> {
             for p in paths {
                 let added = super::my_profile::read_picture(&p).and_then(|b| Ok(drafts.add_picture(&draft, &b)?));
                 if let Err(e) = added {
-                    failed.push(json!({"path": p, "text": e.to_string()}));
+                    failed.push(json!({"path": p, "text": crate::refusal::words(&e)}));
                 }
             }
             json!({"view": view(drafts.load(&draft)?)?, "failed": failed})
@@ -97,6 +98,7 @@ fn handle(s: &Arc<Session>, r: MakerReq) -> anyhow::Result<Value> {
         MakerReq::MakerChange { draft, change } => view(drafts.change(&draft, change)?)?,
         MakerReq::MakerCutout { draft, sticker, model } => {
             let model = std::path::PathBuf::from(model);
+            // Not translated: the app's own mistake.
             anyhow::ensure!(guild_core::files::is_absolute(&model), "the model's path must be absolute");
             let t = std::time::Instant::now();
             let d = drafts.cut_out(&draft, &sticker, &model)?;

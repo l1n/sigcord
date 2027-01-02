@@ -1,6 +1,8 @@
 //! A backend that passes everything through and copies each event it
 //! hands the client to the bridge, so the bridge sees sigcord's messages,
-//! edits, deletes and reactions as they arrive.
+//! edits, deletes and reactions as they arrive. What people write to its
+//! account 1:1 goes to the bridge alone, which looks for a code in it
+//! (attach.rs) and forgets it: the client would keep it on the server.
 
 use async_trait::async_trait;
 use guild_core::backend::*;
@@ -34,13 +36,15 @@ impl Backend for Tap {
         self.inner.keeps_sent_at()
     }
     async fn next_event(&self) -> Option<BackendEvent> {
-        let ev = self.inner.next_event().await;
-        if let Some(e) = &ev {
-            if matches!(e, BackendEvent::Message { .. } | BackendEvent::Delete { .. } | BackendEvent::AdminDelete { .. } | BackendEvent::Reaction { .. }) {
-                let _ = self.tx.send(e.clone());
+        loop {
+            let ev = self.inner.next_event().await?;
+            if matches!(ev, BackendEvent::Message { .. } | BackendEvent::Delete { .. } | BackendEvent::AdminDelete { .. } | BackendEvent::Reaction { .. }) {
+                let _ = self.tx.send(ev.clone());
+            }
+            if !matches!(&ev, BackendEvent::Message { group, .. } if dm_peer(group).is_some()) {
+                return Some(ev);
             }
         }
-        ev
     }
     async fn groups(&self) -> BResult<Vec<GroupInfo>> {
         self.inner.groups().await

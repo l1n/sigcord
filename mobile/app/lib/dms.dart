@@ -195,6 +195,7 @@ Future<void> showNewMessage(BuildContext context, GuildStore store, {String? fin
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: words['username'] as String,
+                    hintMaxLines: 2,
                     prefixIcon: const Icon(Icons.alternate_email_rounded),
                     isDense: true,
                     suffixIcon: looking
@@ -250,6 +251,10 @@ class RequestBar extends StatelessWidget {
   final GuildStore store;
   final Json ch;
 
+  /// Three in a row leave no room beside their words; longer than English's,
+  /// they take two lines.
+  static const _pad = EdgeInsets.symmetric(vertical: 4);
+
   @override
   Widget build(BuildContext context) {
     final name = ch['name'] as String? ?? '';
@@ -272,19 +277,19 @@ class RequestBar extends StatelessWidget {
           child: ask == null
               ? FilledButton(
                   key: ValueKey('request-$answer'),
-                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: EdgeInsets.zero),
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: _pad),
                   onPressed: go,
-                  child: Text(label(answer)))
+                  child: Text(label(answer), textAlign: TextAlign.center))
               : OutlinedButton(
                   key: ValueKey('request-$answer'),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
+                    padding: _pad,
                     foregroundColor: ask['danger'] == true ? Palette.danger : Palette.text,
                     side: BorderSide(color: Palette.on(context).divider),
                   ),
                   onPressed: go,
-                  child: Text(label(answer), maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                  child: Text(label(answer), textAlign: TextAlign.center),
                 ),
         ),
       );
@@ -322,12 +327,12 @@ class RequestBar extends StatelessWidget {
                     key: const ValueKey('request-spam'),
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
+                      padding: _pad,
                       foregroundColor: Palette.danger,
                       side: BorderSide(color: Palette.on(context).divider),
                     ),
                     onPressed: () => showReportSpam(context, store, ch['group'] as String),
-                    child: Text(label('report_spam'), maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                    child: Text(label('report_spam'), textAlign: TextAlign.center),
                   ),
                 ),
               ),

@@ -166,6 +166,7 @@ class Guild {
     if (h == 0) {
       await sub.cancel();
       from.close();
+      // Not translated: core says why, always.
       throw NativeError(r['error'] as String? ?? 'could not start');
     }
     final g = Guild._(to, from, h);
@@ -185,6 +186,7 @@ class Guild {
       return; // An older library: every call stays on the one worker.
     }
     for (var i = 0; i < _pool.size; i++) {
+      // Not translated: for the log.
       final w = await Worker.start(_worker, name: 'guild-ffi net $i');
       w.events.listen(_answer);
       _net.add(w.to);
@@ -241,6 +243,7 @@ class Guild {
   }
 
   /// [call]'s error, from its answer's JSON.
+  // Not translated: for an answer that isn't one, which is a bug.
   static Object _error(String res) {
     try {
       final r = jsonDecode(res) as Map<String, dynamic>;
@@ -270,6 +273,7 @@ class Guild {
   /// Like [call], on an isolate of its own: for calls that wait on other
   /// people (resolving a vanity name waits up to 20 s for an answer),
   /// so the calls behind them on the worker don't wait too.
+  // Not translated: the isolate's name.
   Future<dynamic> callApart(String method, [Map<String, dynamic> params = const {}]) async {
     final h = handle;
     final payload = jsonEncode({'method': method, ...params});

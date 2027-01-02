@@ -178,9 +178,9 @@ void main() {
     await tester.pumpWidget(host((ctx) => showAutomod(ctx, store)));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Time out the sender'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Time out the sender for'), 300, scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
-    final field = find.ancestor(of: find.text('Time out the sender'), matching: find.byType(DropdownButtonFormField<int?>));
+    final field = find.ancestor(of: find.text('Time out the sender for'), matching: find.byType(DropdownButtonFormField<int?>));
     expect(find.descendant(of: field, matching: find.text('2 hours')), findsOneWidget, reason: 'the one set elsewhere, named by core');
     await tester.tap(field);
     await tester.pumpAndSettle();

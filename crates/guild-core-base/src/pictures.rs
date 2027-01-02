@@ -122,6 +122,7 @@ fn pixels(mut buf: image::RgbaImage, delay_ms: u32, bgra: bool) -> Frame {
 /// animated one's frames, up to `moving` bytes of them.
 pub fn decode(bytes: &[u8], size: impl FnOnce((u32, u32)) -> (u32, u32), bgra: bool, moving: usize) -> Result<Picture, String> {
     if let Some(mut all) = frames(bytes)? {
+        // Not translated: for our log.
         let first = all.next().ok_or("no frames")?.map_err(|e| e.to_string())?;
         let natural = first.buffer().dimensions();
         let size = size(natural);

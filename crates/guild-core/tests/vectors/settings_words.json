@@ -1,5 +1,5 @@
 {
- "about": "What the phones' Settings list and Appearance say: a row's title and note by its name, the themes in the picker's order, and the notes of rows that stand otherwise (stories off, a phone with no motion sensor). Language is there once there's more than one.",
+ "about": "What the phones' Settings list and Appearance say: a row's title and note by its name, the themes in the picker's order, the notes of rows that stand otherwise (stories off, a phone with no motion sensor), and the page on staying connected. Language is there once there's more than one.",
  "core": "guild_core::settings_words::words",
  "pure": "settings_words",
  "dart": null,
@@ -110,7 +110,17 @@
     "encryption": "Encryption on this phone",
     "about": "About sigcord",
     "language": "Language",
-    "system_language": "The same as the system"
+    "system_language": "The same as the system",
+    "background": {
+     "iphone": "iOS lets only Signal’s own app wake for calls and messages, so this app gets them while it’s open.",
+     "loading": "Loading…",
+     "stay": "Stay connected",
+     "about_staying": "Get messages and calls while the app is closed. A quiet notification shows while it’s on.",
+     "battery": "Let it run in the background",
+     "about_battery": "Android’s battery saving cuts the connection otherwise.",
+     "lock_screen": "Show calls on the lock screen",
+     "about_lock_screen": "Android asks you to allow full-screen notifications for calls."
+    }
    }
   }
  ]

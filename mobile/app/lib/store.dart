@@ -53,7 +53,7 @@ class GuildStore extends ChangeNotifier {
     // intent shows it.
     calls.addListener(lockCall.changed);
     calls.addListener(_ringNotice);
-    calls.mutedBy.listen((by) => showNotice('${nameOf(by)} muted you.'));
+    calls.mutedBy.listen((by) => showNotice(Pure.mutedYou(nameOf(by))));
     NativeBackground.onCallAction(_callAction);
   }
 
@@ -1045,7 +1045,7 @@ class GuildStore extends ChangeNotifier {
     }
     if (this.group != group) return;
     if (depth == null) {
-      showNotice('That message is too far back to show here.');
+      showNotice(Pure.notice('too_far_back'));
       return;
     }
     if (already) {
@@ -1164,7 +1164,7 @@ class GuildStore extends ChangeNotifier {
   /// channel (one of [followTargets]).
   Future<void> followInto(Json target) => run(() async {
         await guild.call('follow_into', {'group': channel!['group'], 'server': target['server'], 'channel': target['channel']});
-        notice = 'Following: new posts here go to ${target['label']}.';
+        notice = Pure.following('${target['label']}');
         await _loadFollowTargets();
         notifyListeners();
       });
@@ -1346,7 +1346,7 @@ class GuildStore extends ChangeNotifier {
       final g = group;
       if (g == null) return;
       final ext = viewOnceExtOf(file);
-      if (ext == null) throw 'View-once is for photos and videos.';
+      if (ext == null) throw Pure.notice('view_once_only');
       final path = await pathWithExtension(file, ext);
       try {
         await guild.call('send_view_once', {'group': g, 'path': path, if (file.photos != null) 'photos': file.photos});
@@ -1533,7 +1533,7 @@ class GuildStore extends ChangeNotifier {
     final f = File('$dir/${copyFolder(raw)}/$name');
     if (!await f.exists()) {
       final b = await attachmentBytes(a);
-      if (b == null) throw 'Couldn’t download $name';
+      if (b == null) throw Pure.notDownloaded(name);
       await f.parent.create(recursive: true);
       await f.writeAsBytes(b, flush: true);
     }
@@ -1991,10 +1991,10 @@ class GuildStore extends ChangeNotifier {
   /// DMs, our contacts); "Someone" until it's known.
   String nameOf(String aci) {
     for (final m in memberList) {
-      if (m['aci'] == aci) return _names[aci] = m['name'] as String? ?? 'Someone';
+      if (m['aci'] == aci) return _names[aci] = m['name'] as String? ?? Pure.notice('someone');
     }
     for (final c in allChannels) {
-      if (c['kind'] == 'dm' && c['peer'] == aci) return _names[aci] = c['name'] as String? ?? 'Someone';
+      if (c['kind'] == 'dm' && c['peer'] == aci) return _names[aci] = c['name'] as String? ?? Pure.notice('someone');
     }
     final known = _names[aci] ?? _contacts?.where((c) => c['aci'] == aci).firstOrNull?['name'] as String?;
     if (known != null) return known;
@@ -2002,7 +2002,7 @@ class GuildStore extends ChangeNotifier {
       _askedContacts = true;
       contacts().then((_) => notifyListeners()).catchError((_) {});
     }
-    return 'Someone';
+    return Pure.notice('someone');
   }
 
   /// Whether [group] is a voice channel's (in the open server).

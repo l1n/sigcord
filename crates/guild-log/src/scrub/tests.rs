@@ -31,6 +31,10 @@ fn plain_lines_are_untouched() {
         "WARN guild_presage::group_send: group send failed: no answer in time group=0f0e0d0c what=\"edit\" members=2 ms=30000 limit_s=30",
         "INFO guild_presage::restore: restore: storage service read contacts=412 with_profile_key=389 groups=27 ms=2840",
         "INFO guild_presage::transfer: history transfer: downloaded; reading bytes=48213772",
+        // A long field's name isn't base64 for the `=` after it.
+        "messages_left_behind_by=\"a move\" PresageBackendCommandQueue=3",
+        // Names with few vowels, or a pair of letters that's rare in words.
+        "MarkdownBlockParserFn AttachmentContentChild SqlcipherCryptoProvider ExpectedEncryptedObject DirectCallStatsSnapshotConsumer",
         "",
     ] {
         assert_eq!(s(line), line, "changed: {line}");
@@ -93,6 +97,10 @@ fn keys_and_ids() {
     assert_eq!(s("0123456789abcdef0"), "…ef0");
     // Random letters with no digits still go.
     assert_eq!(s("token qRkWxTzPaLcNvBsYdEfGhJkLmNoPq"), "token …oPq");
+    // So does what its padding says is base64, though it's like words: no
+    // digit, and few capitals.
+    assert_eq!(s("key IcaaigCaagaaaNcangdaOg== end"), "key …aOg end");
+    assert_eq!(s("(\"IcaaigCaagaaaNcangdaOgh=\")"), "(\"…Ogh\")");
     // URL-encoded base64 (a link code's pub_key).
     assert!(!s("pub_key=BQ%2Bq7Rk2mWx9TzPa4Lc8NvB3sYdE1f%2FG6hJ0kLmN5oPq").contains("mWx9"));
 }
@@ -171,27 +179,36 @@ fn uuid() -> impl Strategy<Value = String> {
     })
 }
 
-/// 16 to 64 random bytes as standard or URL-safe base64.
-fn base64_key() -> impl Strategy<Value = String> {
-    (proptest::collection::vec(any::<u8>(), 16..=64), any::<bool>()).prop_map(|(bytes, url)| {
-        let abc: &[u8] = if url {
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-        } else {
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        };
-        let mut out = String::new();
-        for chunk in bytes.chunks(3) {
-            let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
-            for i in 0..=chunk.len() {
-                out.push(abc[(n >> (18 - 6 * i) & 63) as usize] as char);
-            }
+/// `bytes` as standard base64, padded, or URL-safe and not.
+fn base64(bytes: &[u8], url: bool) -> String {
+    let abc: &[u8] = if url {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    } else {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    };
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..=chunk.len() {
+            out.push(abc[(n >> (18 - 6 * i) & 63) as usize] as char);
         }
-        if !url {
-            while out.len() % 4 != 0 {
-                out.push('=');
-            }
+    }
+    if !url {
+        while out.len() % 4 != 0 {
+            out.push('=');
         }
-        out
+    }
+    out
+}
+
+/// 16 to 64 random bytes as base64 with padding, which a key of most sizes
+/// has (16 and 32 bytes among them).
+fn padded_key() -> impl Strategy<Value = String> {
+    proptest::collection::vec(any::<u8>(), 16..=64).prop_map(|mut bytes| {
+        if bytes.len() % 3 == 0 {
+            bytes.pop();
+        }
+        base64(&bytes, false)
     })
 }
 
@@ -238,7 +255,7 @@ proptest! {
     }
 
     #[test]
-    fn keys_never_survive(a in filler(), k in base64_key(), b in filler()) {
+    fn padded_keys_never_survive(a in filler(), k in padded_key(), b in filler()) {
         let line = format!("{a} {k} {b}");
         let out = s(&line);
         // No 8 characters in a row of the key survive (16 bytes is 22).
@@ -250,9 +267,10 @@ proptest! {
     }
 }
 
-#[test]
-#[ignore]
-fn miss_rate() {
+/// How many of `n` random keys of `len` bytes stay as they are, without
+/// padding: then only its looks tell a key from a name. The same keys each
+/// time.
+fn kept(len: usize, url: bool, n: usize) -> usize {
     let mut x: u64 = 0x9E3779B97F4A7C15;
     let mut next = || {
         x ^= x << 13;
@@ -260,16 +278,30 @@ fn miss_rate() {
         x ^= x << 17;
         x
     };
-    for (len, url) in [(16usize, false), (16, true), (24, false), (32, false), (32, true), (64, false)] {
-        let abc: &[u8] = if url { b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" } else { b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" };
-        let mut miss = 0;
-        let n = 1_000_000;
-        for _ in 0..n {
-            let k: String = (0..(len * 4).div_ceil(3)).map(|_| abc[(next() % 64) as usize] as char).collect();
-            if s(&k) == k {
-                miss += 1;
-            }
-        }
-        println!("{len} bytes url={url}: {miss} of {n} kept");
+    (0..n)
+        .filter(|_| {
+            let bytes: Vec<u8> = (0..len).map(|_| (next() >> 32) as u8).collect();
+            let k = base64(&bytes, url);
+            let k = k.trim_end_matches('=');
+            s(k) == k
+        })
+        .count()
+}
+
+/// The rate in docs/design/debug-log.md, which `miss_rate` counts in more.
+/// By capitals and digits alone it was 8 in 100,000.
+#[test]
+fn unpadded_keys_seldom_survive() {
+    for url in [false, true] {
+        let n = kept(16, url, 100_000);
+        assert!(n <= 1, "url={url}: {n} of 100,000 kept");
+    }
+}
+
+#[test]
+#[ignore]
+fn miss_rate() {
+    for (len, url) in [(16, false), (16, true), (24, false), (32, false), (32, true), (64, false)] {
+        println!("{len} bytes url={url}: {} of 1000000 kept", kept(len, url, 1_000_000));
     }
 }

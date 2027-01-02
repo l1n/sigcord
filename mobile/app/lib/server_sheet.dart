@@ -84,7 +84,7 @@ Future<void> showServerActions(BuildContext context, GuildStore store, Json serv
       if (store.serverId != id) await store.selectServer(id, openFirst: true);
       if (context.mounted) await showServerSettings(context, store);
     },
-    onCopyInvite: () => copyText(info.invite!, 'Invite link copied.', store.showNotice, what: Copying.link),
+    onCopyInvite: () => copyText(info.invite!, Pure.serverWords('invites')['link_copied'] as String, store.showNotice, what: Copying.link),
     // Asked first, with the server menu's question from core.
     onLeave: () async {
       if (await confirmAsk(context, store, Pure.leaveServerConfirm(info.name))) await store.leaveServer(id);

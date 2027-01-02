@@ -51,6 +51,7 @@ pub(crate) async fn read_all<R: AsyncRead + Unpin>(mut r: R, expect: usize) -> s
 /// An attachment, downloaded, checked and decrypted, as presage's
 /// `Manager::get_attachment` does, but read with [`read_all`], and hashed
 /// and decrypted off the presage thread.
+// Not translated: a broken file's details, as they come.
 pub(crate) async fn attachment(m: &Mgr, ptr: &AttachmentPointer) -> anyhow::Result<Vec<u8>> {
     let digest = ptr.digest.clone().context("the attachment has no digest")?;
     let key: [u8; 64] = ptr.key().try_into().map_err(|_| anyhow!("a damaged attachment key"))?;
@@ -63,6 +64,7 @@ pub(crate) async fn attachment(m: &Mgr, ptr: &AttachmentPointer) -> anyhow::Resu
 }
 
 /// Check the download against its digest, decrypt it and drop the padding.
+// Not translated: a broken file's details, as they come.
 fn open(mut data: Vec<u8>, key: [u8; 64], digest: &[u8], size: Option<u32>) -> anyhow::Result<Vec<u8>> {
     ensure!(Sha256::digest(&data).as_slice() == digest, "attachment sha256 checksum did not match");
     decrypt_in_place(key, &mut data)?;
@@ -96,6 +98,28 @@ mod tests {
     use std::pin::Pin;
     use std::task::{Context, Poll};
     use std::time::{Duration, Instant};
+
+    /// What the bridge uploads for copied history (guild-signalcli's
+    /// uploads/, its own code, for its workspace can't reach this one's):
+    /// its handle says here what it says there, and the file opens.
+    #[test]
+    fn opens_what_the_bridge_uploads() {
+        use crate::mapping::{attachment_of, pointer_from_id};
+        use guild_signalcli::uploads::{seal, Pointer, What};
+        use presage::libsignal_service::prelude::AttachmentIdentifier;
+        for (len, voice, gif) in [(0, false, false), (1000, true, false), (70_000, false, true)] {
+            let file: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+            let sealed = seal::seal(file.clone()).unwrap();
+            let what = What { content_type: "video/mp4".into(), file_name: Some("owl.mp4".into()), dimensions: Some((640, 480)), voice, gif };
+            let a = Pointer::new(&what, len, &sealed, 3, "made-up", 1_767_225_600_000).attachment();
+            let p = pointer_from_id(&a.id).unwrap();
+            assert_eq!(attachment_of(&p), a, "the very handle we'd make");
+            assert_eq!((p.cdn_number(), p.upload_timestamp()), (3, 1_767_225_600_000));
+            assert_eq!(p.attachment_identifier, Some(AttachmentIdentifier::CdnKey("made-up".into())));
+            let opened = open(sealed.bytes, p.key().try_into().unwrap(), p.digest(), p.size).unwrap();
+            assert!(opened == file, "{len}");
+        }
+    }
 
     /// A network's worth of `size` bytes in `piece`-sized reads, each after
     /// a wait; counts the room the reader offers each time.

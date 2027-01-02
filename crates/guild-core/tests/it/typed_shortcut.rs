@@ -166,7 +166,7 @@ async fn one_that_slips_in_meanwhile_isnt_touched() {
     let pressed = on_screen(&w.you, g);
     w.ada.delete_message(g, gone).await.unwrap();
     until("You see it deleted", || w.at(g, gone).deleted).await;
-    refused(w.you.run_typed(&pressed, "+:owl:", None, false).await, ts::GONE);
+    refused(w.you.run_typed(&pressed, "+:owl:", None, false).await, ts::GONE.text());
     assert!(w.reactions(g, mine_late).is_empty());
     // Already deleted when pressed: the newest there is.
     w.typed(g, "+:owl:").await.unwrap();
@@ -251,16 +251,16 @@ async fn slash_commands_in_a_thread() {
 async fn refused_in_cores_words_with_nothing_sent() {
     let w = world().await;
     let g = &w.general;
-    refused(w.typed(g, "+:tada:").await, ts::NOTHING_TO_REACT_TO);
-    refused(w.typed(g, "s/a/b").await, ts::NOTHING_TO_EDIT);
+    refused(w.typed(g, "+:tada:").await, ts::NOTHING_TO_REACT_TO.text());
+    refused(w.typed(g, "s/a/b").await, ts::NOTHING_TO_EDIT.text());
     let at = w.ada_says(g, "hello").await;
-    refused(w.typed(g, "s/hello/bye").await, ts::NOTHING_TO_EDIT);
+    refused(w.typed(g, "s/hello/bye").await, ts::NOTHING_TO_EDIT.text());
     assert_eq!(w.at(g, at).body, "hello", "never someone else's");
 
     // The newest thing is a call's line.
     w.net.call(&w.ada_b, g, now_ms() + 5_000, 42, CallUpdate::GroupCall);
     until("the call's line", || w.you.messages(g, 50, None).last().is_some_and(|m| m.call.is_some())).await;
-    refused(w.typed(g, "+:tada:").await, ts::CANT_REACT);
+    refused(w.typed(g, "+:tada:").await, ts::CANT_REACT.text());
     assert!(w.reactions(g, at).is_empty(), "not the one before it");
 
     // Where the channel says no, then a timeout.
@@ -300,12 +300,12 @@ async fn a_replacement_edits_your_last_message() {
     refused(w.typed(g, &format!("s/{id_part}/x")).await, &ts::not_in_it(id_part));
     assert_eq!(w.at(g, at).body, "the cat, @Ada 🦉");
     let short = w.you_say(g, "ok").await;
-    refused(w.typed(g, "s/ok/").await, ts::WOULD_BE_EMPTY);
+    refused(w.typed(g, "s/ok/").await, ts::WOULD_BE_EMPTY.text());
     assert_eq!((w.at(g, short).body.as_str(), w.at(g, short).edited), ("ok", false));
 
     // Your last isn't plain text: not the one before it.
     w.you.send_poll(g, "ok?", &["yes".into(), "no".into()], false).await.unwrap();
-    refused(w.typed(g, "s/ok/fine").await, ts::CANT_EDIT);
+    refused(w.typed(g, "s/ok/fine").await, ts::CANT_EDIT.text());
     assert_eq!(w.at(g, short).body, "ok");
     assert_eq!(w.you.messages(g, 50, None).len(), 5, "nothing was posted");
 }

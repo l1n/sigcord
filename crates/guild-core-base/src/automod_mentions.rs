@@ -30,10 +30,14 @@ pub struct MentionLimit {
 /// The row for the limit `limit` (None: off).
 pub fn mention_limit(limit: Option<u32>) -> MentionLimit {
     let summary = match limit {
-        None => "Off".into(),
-        Some(n) => format!("Blocks messages with more than {n} {} of people and roles. @everyone and @here count as one.", if n == 1 { "mention" } else { "mentions" }),
+        None => crate::tr!("Off", in "AutoMod's limit on mentions").into(),
+        Some(n) => crate::tr_n!(
+            n,
+            "Blocks messages with more than 1 mention of people and roles. @everyone and @here count as one.",
+            "Blocks messages with more than {n} mentions of people and roles. @everyone and @here count as one."
+        ),
     };
-    MentionLimit { title: "Block mention spam".into(), summary, min: MIN, max: MAX, value: clamp(limit.unwrap_or(START) as i64) }
+    MentionLimit { title: crate::tr!("Block mention spam", in "a setting of AutoMod's").into(), summary, min: MIN, max: MAX, value: clamp(limit.unwrap_or(START) as i64) }
 }
 
 /// A limit stepped or slid to `n`, kept in range.

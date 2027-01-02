@@ -82,7 +82,7 @@ class SeenMap extends StatelessWidget {
                   child: face('', '', 52),
                 ),
                 const SizedBox(height: 4),
-                StatusPill(rowOf(pin['status']), width: 200),
+                StatusPill(rowOf(pin['status']), width: 200, lines: 2),
               ]),
             ),
           ];

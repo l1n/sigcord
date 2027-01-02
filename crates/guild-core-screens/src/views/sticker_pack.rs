@@ -8,8 +8,15 @@ use crate::admin_view::Can;
 use crate::backend::{BackendError, Sticker, StickerPackInfo};
 use crate::client_error::ClientError;
 use crate::ids::{Aci, PackRef};
+use crate::lang::{self, Word};
 use crate::manifest::{Manifest, StickerPackEntry};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
+
+/// A pack that nobody gave a name.
+const UNTITLED: Word = word!("Sticker pack", in "in place of the title of a sticker pack that has none");
+const ADD: Word = word!("Add to my stickers", in "a button: the sticker pack shown");
+const REMOVE: Word = word!("Remove from my stickers", in "a button: the sticker pack shown");
 
 /// What the view lets us do with the pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,6 +45,10 @@ pub struct StickerPackView {
     /// The pack's own title; else the name it has here (a server's picker,
     /// our installed list); else "Sticker pack".
     pub title: String,
+    /// The title is ours: nobody gave it one. What a server keeps of it is
+    /// then [`StickerPackView::title_to_share`].
+    #[serde(skip)]
+    untitled: bool,
     /// Who made it, if the pack says.
     #[serde(default)]
     pub author: String,
@@ -71,6 +82,16 @@ impl StickerPackView {
         self.actions.iter().any(|a| a.action == action)
     }
 
+    /// The title for others to see (a server's picker): its own, and the
+    /// English one of a pack that has none, not our language's.
+    pub fn title_to_share(&self) -> &str {
+        if self.untitled {
+            UNTITLED.english()
+        } else {
+            &self.title
+        }
+    }
+
     /// The marked sticker, if there is one.
     pub fn marked_sticker(&self) -> Option<&Sticker> {
         self.stickers.get(self.marked?)
@@ -96,10 +117,11 @@ pub fn build(pack: &PackRef, info: Result<&StickerPackInfo, &ClientError>, marke
         .map(|p| p.title.trim().to_string())
         .filter(|t| !t.is_empty());
     let own = info.ok().map(|i| i.title.trim().to_string()).filter(|t| !t.is_empty());
-    let title = own.or(known).unwrap_or_else(|| "Sticker pack".into());
+    let named = own.or(known);
     let mut view = StickerPackView {
         pack: pack.clone(),
-        title,
+        untitled: named.is_none(),
+        title: named.unwrap_or_else(|| UNTITLED.text().into()),
         author: String::new(),
         summary: String::new(),
         stickers: vec![],
@@ -117,7 +139,7 @@ pub fn build(pack: &PackRef, info: Result<&StickerPackInfo, &ClientError>, marke
             view.error = Some(unreadable(e));
             // A pack that can't be read can still come out of ours.
             if installed {
-                view.actions.push(button(PackAction::Remove, "Remove from my stickers".into(), false));
+                view.actions.push(button(PackAction::Remove, REMOVE.text().into(), false));
             }
             return view;
         }
@@ -131,14 +153,20 @@ pub fn build(pack: &PackRef, info: Result<&StickerPackInfo, &ClientError>, marke
     };
     view.summary = summary(view.stickers.len(), &view.author);
     view.actions.push(if installed {
-        button(PackAction::Remove, "Remove from my stickers".into(), false)
+        button(PackAction::Remove, REMOVE.text().into(), false)
     } else {
-        button(PackAction::Install, "Add to my stickers".into(), true)
+        button(PackAction::Install, ADD.text().into(), true)
     });
     if let Some(h) = here.filter(|h| !in_server && Can::of(h.manifest, h.me).manage_emoji) {
-        view.actions.push(button(PackAction::AddToServer, format!("Add to {}", h.manifest.name), false));
+        view.actions.push(button(PackAction::AddToServer, add_to(&h.manifest.name), false));
     }
     view
+}
+
+/// "Add to Night Owls": a pack, to a server's stickers (the sticker maker's
+/// button too).
+pub(crate) fn add_to(server: &str) -> String {
+    tr!("Add to {server}", in "a button: a sticker pack, to a server's stickers")
 }
 
 /// Does the server's picker already have it: its emoji's pack, or one
@@ -154,24 +182,20 @@ fn button(action: PackAction, label: String, primary: bool) -> PackButton {
 /// "12 stickers · by Grace", "1 sticker", "No stickers".
 pub fn summary(count: usize, author: &str) -> String {
     let n = match count {
-        0 => "No stickers".to_string(),
-        1 => "1 sticker".to_string(),
-        n => format!("{n} stickers"),
+        0 => tr!("No stickers", in "a sticker pack has none").to_string(),
+        n => tr_n!(n, "1 sticker", "{n} stickers"),
     };
-    if author.is_empty() {
-        n
-    } else {
-        format!("{n} · by {author}")
-    }
+    let by = if author.is_empty() { String::new() } else { tr!("by {author}", in "who made a sticker pack") };
+    lang::facts([n, by])
 }
 
 /// Why a pack couldn't be read, in words for the person who opened it.
 pub fn unreadable(e: &ClientError) -> String {
     match e {
         ClientError::Backend(BackendError::NotFound(_) | BackendError::Forbidden(_)) => {
-            "This sticker pack isn't available. Its link may be wrong, or its maker may have deleted it.".into()
+            tr!("This sticker pack isn't available. Its link may be wrong, or its maker may have deleted it.").into()
         }
-        _ => "Couldn't load this sticker pack. Check your connection and try again.".into(),
+        _ => tr!("Couldn't load this sticker pack. Check your connection and try again.").into(),
     }
 }
 
@@ -179,9 +203,9 @@ pub fn unreadable(e: &ClientError) -> String {
 /// (`server` names the open server, for Add to server).
 pub fn done(action: PackAction, title: &str, server: &str) -> String {
     match action {
-        PackAction::Install => format!("Added {title} to your stickers."),
-        PackAction::Remove => format!("Removed {title} from your stickers."),
-        PackAction::AddToServer => format!("Added {title} to {server}."),
+        PackAction::Install => tr!("Added {pack} to your stickers.", pack = title),
+        PackAction::Remove => tr!("Removed {pack} from your stickers.", pack = title),
+        PackAction::AddToServer => tr!("Added {pack} to {server}.", in "a sticker pack, to a server's stickers", pack = title),
     }
 }
 

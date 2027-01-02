@@ -62,9 +62,9 @@ impl FoldState {
 fn hush(s: &mut Shown) {
     (s.locked, s.reply) = (true, false);
     if s.event.is_some() {
-        s.body = LOCKED_EVENT.into();
+        s.body = LOCKED_EVENT.text().into();
     } else if s.message.is_some() {
-        s.body = LOCKED_REACTION.into();
+        s.body = LOCKED_REACTION.text().into();
     }
 }
 
@@ -114,13 +114,13 @@ mod tests {
         assert!(!serde_json::to_string(&f).unwrap().contains("secret"), "{f:?}");
         assert!(f.shown.iter().all(|s| s.locked));
         let hushed = [
-            ("event:e1", "Owls", LOCKED_EVENT, false, false),
+            ("event:e1", "Owls", LOCKED_EVENT.text(), false, false),
             ("g1", "#g1", "Bo: Locked message (+1 more)", false, false),
             ("g2", "Cy", "Locked message", false, false),
-            ("reactions:g3:4", "#g3", LOCKED_REACTION, false, false),
+            ("reactions:g3:4", "#g3", LOCKED_REACTION.text(), false, false),
         ];
         assert_eq!(lines(&f), hushed);
-        assert_eq!(f.shown.iter().find(|s| s.tag == "g1").unwrap().messages.iter().map(|m| (m.name.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("Ada", LOCKED_MESSAGE), ("Bo", LOCKED_MESSAGE)]);
+        assert_eq!(f.shown.iter().find(|s| s.tag == "g1").unwrap().messages.iter().map(|m| (m.name.as_str(), m.text.as_str())).collect::<Vec<_>>(), [("Ada", LOCKED_MESSAGE.text()), ("Bo", LOCKED_MESSAGE.text())]);
         assert!(fold(&mut s, vec![], None, T + 1).shown.is_empty(), "once");
         s.lock(false);
         let f = fold(&mut s, vec![], None, T + 2);

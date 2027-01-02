@@ -20,6 +20,7 @@ impl Client {
     /// ([`lookup_notice`]), on both apps.
     pub async fn find_person(&self, query: &str) -> FoundPerson {
         let outcome = if query.len() > 256 {
+            // Not translated: what's said about it is `lookup_notice`'s.
             Err(ClientError::Invalid("that isn't a Signal username".into()))
         } else {
             self.find_by_username(query).await
@@ -28,7 +29,7 @@ impl Client {
             Ok(Some(_)) => Lookup::Found,
             Ok(None) => Lookup::NotFound,
             Err(ClientError::Invalid(_)) => Lookup::Invalid,
-            Err(e) => Lookup::Failed { error: e.to_string() },
+            Err(e) => Lookup::Failed { error: e.user_text(now_ms()) },
         };
         FoundPerson { aci: outcome.ok().flatten().map(|a| a.0), notice: lookup_notice(query, &lookup) }
     }

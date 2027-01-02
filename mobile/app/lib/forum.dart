@@ -286,7 +286,7 @@ class _MediaTile extends StatelessWidget {
               Row(children: [
                 // All the room there is, so the count ends every tile's line.
                 Expanded(
-                  child: EmojiText(tags.join(', '),
+                  child: EmojiText(Pure.commas(tags),
                       store: store,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -687,7 +687,7 @@ class _TagEditorState extends State<TagEditor> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 6, runSpacing: 4, children: [
           for (final t in widget.tags)
-            InputChip(label: EmojiText(t, store: widget.store), deleteButtonTooltipMessage: Pure.spoken('remove', t), onDeleted: () => widget.onChanged([...widget.tags]..remove(t))),
+            InputChip(label: EmojiText(t, store: widget.store), deleteButtonTooltipMessage: Pure.spokenDoes('remove', t), onDeleted: () => widget.onChanged([...widget.tags]..remove(t))),
         ]),
         TextField(
           controller: add,

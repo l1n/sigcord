@@ -10,6 +10,7 @@ use super::story;
 use super::wire::{Payload, WireMode};
 use super::{gates, FriendMap, Heard, Person, Share, ShareMode};
 use crate::ids::Aci;
+use crate::tr;
 use std::borrow::Cow;
 
 impl FriendMap {
@@ -82,7 +83,7 @@ impl FriendMap {
             v.story = badge;
             v.bumps = self.state.bumps.get(friend).copied().unwrap_or(0);
             v.together = self.together.contains(friend);
-            v.facts = super::words::facts_for(&name, &v, now);
+            v.facts = super::words::facts_for(Some(&name), &v, now);
             v.play = Default::default();
             v
         });
@@ -90,16 +91,16 @@ impl FriendMap {
         let mode = if matches!(held, gates::Held::Rough(_)) && mode == Some(ShareMode::Precise) { Some(ShareMode::Approximate) } else { mode };
         let line = match mode {
             _ if old => match &pin {
-                Some(p) => format!("{name} sees where you were {}, and nothing newer.", super::words::ago(p.at, now)),
-                None => format!("{name} doesn't see you on their map."),
+                Some(p) => tr!("{name} sees where you were {ago}, and nothing newer.", in "Ada sees where you were 5 min ago, and nothing newer.", ago = super::words::ago(p.at, now)),
+                None => tr!("{name} doesn't see you on their map."),
             },
-            _ if pin.is_none() && mode.is_some() => format!("{name} will see you once this device knows where it is."),
-            Some(ShareMode::Precise) => format!("{name} sees exactly where you are."),
-            Some(ShareMode::Approximate) => format!("{name} sees about where you are, to a few kilometres."),
-            Some(ShareMode::Frozen) => format!("{name} sees you at one spot, wherever you are."),
-            Some(ShareMode::Ghost) => format!("{name} sees that you're on the map, but not where."),
-            None => format!("{name} doesn't see you on their map."),
+            _ if pin.is_none() && mode.is_some() => tr!("{name} will see you once this device knows where it is."),
+            Some(ShareMode::Precise) => tr!("{name} sees exactly where you are."),
+            Some(ShareMode::Approximate) => tr!("{name} sees about where you are, to a few kilometres."),
+            Some(ShareMode::Frozen) => tr!("{name} sees you at one spot, wherever you are."),
+            Some(ShareMode::Ghost) => tr!("{name} sees that you're on the map, but not where."),
+            None => tr!("{name} doesn't see you on their map."),
         };
-        SeenAs { aci: friend.clone(), title: format!("How {name} sees you"), line, name, pin, story, rule }
+        SeenAs { aci: friend.clone(), title: tr!("How {name} sees you", in "a title: your pin on a friend's map"), line, name, pin, story, rule }
     }
 }

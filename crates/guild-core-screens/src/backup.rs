@@ -11,6 +11,8 @@
 //! files: name length (u16 LE), name, size (u64 LE), bytes; then a zero
 //! name length.
 
+use crate::lang::Word;
+use crate::{tr, word};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,12 +20,14 @@ use verified_garbage::aead::chacha20poly1305::ChaCha20Poly1305;
 use verified_garbage::hashes::sha256::Sha256;
 use verified_garbage::kdf::hkdf::Hkdf;
 
+// Not translated: what the file begins with, whatever it's called now.
 pub const MAGIC: &[u8] = b"signal-guilds backup 1\n";
 const CHUNK: usize = 1 << 20;
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
 fn random32() -> io::Result<[u8; 32]> {
     // The X25519 generator is our getrandom: 32 raw OS-random bytes.
+    // Not translated: for us. A system without randomness runs nothing of ours.
     let k = verified_garbage::x25519::PrivateKey::generate().map_err(|e| io::Error::other(format!("no randomness: {e:?}")))?;
     Ok(*k.as_bytes())
 }
@@ -104,6 +108,7 @@ pub fn parse_key(s: &str) -> Option<[u8; 32]> {
 
 fn cipher(key: &[u8; 32], salt: &[u8; 32]) -> ChaCha20Poly1305 {
     let mut k = [0u8; 32];
+    // Not translated: the key's label.
     Hkdf::<Sha256>::new(Some(salt), key).expand(b"signal-guilds backup v1", &mut k).expect("32 bytes");
     ChaCha20Poly1305::new(&k)
 }
@@ -159,6 +164,7 @@ impl<W: Write> Writer<W> {
     /// Add a file, read from `from` (`size` bytes).
     pub fn file(&mut self, name: &str, size: u64, mut from: impl Read) -> io::Result<()> {
         if name.is_empty() || name.len() > 255 {
+            // Not translated: for us, who name them all.
             return Err(io::Error::other("bad file name"));
         }
         self.put(&(name.len() as u16).to_le_bytes())?;
@@ -169,7 +175,7 @@ impl<W: Write> Writer<W> {
         while left > 0 {
             let n = from.read(&mut chunk[..left.min(64 * 1024) as usize])?;
             if n == 0 {
-                return Err(io::Error::other("file shorter than its size"));
+                return Err(io::Error::other(tr!("file shorter than its size", in "why a backup couldn't be written, after a colon")));
             }
             self.put(&chunk[..n])?;
             left -= n as u64;
@@ -188,6 +194,11 @@ impl<W: Write> Writer<W> {
     }
 }
 
+/// Why one can't be read, where there are several ways to find out.
+const CUT_SHORT: Word = word!("the backup is cut short", in "why a backup can't be read, after a colon");
+const DAMAGED: Word = word!("the backup is damaged", in "why a backup can't be read, after a colon");
+const NOT_ONE: Word = word!("not a sigcord backup", in "why a file can't be read as a backup, after a colon");
+
 /// The plaintext of a backup, chunk by chunk, checking each.
 struct Plain<R: Read> {
     from: R,
@@ -202,13 +213,13 @@ impl<R: Read> Plain<R> {
     fn next_chunk(&mut self) -> io::Result<()> {
         let bad = |s: &str| io::Error::new(io::ErrorKind::InvalidData, s.to_string());
         let mut len = [0u8; 4];
-        self.from.read_exact(&mut len).map_err(|_| bad("the backup is cut short"))?;
+        self.from.read_exact(&mut len).map_err(|_| bad(CUT_SHORT.text()))?;
         let len = u32::from_le_bytes(len) as usize;
         if !(16..=CHUNK + 16).contains(&len) {
-            return Err(bad("the backup is damaged"));
+            return Err(bad(DAMAGED.text()));
         }
         let mut data = vec![0u8; len];
-        self.from.read_exact(&mut data).map_err(|_| bad("the backup is cut short"))?;
+        self.from.read_exact(&mut data).map_err(|_| bad(CUT_SHORT.text()))?;
         let tag: [u8; 16] = data.split_off(len - 16).try_into().expect("16");
         // Try as a middle chunk, then as the last.
         let mut tried = data.clone();
@@ -218,10 +229,10 @@ impl<R: Read> Plain<R> {
             self.done = true;
             let mut extra = [0u8; 1];
             if self.from.read(&mut extra)? != 0 {
-                return Err(bad("the backup has data after its end"));
+                return Err(bad(tr!("the backup has data after its end", in "why a backup can't be read, after a colon")));
             }
         } else {
-            return Err(bad("wrong recovery key, or the backup is damaged"));
+            return Err(bad(tr!("wrong recovery key, or the backup is damaged", in "why a backup can't be read, after a colon")));
         }
         self.i += 1;
         self.buf = data;
@@ -250,23 +261,23 @@ impl<R: Read> Read for Plain<R> {
 pub fn read(mut from: impl Read, key: &[u8; 32], mut each: impl FnMut(&str, u64, &mut dyn Read) -> io::Result<()>) -> io::Result<()> {
     let bad = |s: &str| io::Error::new(io::ErrorKind::InvalidData, s.to_string());
     let mut magic = vec![0u8; MAGIC.len()];
-    from.read_exact(&mut magic).map_err(|_| bad("not a sigcord backup"))?;
+    from.read_exact(&mut magic).map_err(|_| bad(NOT_ONE.text()))?;
     if magic != MAGIC {
-        return Err(bad("not a sigcord backup"));
+        return Err(bad(NOT_ONE.text()));
     }
     let mut salt = [0u8; 32];
-    from.read_exact(&mut salt).map_err(|_| bad("not a sigcord backup"))?;
+    from.read_exact(&mut salt).map_err(|_| bad(NOT_ONE.text()))?;
     let mut p = Plain { from, aead: cipher(key, &salt), buf: vec![], pos: 0, i: 0, done: false };
     loop {
         let mut nl = [0u8; 2];
-        p.read_exact(&mut nl).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { bad("the backup is cut short") } else { e })?;
+        p.read_exact(&mut nl).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { bad(CUT_SHORT.text()) } else { e })?;
         let nl = u16::from_le_bytes(nl) as usize;
         if nl == 0 {
             break;
         }
         let mut name = vec![0u8; nl];
         p.read_exact(&mut name)?;
-        let name = String::from_utf8(name).map_err(|_| bad("bad file name"))?;
+        let name = String::from_utf8(name).map_err(|_| bad(tr!("bad file name", in "why a backup can't be read, after a colon: it's damaged")))?;
         let mut size = [0u8; 8];
         p.read_exact(&mut size)?;
         let size = u64::from_le_bytes(size);
@@ -278,7 +289,7 @@ pub fn read(mut from: impl Read, key: &[u8; 32], mut each: impl FnMut(&str, u64,
     // Everything after the end marker must be the (verified) final chunk.
     let mut rest = [0u8; 1];
     if p.read(&mut rest)? != 0 || !p.done {
-        return Err(bad("the backup is damaged"));
+        return Err(bad(DAMAGED.text()));
     }
     Ok(())
 }
@@ -287,7 +298,7 @@ pub fn read(mut from: impl Read, key: &[u8; 32], mut each: impl FnMut(&str, u64,
 /// know, and the rest say it themselves.
 pub fn why(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "there isn't enough free space here for what's in the backup".into(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => tr!("there isn't enough free space here for what's in the backup", in "why a backup can't be restored, after a colon").into(),
         _ => e.to_string(),
     }
 }
@@ -296,8 +307,8 @@ pub fn why(e: &io::Error) -> String {
 /// a sentence, so they start small.
 pub fn not_restored(e: &crate::client_error::ClientError) -> String {
     match e {
-        crate::client_error::ClientError::Io(m) => format!("Couldn't read the backup: {m}."),
-        e => format!("Couldn't restore: {e}."),
+        crate::client_error::ClientError::Io(why) => tr!("Couldn't read the backup: {why}."),
+        e => tr!("Couldn't restore: {why}.", in "a backup, and why it can't be", why = e.user_text(0)),
     }
 }
 
@@ -339,7 +350,7 @@ mod tests {
 
     #[test]
     fn a_restore_that_stopped_is_one_sentence() {
-        let full = crate::client_error::ClientError::Invalid(why(&io::ErrorKind::StorageFull.into()));
+        let full = crate::client_error::ClientError::Invalid(why(&io::ErrorKind::StorageFull.into()).into());
         assert_eq!(not_restored(&full), "Couldn't restore: there isn't enough free space here for what's in the backup.");
         assert_eq!(not_restored(&crate::client_error::ClientError::Io("no such file".into())), "Couldn't read the backup: no such file.");
     }
@@ -349,7 +360,7 @@ mod tests {
     fn a_file_that_isnt_a_backup_is_said_by_the_apps_name() {
         for file in [&b"GIF89a"[..], &[7; 100]] {
             let e = read(file, &[0; 32], |_, _, _| Ok(())).unwrap_err();
-            assert_eq!(not_restored(&crate::client_error::ClientError::Invalid(why(&e))), "Couldn't restore: not a sigcord backup.");
+            assert_eq!(not_restored(&crate::client_error::ClientError::Invalid(why(&e).into())), "Couldn't restore: not a sigcord backup.");
         }
     }
 

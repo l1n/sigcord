@@ -19,7 +19,7 @@ impl GuildApp {
                 Do::StopImport => ("history-import-stop", false),
                 Do::Dismiss => ("history-dismiss", false),
             };
-            let b = Button::new(id).small().label(b.label);
+            let b = Button::new(id).small().label(b.label.text());
             if primary { b.primary() } else { b.ghost() }.on_click(cx.listener(move |this, _, w, cx| match what {
                 Do::Dismiss => this.client.dismiss_history_card(),
                 Do::LinkAgain => this.link_again(w, cx),

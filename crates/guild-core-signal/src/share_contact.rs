@@ -5,7 +5,9 @@
 //! it. `client/share_contact.rs` finds the people and sends.
 
 use crate::ids::Aci;
-use crate::special::{ContactCard, ContactField, ContactView};
+use crate::lang::Word;
+use crate::special::{label_shown, ContactCard, ContactField, ContactView};
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 
 /// What a row of theirs is.
@@ -91,33 +93,33 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        menu: "Contact",
-        menu_note: "Someone's name, and how to reach them",
-        pick: "Select contact",
-        search: "Search",
-        nobody: "No contacts",
-        type_in: "Type one in",
-        type_in_note: "A name, with a number or an email",
-        device: "From this phone's contacts",
-        device_note: "sigcord sees only the one you pick",
-        title: "Share contact",
-        note: "They get what's in the card, and nothing else.",
-        name: "Name",
-        choose: "Choose what to share",
-        number: "Add a phone number",
-        email: "Add an email",
-        preview: "Preview",
-        send: "Send contact",
+        menu: tr!("Contact", in "a row in a menu: sends one"),
+        menu_note: tr!("Someone's name, and how to reach them"),
+        pick: tr!("Select contact", in "a heading"),
+        search: tr!("Search", in "an empty box to search in: people"),
+        nobody: tr!("No contacts", in "in a list of people: nobody was found"),
+        type_in: tr!("Type one in", in "a button: a contact"),
+        type_in_note: tr!("A name, with a number or an email", in "under a button: to type a contact in"),
+        device: tr!("From this phone's contacts"),
+        device_note: tr!("sigcord sees only the one you pick", in "under a button: from this phone's contacts"),
+        title: tr!("Share contact", in "a heading"),
+        note: tr!("They get what's in the card, and nothing else."),
+        name: tr!("Name", in "an empty box: a contact's"),
+        choose: tr!("Choose what to share"),
+        number: tr!("Add a phone number"),
+        email: tr!("Add an email"),
+        preview: tr!("Preview", in "a heading: what will be sent"),
+        send: tr!("Send contact", in "a button"),
         name_max: NAME_MAX,
         number_max: NUMBER_MAX,
         email_max: EMAIL_MAX,
     }
 }
 
-const NO_NAME: &str = "Give the contact a name.";
-const NO_WAY: &str = "Choose at least one way to reach them.";
-const BAD_NUMBER: &str = "That doesn't look like a phone number.";
-const BAD_EMAIL: &str = "That doesn't look like an email address.";
+const NO_NAME: Word = word!("Give the contact a name.");
+const NO_WAY: Word = word!("Choose at least one way to reach them.");
+const BAD_NUMBER: Word = word!("That doesn't look like a phone number.");
+const BAD_EMAIL: Word = word!("That doesn't look like an email address.");
 
 impl Draft {
     /// Someone Signal knows: their account, a photo if they've one, their
@@ -190,10 +192,10 @@ impl Draft {
     pub fn card(&self) -> Result<ContactCard, &'static str> {
         let c = self.card_so_far();
         match () {
-            _ if c.name.is_empty() => Err(NO_NAME),
-            _ if !self.number.trim().is_empty() && !is_number(&self.number) => Err(BAD_NUMBER),
-            _ if !self.email.trim().is_empty() && !is_email(&self.email) => Err(BAD_EMAIL),
-            _ if c.aci.is_none() && c.numbers.is_empty() && c.emails.is_empty() && c.addresses.is_empty() => Err(NO_WAY),
+            _ if c.name.is_empty() => Err(NO_NAME.text()),
+            _ if !self.number.trim().is_empty() && !is_number(&self.number) => Err(BAD_NUMBER.text()),
+            _ if !self.email.trim().is_empty() && !is_email(&self.email) => Err(BAD_EMAIL.text()),
+            _ if c.aci.is_none() && c.numbers.is_empty() && c.emails.is_empty() && c.addresses.is_empty() => Err(NO_WAY.text()),
             _ => Ok(c),
         }
     }
@@ -241,20 +243,25 @@ pub struct View {
 
 pub fn view(d: &Draft) -> View {
     let c = d.card_so_far();
-    let them = if c.name.is_empty() { "them".into() } else { c.name.clone() };
-    let labelled = |f: &Field, what: &str| if f.label.is_empty() { what.to_string() } else { f.label.clone() };
+    let labelled = |f: &Field, what: &str| if f.label.is_empty() { what.to_string() } else { label_shown(&f.label).to_string() };
     let rows = d
         .fields
         .iter()
         .map(|f| {
             let (title, note) = match f.kind {
                 // Signal's line.
-                Kind::Account => ("Signal account".to_string(), format!("Anyone you share this with will be able to message {them}.")),
-                Kind::Photo => ("Profile photo".into(), "The one Signal shows you.".into()),
-                Kind::Organization => (f.value.clone(), "Organization".into()),
-                Kind::Number => (f.value.clone(), labelled(f, "Phone number")),
-                Kind::Email => (f.value.clone(), labelled(f, "Email")),
-                Kind::Address => (f.value.clone(), labelled(f, "Address")),
+                Kind::Account => (
+                    tr!("Signal account", in "a row to tick: to share whose it is").to_string(),
+                    match c.name.as_str() {
+                        "" => tr!("Anyone you share this with will be able to message them.").into(),
+                        name => tr!("Anyone you share this with will be able to message {name}."),
+                    },
+                ),
+                Kind::Photo => (tr!("Profile photo", in "a row to tick: to share theirs").into(), tr!("The one Signal shows you.", in "somebody's profile photo").into()),
+                Kind::Organization => (f.value.clone(), tr!("Organization", in "under a row to tick: what of a contact it shares").into()),
+                Kind::Number => (f.value.clone(), labelled(f, tr!("Phone number", in "under a row to tick: what of a contact it shares"))),
+                Kind::Email => (f.value.clone(), labelled(f, tr!("Email", in "under a row to tick: what of a contact it shares"))),
+                Kind::Address => (f.value.clone(), labelled(f, tr!("Address", in "under a row to tick: what of a contact it shares"))),
             };
             Row { kind: f.kind, title, note, on: f.on }
         })
@@ -288,9 +295,9 @@ mod tests {
         let d = ada();
         let v = view(&d);
         assert_eq!(v.rows.iter().map(|r| (r.kind, r.on)).collect::<Vec<_>>(), [(Kind::Account, false), (Kind::Photo, false), (Kind::Number, false)]);
-        assert_eq!((v.refused, v.photo), (Some(NO_WAY), None));
+        assert_eq!((v.refused, v.photo), (Some(NO_WAY.text()), None));
         assert_eq!(v.preview, ContactView { name: "Ada".into(), ..Default::default() });
-        assert_eq!(d.card(), Err(NO_WAY));
+        assert_eq!(d.card(), Err(NO_WAY.text()));
         assert!(v.rows[0].note.ends_with("message Ada."));
     }
 
@@ -312,20 +319,20 @@ mod tests {
         // A photo alone reaches nobody.
         let mut d = ada();
         tick(&mut d, Kind::Photo);
-        assert_eq!(d.card(), Err(NO_WAY));
+        assert_eq!(d.card(), Err(NO_WAY.text()));
     }
 
     #[test]
     fn typed_in() {
         let mut d = Draft::default();
-        assert_eq!(view(&d).refused, Some(NO_NAME));
+        assert_eq!(view(&d).refused, Some(NO_NAME.text()));
         assert_eq!(view(&d).preview.name, "Name");
         d.name = "  Bo\n Peep ".into();
-        assert_eq!(view(&d).refused, Some(NO_WAY));
+        assert_eq!(view(&d).refused, Some(NO_WAY.text()));
         for (number, email, refused) in [
-            ("12", "", Some(BAD_NUMBER)),
-            ("call me", "", Some(BAD_NUMBER)),
-            ("555-0100", "bo at example", Some(BAD_EMAIL)),
+            ("12", "", Some(BAD_NUMBER.text())),
+            ("call me", "", Some(BAD_NUMBER.text())),
+            ("555-0100", "bo at example", Some(BAD_EMAIL.text())),
             ("555-0100", "", None),
             ("+1 (555) 555-0100", "bo@example.org", None),
             ("", "bo@example.org", None),

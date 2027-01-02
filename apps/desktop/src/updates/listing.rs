@@ -4,6 +4,8 @@
 //! keeps beside it or inside its folders. `sigcord-update-sign pack`
 //! writes the list (`pack.rs`); the app checks a package against it and
 //! swaps by it (`folder.rs`).
+//!
+//! Not translated: for whoever publishes, and for the log.
 
 use std::path::Path;
 

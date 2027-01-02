@@ -203,7 +203,7 @@ fn a_notification_waits(cx: &mut TestAppContext) {
     let memes = s.gid("memes").to_base64();
     s.until("its notification", |_| s.cx.delivered_system_notifications().iter().any(|n| *n.tag == *memes));
     let note = s.cx.delivered_system_notifications().into_iter().find(|n| *n.tag == *memes).unwrap();
-    assert!(note.body.contains(LOCKED_MESSAGE) && !note.body.contains("secret") && note.actions.is_empty(), "{note:?}");
+    assert!(note.body.contains(LOCKED_MESSAGE.text()) && !note.body.contains("secret") && note.actions.is_empty(), "{note:?}");
 
     let here = s.see(|a| a.selected_group.clone());
     let quiet = s.gid("announcements").to_base64();
@@ -431,7 +431,7 @@ fn its_settings(cx: &mut TestAppContext) {
     set(&s, Change { on: Some(true), ..Default::default() });
     check.answers(&s, Answer::Yes);
     assert!(see(&s, "app-lock-now") && see(&s, "app-lock-after-0"));
-    assert!(s.cx.update(|cx| cx.get_menus()).is_some_and(|m| m.iter().flat_map(|m| &m.items).any(|i| matches!(i, OwnedMenuItem::Action { name, .. } if name == LOCK_NOW))));
+    assert!(s.cx.update(|cx| cx.get_menus()).is_some_and(|m| m.iter().flat_map(|m| &m.items).any(|i| matches!(i, OwnedMenuItem::Action { name, .. } if name == LOCK_NOW.text()))));
     tell(&s, Do::Lock);
     covered(&s);
     tell(&s, Do::Unlock);

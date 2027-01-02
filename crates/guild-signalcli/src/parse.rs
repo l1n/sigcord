@@ -13,6 +13,9 @@ pub struct Mapped {
     pub group_changed: Vec<GroupId>,
     /// The group revision each group message named (revisions.rs).
     pub revisions: Vec<(GroupId, u64)>,
+    /// What someone wrote to us 1:1, apart from `events`: most of who uses
+    /// this backend mustn't keep it (`SignalCliOptions::direct`).
+    pub direct: Vec<BackendEvent>,
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -28,6 +31,9 @@ pub fn envelope(env: &Value, me: &Aci) -> Mapped {
     let ts = u(env, "timestamp").unwrap_or(0);
     if let Some(dm) = env.get("dataMessage") {
         data(dm, &author, u(dm, "timestamp").unwrap_or(ts), None, &mut out);
+        if author != *me {
+            direct(dm, &author, u(dm, "timestamp").unwrap_or(ts), &mut out);
+        }
     }
     if let Some(em) = env.get("editMessage") {
         if let (Some(target), Some(dm)) = (u(em, "targetSentTimestamp"), em.get("dataMessage")) {
@@ -62,6 +68,22 @@ pub fn envelope(env: &Value, me: &Aci) -> Mapped {
         }
     }
     out
+}
+
+/// The words of a 1:1 message to us, in the chat with its author. Only
+/// those: what reads them (the bridge's codes) wants no files or reactions.
+fn direct(dm: &Value, author: &Aci, sent_at: u64, out: &mut Mapped) {
+    if dm.get("groupInfo").is_some_and(|g| !g.is_null()) {
+        return;
+    }
+    let (Some(group), Some(body)) = (dm_group(author), s(dm, "message")) else { return };
+    let meta = MessageMeta {
+        expire_timer: u(dm, "expiresInSeconds").map(|t| t as u32),
+        view_once: dm.get("viewOnce").and_then(Value::as_bool).unwrap_or(false),
+        ranges: ranges(dm),
+        ..Default::default()
+    };
+    out.direct.push(BackendEvent::Message { group, author: author.clone(), sent_at, body: body.into(), quote: None, sticker: None, attachments: vec![], edit_of: None, meta });
 }
 
 fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut Mapped) {
@@ -363,9 +385,19 @@ mod tests {
     }
 
     #[test]
-    fn direct_messages_are_ignored() {
-        let m = envelope(&json!({"sourceUuid": "a", "timestamp": 1, "dataMessage": {"timestamp": 1, "message": "dm"}}), &Aci("me".into()));
-        assert!(m.events.is_empty());
+    fn direct_messages_are_apart() {
+        let (me, ann) = (Aci("00000000-0000-4000-8000-000000000001".into()), Aci("00000000-0000-4000-8000-00000000000a".into()));
+        // As signal-cli 0.14.11 gives a 1:1 message: no groupInfo.
+        let env = |who: &Aci, d: Value| json!({"source": "+1", "sourceNumber": "+1", "sourceUuid": who.0, "sourceName": "Ann", "sourceDevice": 1,
+            "timestamp": 7, "serverReceivedTimestamp": 8, "serverDeliveredTimestamp": 9, "dataMessage": d});
+        let m = envelope(&env(&ann, json!({"timestamp": 7, "message": "ABCD-EFGH", "expiresInSeconds": 60, "isExpirationUpdate": false, "viewOnce": false})), &me);
+        assert!(m.events.is_empty(), "never among the rest");
+        let [BackendEvent::Message { group, author, sent_at, body, meta, .. }] = &m.direct[..] else { panic!("{:?}", m.direct) };
+        assert_eq!((dm_peer(group), author, *sent_at, body.as_str(), meta.expire_timer), (Some(ann.clone()), &ann, 7, "ABCD-EFGH", Some(60)));
+        // A group's message isn't one, nor what has no words, nor our own.
+        assert!(envelope(&env(&ann, json!({"timestamp": 7, "message": "hi", "groupInfo": {"groupId": G, "type": "DELIVER"}})), &me).direct.is_empty());
+        assert!(envelope(&env(&ann, json!({"timestamp": 7, "message": null, "reaction": {"emoji": "x"}})), &me).direct.is_empty());
+        assert!(envelope(&env(&me, json!({"timestamp": 7, "message": "note"})), &me).direct.is_empty());
     }
 
     #[test]

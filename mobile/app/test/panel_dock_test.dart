@@ -2,12 +2,17 @@
 // expression panel): between the two the message box stays where it is;
 // back closes it; dragged up it's tall, dragged down it closes; and what it
 // opens on and the keyboard's height are kept.
+import 'dart:async';
+import 'dart:typed_data';
+
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/expressions.dart' show Expression;
+import 'package:signal_guilds/messages.dart' show PackImage;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/panel_dock.dart';
+import 'package:signal_guilds/sticker_panel.dart' show ChatSticker;
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
 import 'package:signal_guilds/theme.dart';
 
@@ -23,13 +28,15 @@ class _Guild extends Fake implements Guild {
 class _Store extends Fake implements GuildStore {
   @override
   final _Guild guild = _Guild();
+  @override
+  Future<Uint8List?> image(String packId, String packKey, int stickerId) => Completer<Uint8List?>().future;
 }
 
 void main() {
   const box = ValueKey('box'), panel = ValueKey('panel');
   final dock = GlobalKey<PanelDockState>();
 
-  Future<_Store> open(WidgetTester tester, {bool barKept = false}) async {
+  Future<_Store> open(WidgetTester tester, {bool barKept = false, Widget Function(_Store)? chat}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 800);
     addTearDown(tester.view.reset);
@@ -48,7 +55,7 @@ void main() {
           focus: focus,
           enabled: true,
           onChanged: () {},
-          messages: const Text('chat'),
+          messages: chat?.call(store) ?? const Text('chat'),
           composer: SizedBox(key: box, height: 56, child: TextField(focusNode: focus)),
           panel: (_) => const ColoredBox(key: panel, color: Colors.black, child: SizedBox.expand()),
         ),
@@ -154,6 +161,25 @@ void main() {
     await tester.timedDrag(find.byKey(const ValueKey('panel-grip')), const Offset(0, 620), const Duration(milliseconds: 900));
     await tester.pumpAndSettle();
     expect(find.byKey(panel), findsNothing);
+  });
+
+  // So what moves is what's being chosen from; the computer's too.
+  testWidgets('the chat’s stickers hold still while the panel shows stickers', (tester) async {
+    await open(tester, chat: (s) => ChatSticker(store: s, sticker: const {'pack': {'pack_id': 'p', 'pack_key': 'k'}, 'sticker_id': 1, 'emoji': '🦉'}));
+    bool moving() => TickerMode.valuesOf(tester.element(find.byType(PackImage))).enabled;
+    expect(moving(), isTrue);
+    dock.currentState!.show();
+    await tester.pumpAndSettle();
+    expect(moving(), isFalse);
+    dock.currentState!.showOn(Expression.emoji);
+    await tester.pumpAndSettle();
+    expect(moving(), isTrue, reason: 'the emoji don’t move');
+    dock.currentState!.showOn(Expression.stickers);
+    await tester.pumpAndSettle();
+    expect(moving(), isFalse);
+    dock.currentState!.close();
+    await tester.pumpAndSettle();
+    expect(moving(), isTrue);
   });
 
   testWidgets('it opens on the choice last used', (tester) async {

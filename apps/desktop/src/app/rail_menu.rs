@@ -178,7 +178,7 @@ impl GuildApp {
         }, cx);
         let settings = menu.settings.then(|| {
             let s = menu.server.clone();
-            menu_item("rail-menu-settings", guild_core::app_words::SERVER_SETTINGS, false).on_click(cx.listener(move |this, _, w, cx| {
+            menu_item("rail-menu-settings", guild_core::app_words::SERVER_SETTINGS.text(), false).on_click(cx.listener(move |this, _, w, cx| {
                 this.rail_menu = None;
                 // Its settings are the open server's.
                 if this.selected_server != s {
@@ -188,15 +188,15 @@ impl GuildApp {
             }))
         });
         let invite = menu.invite.clone().map(|link| {
-            menu_item("rail-menu-invite", guild_core::app_words::COPY_INVITE_LINK, false).on_click(cx.listener(move |this, _, _, cx| {
+            menu_item("rail-menu-invite", guild_core::app_words::COPY_INVITE_LINK.text(), false).on_click(cx.listener(move |this, _, _, cx| {
                 this.rail_menu = None;
                 crate::copied::copy(link.clone(), crate::copied::What::Link, cx);
-                this.notify_error("Invite link copied.", cx);
+                this.notify_error(guild_core::server_words::invites::WORDS.link_copied.text(), cx);
             }))
         });
         let leave = menu.leave.then(|| {
             let (s, name) = (menu.server.clone(), menu.name.clone());
-            menu_item("rail-menu-leave", guild_core::app_words::LEAVE_SERVER, true).on_click(cx.listener(move |this, _, w, cx| {
+            menu_item("rail-menu-leave", guild_core::app_words::LEAVE_SERVER.text(), true).on_click(cx.listener(move |this, _, w, cx| {
                 this.rail_menu = None;
                 this.confirm_leave_server(ServerId(s.clone()), &name, w, cx);
             }))

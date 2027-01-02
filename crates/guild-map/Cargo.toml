@@ -9,6 +9,9 @@ description = "Map tiles for signal-guilds' friend map: OpenFreeMap vector tiles
 workspace = "../../apps/desktop"
 
 [dependencies]
+# tr! and word!: the words people read (docs/design/languages.md). Both apps
+# build it already, as part of guild-core.
+guild-core-base = { path = "../guild-core-base" }
 prost = "0.14"
 flate2 = "1"
 serde = { version = "1", features = ["derive"] }

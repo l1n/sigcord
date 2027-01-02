@@ -62,7 +62,7 @@ impl GuildApp {
                     this.pins_open = false;
                     cx.notify();
                 }))
-                .aria_label(guild_core::app_words::PINNED_MESSAGES)
+                .aria_label(guild_core::app_words::PINNED_MESSAGES.text())
                 .absolute()
                 .top(px(52.))
                 .right(px(16.))
@@ -85,7 +85,7 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("pin", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(guild_core::app_words::PINNED_MESSAGES))
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(guild_core::app_words::PINNED_MESSAGES.text()))
                         .child(div().text_xs().text_color(t::muted()).words(match pinned.len() {
                             0 => String::new(),
                             1 => "1 pinned".into(),

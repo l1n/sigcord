@@ -61,13 +61,15 @@
 //! an arrival's `place`, and core's words for one worth a notification,
 //! `title` and `body`). A friend in the view carries their card's lines,
 //! `facts: [{icon, text}]` (guild_core::friend_map::words), and how they read
-//! on the map, `look: {doing?, near, line, battery?, heading?}`
+//! on the map, `look: {doing?: [{text, bold}], near, line, battery?, heading?}`
 //! (guild_core::map_stage::look). Map tiles, styled into draw lists
 //! (guild_map::draw), come as bytes from `sg_map_tile`, freed with
 //! `sg_free_bytes`. In the demo they are recorded ones, and nothing goes
 //! online.
 
+use crate::refusal::{bad_request, err_json, no};
 use super::{Config, Session};
+use guild_core::word;
 use guild_core::friend_map::gates::{Instead, PersonRules, Spot};
 use guild_core::friend_map::person::TickFor;
 use guild_core::friend_map::places::PlaceKind;
@@ -226,6 +228,7 @@ struct ShareAs {
 }
 
 /// "off", or what to show instead.
+// Not translated: the app's own mistake.
 fn instead(show: &str) -> anyhow::Result<Option<Instead>> {
     Ok(match show {
         "off" => None,
@@ -236,6 +239,7 @@ fn instead(show: &str) -> anyhow::Result<Option<Instead>> {
 }
 
 impl ShareAs {
+    // Not translated: the app's own mistake.
     fn share(self) -> anyhow::Result<(Share, Option<PersonRules>)> {
         let mode = match self.mode.as_str() {
             "off" => None,
@@ -272,10 +276,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !head.get("method")?.as_str()?.starts_with("map_") {
         return None;
     }
-    let out = serde_json::from_value::<MapReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| s.client().and_then(|c| handle(s, &c, r)));
+    let out = serde_json::from_value::<MapReq>(head).map_err(bad_request).and_then(|r| s.client().and_then(|c| handle(s, &c, r)));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -345,6 +349,7 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             Value::Null
         }
         MapReq::MapAddPlace { name, kind, lat, lon } => {
+            // Not translated: the app's own mistake.
             let kind = PlaceKind::parse(&kind).ok_or_else(|| anyhow::anyhow!("unknown place kind {kind:?}"))?;
             json!(c.map_add_place(&name, kind, lat, lon)?)
         }
@@ -363,11 +368,12 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
         }
         MapReq::MapFootprint { x0, y0, x1, y1 } => {
             // A screenful, not the world.
+            // Not translated: the app's own mistake.
             anyhow::ensure!(x1 >= x0 && y1 >= y0 && (x1 - x0) as u64 * (y1 - y0) as u64 <= 400_000, "too big an area");
             json!(c.map_footprint(x0, y0, x1, y1))
         }
         MapReq::MapStickerShelf { query } => {
-            anyhow::ensure!(query.len() <= 200, "the search is too long: make it shorter");
+            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
             json!(rt.block_on(c.map_sticker_shelf(&query)))
         }
         MapReq::MapPlaceSticker { at, art, to, size } => json!(rt.block_on(c.map_place_sticker(at, art, to, size))?),
@@ -528,6 +534,7 @@ fn trouble(s: &Arc<Session>) -> Option<&'static str> {
 }
 
 /// A tile's draw list, encoded.
+// Not translated: the app's own mistake.
 pub fn tile(h: u64, z: u8, x: u32, y: u32) -> anyhow::Result<Arc<Vec<u8>>> {
     let s = super::session(h).ok_or_else(|| anyhow::anyhow!("unknown handle"))?;
     let tiles = TILES
@@ -716,6 +723,7 @@ mod tests {
         let v = ok(h, json!({"method": "map_view"}))["view"].clone();
         for f in v["friends"].as_array().unwrap() {
             assert!(f["status"]["icon"].is_string() && f["status"]["line"].is_string() && f["play"]["burst"] == true, "{f}");
+            assert!(f["status"]["full"][0]["text"].is_string() && f["look"]["doing"][0]["bold"].is_boolean(), "{f}");
             assert!(f["story"]["count"].is_number() && f["story"]["unseen"].is_number());
         }
         assert!(v["me"]["status"]["line"].is_string());

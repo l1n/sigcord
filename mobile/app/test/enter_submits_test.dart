@@ -161,7 +161,7 @@ void main() {
     final g = _Guild();
     await tester.pumpWidget(MaterialApp(home: WebhooksScreen(store: _Store(g), server: 'srv')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('New webhook'));
+    await tester.tap(find.text('New Webhook'));
     await tester.pumpAndSettle();
     await _typeAndDone(tester, ' ');
     expect(g.asked('create_webhook'), isEmpty);

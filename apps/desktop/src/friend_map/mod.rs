@@ -379,7 +379,7 @@ fn colours_file() -> Option<std::path::PathBuf> {
 
 /// Everyone with a place, for the stage.
 fn pins_of(v: &MapView, now: u64) -> Vec<Pin> {
-    let me = v.me.as_ref().map(|m| Pin { key: ME.into(), lat: m.lat, lon: m.lon, name: WORDS.you.into(), ..Default::default() });
+    let me = v.me.as_ref().map(|m| Pin { key: ME.into(), lat: m.lat, lon: m.lon, name: WORDS.you.text().into(), ..Default::default() });
     let friends = v.friends.iter().filter_map(|f| {
         let l = look::friend(f, now);
         Some(Pin { key: f.aci.0.clone(), lat: f.lat?, lon: f.lon?, heading: l.heading.map(f64::from), name: f.name.clone(), line: l.pin.unwrap_or_default() })
@@ -393,9 +393,9 @@ impl MapScreen {
         let place_name = field("Name this place", cx);
         let find_sticker = field(guild_core::friend_map::stickers::editor(None).search, cx);
         cx.on_release(|s, cx| s.drop_pictures(cx)).detach();
-        let find_person = field(guild_core::friend_map::person::PICK_WORDS.search, cx);
-        let find = field(WORDS.search, cx);
-        let message = message_box::new(WORDS.message, window, cx);
+        let find_person = field(guild_core::friend_map::person::PICK_WORDS.search.text(), cx);
+        let find = field(WORDS.search.text(), cx);
+        let message = message_box::new(WORDS.message.text(), window, cx);
         cx.subscribe(&find_sticker, |s, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
                 s.load_shelves(cx);
@@ -444,7 +444,7 @@ impl MapScreen {
         let c = client.clone();
         cx.spawn(async move |this, cx| {
             while let Some(e) = rx.recv().await {
-                let banner = moment(&c, &e).filter(|_| !shows_itself(&e)).map(|(t, b)| format!("{t} · {b}"));
+                let banner = moment(&c, &e).filter(|_| !shows_itself(&e)).map(|(t, b)| guild_core::lang::facts([t, b]));
                 if this
                     .update(cx, |s, cx| {
                         if let Some(b) = banner {
@@ -816,7 +816,7 @@ impl MapScreen {
     fn render_ticks(&mut self, cx: &mut Context<Self>) -> Div {
         let to = self.ticking().map(|(_, to)| to.clone()).unwrap_or_default();
         let picks = self.ticks.clone().map(|t| t.1).unwrap_or_default();
-        let empty = picks.is_empty().then_some(self.view.pick_words.empty);
+        let empty = picks.is_empty().then_some(self.view.pick_words.empty.text());
         let mut rows = vec![];
         for (i, p) in picks.into_iter().enumerate() {
             let face = self.face(&p.aci, &p.name, 28.0, cx);
@@ -1282,6 +1282,12 @@ fn section(text: impl Into<SharedString>) -> Div {
     div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text)
 }
 
+/// The same over words of core's, in capitals where the language has them.
+#[track_caller]
+fn heading(text: &str) -> Div {
+    section(guild_core::lang::capitals(text).into_owned())
+}
+
 /// A saved place's icon.
 fn place_icon(kind: PlaceKind) -> &'static str {
     match kind {
@@ -1338,7 +1344,7 @@ impl MapScreen {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("x", px(18.)).text_color(t::muted()))
-            .says_tip(WORDS.back)
+            .says_tip(WORDS.back.text())
             .on_click(cx.listener(|s, _, _, cx| s.leave(cx)));
         let page = div()
             .flex()
@@ -1358,7 +1364,7 @@ impl MapScreen {
                     "story" => "clock",
                     _ => "hand",
                 };
-                point(icon, l.title, l.text)
+                point(icon, l.title.text(), l.text.text())
             }))
             .child(point("users", "Only the friends you pick", "Share with each friend separately: precisely, roughly (a few kilometres), frozen in one place, or as a ghost who's on the map but nowhere. For an hour, until tomorrow, or until you stop."))
             .child(point("lock", "End-to-end encrypted through Signal", "Locations travel inside Signal messages only your friend's devices can open. Signal's own apps receive them silently and show nothing; no other server is involved."))
@@ -1598,10 +1604,10 @@ impl MapScreen {
             .flex()
             .flex_col()
             .gap_1p5()
-            .when(bearing != 0.0, |d| d.child(control("map-north", "compass", WORDS.north).on_click(cx.listener(|s, _, _, cx| s.act(Act::North, cx)))))
-            .child(control("map-zoom-in", "plus", WORDS.zoom_in).on_click(cx.listener(|s, _, _, cx| s.zoom_by(1.0, cx))))
-            .child(control("map-zoom-out", "minus", WORDS.zoom_out).on_click(cx.listener(|s, _, _, cx| s.zoom_by(-1.0, cx))))
-            .when_some(me, |d, (lat, lon)| d.child(control("map-locate", "locate-fixed", WORDS.locate).on_click(cx.listener(move |s, _, _, cx| {
+            .when(bearing != 0.0, |d| d.child(control("map-north", "compass", WORDS.north.text()).on_click(cx.listener(|s, _, _, cx| s.act(Act::North, cx)))))
+            .child(control("map-zoom-in", "plus", WORDS.zoom_in.text()).on_click(cx.listener(|s, _, _, cx| s.zoom_by(1.0, cx))))
+            .child(control("map-zoom-out", "minus", WORDS.zoom_out.text()).on_click(cx.listener(|s, _, _, cx| s.zoom_by(-1.0, cx))))
+            .when_some(me, |d, (lat, lon)| d.child(control("map-locate", "locate-fixed", WORDS.locate.text()).on_click(cx.listener(move |s, _, _, cx| {
                 s.select(None, cx);
                 s.go(lat, lon, cx);
             }))));
@@ -1646,11 +1652,11 @@ impl MapScreen {
                 .gap_2()
                 .child(note(format!("{lat:.5}, {lon:.5}")))
                 .child(Button::new("map-picked-omw").small().primary().label("On My Way Here").on_click(cx.listener(move |s, _, _, cx| {
-                    s.trip_pick = Some((TripDest::Place { name: "a spot on the map".into(), lat, lon }, BTreeSet::new()));
+                    s.trip_pick = Some((TripDest::Place { name: guild_core::friend_map::places::PICKED.into(), lat, lon }, BTreeSet::new()));
                     s.picked = None;
                     cx.notify();
                 })))
-                .child(div().debug_selector(|| "map-picked-sticker".into()).child(Button::new("map-picked-sticker").w_full().small().outline().label(self.view.sticker_words.here).on_click(cx.listener(move |s, _, _, cx| s.put_sticker(At::Spot(lat, lon), None, cx)))))
+                .child(div().debug_selector(|| "map-picked-sticker".into()).child(Button::new("map-picked-sticker").w_full().small().outline().label(self.view.sticker_words.here.text()).on_click(cx.listener(move |s, _, _, cx| s.put_sticker(At::Spot(lat, lon), None, cx)))))
                 .child(Input::new(&self.place_name).small())
                 .child(
                     div()

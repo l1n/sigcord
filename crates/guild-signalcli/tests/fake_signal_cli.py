@@ -8,7 +8,8 @@ Tests may call two methods of the fake's own: fakeConflicts (the next n
 changes to a group meet another admin's, as signal-cli reports a 409 once
 its own retry is spent) and fakeCounts (how often each method was called).
 "dm-iphone:" makes Carol message us "iphone" 1:1 (the dev bot's iPhone
-sign-ups). With FAKE_SIGNAL_GROUP set, a group with that id (Carol in it)
+sign-ups), and "dm-say:TEXT" anywhere in one makes Bob write us TEXT 1:1
+(a code for the bridge). With FAKE_SIGNAL_GROUP set, a group with that id (Carol in it)
 is there from the start; with FAKE_SIGNAL_SENT, every send is appended to
 that file as a JSON line {"to": group id, recipient or "self", "message"}.
 
@@ -22,8 +23,12 @@ admins, by, quiet} puts us in a group as `by` (an admin) would, with the
 UPDATE envelope that brings (none if quiet: added while we were away);
 fakeReceive {envelopes, files} delivers envelopes, with files (base64 by
 attachment id) for getAttachment; fakeSent answers every group send so far
-as {"to", "message"}; fakeFail {method, n} makes the next n calls of a
-method fail, as signal-cli answers when it can't.
+as {"to", "message", "at", "files" if any: base64}; fakeFail {method, n, error, files} makes the next n
+calls of a method fail (only those with files), as signal-cli answers when it
+can't; fakeRoom {files, each}
+has Signal take so many uploads now and one more each `each` seconds, and
+refuse others as signal-cli says it ({"files": null}: no limit, as at first;
+FAKE_SIGNAL_ROOM=files,each: that from the start).
 """
 import base64, json, os, sys, time, uuid
 
@@ -40,6 +45,9 @@ clock = [int(time.time() * 1000)]
 conflicts = {"n": 0, "member": None}
 counts = {}
 fails = {}
+room = {"files": None, "each": 1.0, "at": time.time()}
+if os.environ.get("FAKE_SIGNAL_ROOM"):
+    room["files"], room["each"] = (float(n) for n in os.environ["FAKE_SIGNAL_ROOM"].split(","))
 if os.environ.get("FAKE_SIGNAL_GROUP"):
     _g = os.environ["FAKE_SIGNAL_GROUP"]
     groups[_g] = {"id": _g, "name": "sigcord updates", "description": "", "members": {ME, CAROL}, "admins": {ME}, "announce": True}
@@ -93,6 +101,22 @@ def meet_another_change(gid):
     raise IOError("Failed to send message: [409] Conflict (ConflictException)")
 
 
+def upload(what):
+    """signal-cli asks for a place for each of a message's files, and for
+    words too long for one, before it uploads or sends any. A refusal leaves
+    those it got before unused, but counted."""
+    if room["files"] is None:
+        return
+    now = time.time()
+    room["files"] += (now - room["at"]) / room["each"]
+    room["at"] = now
+    if room["files"] < 1:
+        wait = int((1 - room["files"]) * room["each"])
+        raise IOError(f"Failed to send message: {what}: org.signal.libsignal.net.RetryLaterException: "
+                      f"Retry after {wait} seconds (AttachmentInvalidException) (UnexpectedErrorException)")
+    room["files"] -= 1
+
+
 def handle(method, p):
     counts[method] = counts.get(method, 0) + 1
     if method == "fakeConflicts":
@@ -101,11 +125,14 @@ def handle(method, p):
     if method == "fakeCounts":
         return counts
     if method == "fakeFail":
-        fails[p["method"]] = int(p.get("n", 1))
+        fails[p["method"]] = [int(p.get("n", 1)), p.get("error") or f"{p['method']} failed (fakeFail)", p.get("files")]
         return {}
-    if fails.get(method, 0) > 0:
-        fails[method] -= 1
-        raise IOError(f"{method} failed (fakeFail)")
+    if method == "fakeRoom":
+        room.update(files=p.get("files"), each=p.get("each", 1.0), at=time.time())
+        return {}
+    if fails.get(method, [0])[0] > 0 and (not fails[method][2] or as_list(p, "attachment")):
+        fails[method][0] -= 1
+        raise IOError(fails[method][1])
     if method == "fakeSent":
         return sent
     if method == "fakeGroup":
@@ -202,14 +229,26 @@ def handle(method, p):
         for a in as_list(p, "attachment"):
             if not os.path.isfile(a):
                 raise FileNotFoundError(a)
-        ts = tick()
         msg = p.get("message", "")
+        if len(msg.encode()) > 2000:
+            upload("long text attachment")
+        for a in as_list(p, "attachment"):
+            upload(a)
+        ts = tick()
         record(gid, msg)
-        sent.append({"to": gid, "message": msg})
+        sent.append({"to": gid, "message": msg, "at": ts})
+        if as_list(p, "attachment"):
+            sent[-1]["files"] = [base64.b64encode(open(a, "rb").read()).decode() for a in as_list(p, "attachment")]
         if msg.startswith("dm-iphone:"):
             out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
                 "sourceUuid": CAROL, "sourceNumber": "+15550000003", "sourceName": "Carol", "timestamp": ts + 1,
                 "dataMessage": {"timestamp": ts + 1, "message": "iphone"}}, "account": ME_NUM}})
+        if "dm-say:" in msg:
+            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+                "source": "+15550000002", "sourceNumber": "+15550000002", "sourceUuid": BOB, "sourceName": "Bob",
+                "sourceDevice": 1, "timestamp": ts + 1, "serverReceivedTimestamp": ts + 2, "serverDeliveredTimestamp": ts + 3,
+                "dataMessage": {"timestamp": ts + 1, "message": msg.split("dm-say:", 1)[1], "expiresInSeconds": 0,
+                                "isExpirationUpdate": False, "viewOnce": False}}, "account": ME_NUM}})
         if msg.startswith("dm-log:"):
             files["LOG1"] = b"sigcord debug log\nApp:     sigcord 1.0.0 (1001)\n----\n" + msg[7:].encode() + b"\n"
             files["PIC1"] = b"not a log"

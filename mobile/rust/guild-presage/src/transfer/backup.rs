@@ -210,6 +210,7 @@ impl<R: Read> Read for Rechecked<R> {
             if let Some(m) = self.mac.take() {
                 let mut tag = [0u8; MAC_LEN as usize];
                 self.r.read_exact(&mut tag)?;
+                // Not translated: a broken archive's details, as they come.
                 m.verify_slice(&tag).map_err(|_| invalid("the backup changed while it was read"))?;
             }
         }
@@ -286,6 +287,7 @@ impl OpenBackup for Opened {
             let r = BufReader::with_capacity(256 << 10, s.open_main(&*folder)?);
             let mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&keys.mac).expect("HMAC takes any key length");
             let r = Rechecked { r, left: s.main - MAC_LEN, mac: Some(mac) };
+            // Not translated: for the log.
             import_as("signal backup", frames(r, s.main, &keys)?, me, now_ms(), &ev, &|| asked.asked(), true)
         });
         let mut got = read.await.map_err(|_| Refusal::Damaged)?.map_err(|e| {

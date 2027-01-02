@@ -14,6 +14,9 @@
 //!
 //! The file: a block with the header (sealed.rs) and a tag that only the
 //! right key makes, the two places for block 0, then blocks 1 on.
+//!
+//! Not translated: its errors are the log's: a damaged disk's, or a wrong key's, which
+//! at_rest/words.rs says.
 
 use super::sealed::{bad, new_header, open_header, seal, HEADER, PAGES};
 use super::{beside, random, Key};

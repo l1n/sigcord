@@ -215,7 +215,7 @@ class _Pin extends StatelessWidget {
     return _OnSpot(side: side, size: size + 7, child: Semantics(
       container: true,
       button: true,
-      label: [f.name, f.line].where((s) => s.isNotEmpty).join(', '),
+      label: Pure.said([f.name, f.line]),
       excludeSemantics: true,
       onTap: () => host.select(f.aci),
       child: RepaintBoundary(
@@ -332,15 +332,14 @@ class _Together extends StatelessWidget {
     ];
     final rest = n - shown.length;
     final wide = size + 7 + step * (shown.length - 1 + (rest > 0 ? 1 : 0));
-    final names = Pure.mapTogether([if (me) Pure.mapWord('you'), for (final f in friends) f.name]);
+    final here = [if (me) Pure.mapWord('you'), for (final f in friends) f.name];
+    final names = Pure.mapTogether(here);
     return _OnSpot(side: side, size: size + 7, child: Semantics(
       container: true,
       button: true,
       identifier: me ? _mine : null,
       // Who's here, then what each is doing.
-      label: friends.length == 1
-          ? [names, friends[0].line].where((s) => s.isNotEmpty).join(', ')
-          : [names, for (final f in friends) if (f.line.isNotEmpty) '${f.name}, ${f.line}'].join('. '),
+      label: Pure.mapSpot(here, [for (final f in friends) (f.name, f.line)]),
       excludeSemantics: true,
       onTap: onTap,
       child: RepaintBoundary(
@@ -407,7 +406,7 @@ class MapEdges extends StatelessWidget {
               top: e.at.dy - 32,
               child: Semantics(
                 button: true,
-                label: '${Pure.mapTogether([for (final k in e.keys) friends[k]?.name ?? ''])}, ${e.away}',
+                label: Pure.said([Pure.mapTogether([for (final k in e.keys) friends[k]?.name ?? '']), e.away]),
                 excludeSemantics: true,
                 onTap: () => e.keys.length == 1 ? host.select(f.aci) : onSeveral(e.keys),
                 child: GestureDetector(

@@ -27,6 +27,7 @@
 //!   (the setting; core's engine/read_at_newest.rs)
 //! ```
 
+use crate::refusal::{bad_request, err_json};
 use super::{parse_aci, Session};
 use guild_core::client::group_id;
 use guild_core::MessageRef;
@@ -61,10 +62,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !matches!(head.get("method")?.as_str()?, "mark_unread" | "mark_chat_unread" | "open_chat" | "read_open" | "back_to_chat" | "notified_thread" | "read_at_newest" | "set_read_at_newest") {
         return None;
     }
-    let out = serde_json::from_value::<MarkReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<MarkReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 

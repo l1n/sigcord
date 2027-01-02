@@ -60,6 +60,7 @@ fn handle(s: &Arc<Session>, req: CardReq) -> anyhow::Result<Value> {
             Value::Null
         }
         CardReq::DemoHistoryCard { stage, setting_up, unlinked } => {
+            // Not translated: the demo.
             anyhow::ensure!(matches!(s.config, crate::Config::Demo { .. }), "only the demo makes one up");
             c.debug_history_card(Progress::made_up(stage, setting_up, unlinked));
             Value::Null

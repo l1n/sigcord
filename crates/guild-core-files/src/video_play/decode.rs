@@ -7,7 +7,7 @@
 
 use super::mp4::{read_at, Bytes, Codec, Colour, Movie};
 use super::picture::{Plane, Yuv};
-use super::{picture_fits, Why};
+use super::{picture_fits, Format, Why};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
@@ -290,14 +290,14 @@ fn reorder_depth(movie: &Movie) -> usize {
 
 fn h264_why(e: rust_h264::error::DecodeError) -> Why {
     match e {
-        rust_h264::error::DecodeError::Unsupported(what) => Why::Format(format!("an uncommon kind of H.264 ({what})")),
+        rust_h264::error::DecodeError::Unsupported(what) => Why::Format(Format::Uncommon("H.264", what.to_string())),
         _ => Why::Damaged,
     }
 }
 
 fn h265_why(e: rust_h265::DecodeError) -> Why {
     match e {
-        rust_h265::DecodeError::Unsupported(what) => Why::Format(format!("an uncommon kind of HEVC ({what})")),
+        rust_h265::DecodeError::Unsupported(what) => Why::Format(Format::Uncommon("HEVC", what.to_string())),
         _ => Why::Damaged,
     }
 }

@@ -10,6 +10,7 @@ use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::server_words::overrides as words;
 use guild_core::views::OverrideView;
 use guild_core::{Aci, ChannelId, OverrideTarget, Permissions, RoleId, ServerId};
 
@@ -94,7 +95,7 @@ fn switch(id: (&'static str, usize), now: Tri, cx: &mut Context<ChannelPerms>, o
             .when(on_this, |d| d.bg(color))
             .when(!on_this, |d| d.hover(|s| s.bg(t::hover_strong())))
             .child(tw::icon(icon, px(14.)).text_color(if on_this { t::on_fill() } else { t::muted() }))
-            .says_tab(match tri { Tri::Allow => "Allow", Tri::Deny => "Deny", Tri::Inherit => "As the role" }, on_this)
+            .says_tab(match tri { Tri::Allow => words::WORDS.allow, Tri::Deny => words::WORDS.deny, Tri::Inherit => words::WORDS.inherit }.text(), on_this)
             .on_click(cx.listener(move |f, _, _, cx| {
                 if !on_this {
                     on(f, tri, cx)
@@ -158,9 +159,9 @@ impl Render for ChannelPerms {
                                     .id(("ovr-remove", i))
                                     .px_1()
                                     .cursor_pointer()
-                                    .tooltip(|_, cx| cx.new(|_| Tip("Remove override")).into())
+                                    .tooltip(|_, cx| cx.new(|_| Tip(words::WORDS.remove.text())).into())
                                     .child(tw::icon("trash", px(14.)).text_color(t::danger_text()))
-                                    .says("Remove override")
+                                    .says(words::WORDS.remove.text())
                                     .on_click(cx.listener(move |f, _, _, cx| f.remove(&o2, cx))),
                             )
                         }),
@@ -204,7 +205,7 @@ impl Render for ChannelPerms {
                 .shadow_lg()
                 .flex()
                 .flex_col();
-            m = m.child(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ROLES"));
+            m = m.child(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(words::WORDS.roles_heading.text()));
             for (i, r) in roles.iter().filter(|r| !listed("role", &r.id)).enumerate() {
                 let o = OverrideView { kind: "role".into(), id: r.id.clone(), name: r.name.clone(), allow: vec![], deny: vec![] };
                 m = m.child(pick_row(("ovr-pick-role", i), &r.name, Some(r.color).filter(|c| *c != 0)).on_click(cx.listener(move |f, _, _, cx| {
@@ -213,7 +214,7 @@ impl Render for ChannelPerms {
                     cx.notify()
                 })));
             }
-            m = m.child(div().px_2().pt_2().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("MEMBERS"));
+            m = m.child(div().px_2().pt_2().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(words::WORDS.members_heading.text()));
             for (i, (aci, name)) in members.iter().filter(|(a, _)| !listed("member", a)).enumerate() {
                 let o = OverrideView { kind: "member".into(), id: aci.clone(), name: name.clone(), allow: vec![], deny: vec![] };
                 m = m.child(pick_row(("ovr-pick-member", i), name, None).on_click(cx.listener(move |f, _, _, cx| {
@@ -227,9 +228,7 @@ impl Render for ChannelPerms {
         div()
             .flex()
             .flex_col()
-            .child(div().text_xs().text_color(t::faint()).child(
-                "Change what @everyone, a role or one member may do here. ✗ denies, / follows their server roles, ✓ allows. A member's own entry wins over their roles', and roles' over @everyone. Who can see the channel is set in Overview.",
-            ))
+            .child(div().text_xs().text_color(t::faint()).child(words::intro()))
             // A press outside closes the list. Its button counts as inside:
             // closed by the press, the click would open it again.
             .child(
@@ -260,8 +259,8 @@ impl Render for ChannelPerms {
                                 .text_color(t::text())
                                 .hover(|s| s.bg(t::hover_strong()))
                                 .child(tw::icon("plus", px(14.)).text_color(t::muted()))
-                                .child("Add role or member")
-                                .says("Add role or member")
+                                .child(words::WORDS.add.text())
+                                .says(words::WORDS.add.text())
                                 .on_click(cx.listener(|f, _, _, cx| {
                                     f.picking = !f.picking;
                                     cx.notify()

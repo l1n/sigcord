@@ -123,7 +123,7 @@ class _PeopleSheetState extends State<PeopleSheet> {
               child: Row(children: [
                 if (tabs.firstOrNull?['reaction'] case final int i) ...[ReactionGlyph(store: store, r: _reaction(i), size: 26), const SizedBox(width: 10)],
                 Expanded(
-                  child: Text('${list['title']}${rows.isEmpty ? '' : ' · ${rows.length}'}',
+                  child: Text(Pure.facts([list['title'] as String?, if (rows.isNotEmpty) '${rows.length}']),
                       style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Palette.header)),
                 ),
               ]),

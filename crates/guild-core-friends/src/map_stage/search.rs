@@ -5,6 +5,7 @@ use super::look;
 use crate::friend_map::places::PlaceKind;
 use crate::friend_map::MapView;
 use crate::matching::{finds, score};
+use crate::tr;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -39,11 +40,11 @@ pub fn search(v: &MapView, query: &str, now: u64) -> Vec<Found> {
         .iter()
         .filter_map(|p| {
             let line = match p.kind {
-                PlaceKind::Home => "Home",
-                PlaceKind::Work => "Work",
-                PlaceKind::Custom => "Saved place",
+                PlaceKind::Home => tr!("Home", in "a place on the friend map: where somebody lives"),
+                PlaceKind::Work => tr!("Work", in "a place on the friend map: where somebody works"),
+                PlaceKind::Custom => tr!("Saved place", in "what a place found on the friend map is"),
             };
-            Some((score(&p.name)?, Found { kind: "place", id: p.id.clone(), name: p.name.clone(), line: line.into(), place: Some(p.kind), lat: Some(p.lat), lon: Some(p.lon) }))
+            Some((score(&p.said).or_else(|| score(&p.name))?, Found { kind: "place", id: p.id.clone(), name: p.said.clone(), line: line.into(), place: Some(p.kind), lat: Some(p.lat), lon: Some(p.lon) }))
         })
         .collect();
     // Stable: an empty search keeps the lists' own order.

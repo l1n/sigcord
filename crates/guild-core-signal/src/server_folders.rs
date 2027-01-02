@@ -10,6 +10,8 @@
 //! ([`Layout::merge`]). A place in an order is a string between its
 //! neighbours' ([`between`]), so moving one thing says nothing of the rest.
 
+use crate::lang::Word;
+use crate::word;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -130,8 +132,8 @@ impl Row {
 /// The longest name a folder takes, as Discord's.
 pub const MAX_NAME: usize = 32;
 
-pub const NESTED: &str = "A folder can't go inside another.";
-pub const GONE: &str = "That server or folder isn't there any more.";
+pub const NESTED: Word = word!("A folder can't go inside another.", in "a folder of servers");
+pub const GONE: Word = word!("That server or folder isn't there any more.");
 
 // ---------------------------------------------------------------- places
 
@@ -373,7 +375,7 @@ impl Hand<'_> {
             Item::Server(s) => self.here.contains(s),
             Item::Folder(_) => self.index(i, None).is_some(),
         };
-        known.then_some(()).ok_or(GONE)
+        known.then_some(()).ok_or(GONE.text())
     }
 
     /// The folder `i` is in.
@@ -409,7 +411,7 @@ impl Hand<'_> {
                     (Item::Folder(f), Side::On) => Some((f.clone(), usize::MAX)),
                     (Item::Server(_), _) => match self.around(target) {
                         Some(f) => {
-                            let at = self.list(Some(&f)).into_iter().filter(|x| x != item).position(|x| x == *target).ok_or(GONE)?;
+                            let at = self.list(Some(&f)).into_iter().filter(|x| x != item).position(|x| x == *target).ok_or(GONE.text())?;
                             Some((f, at + usize::from(*side != Side::Before)))
                         }
                         None => None,
@@ -419,18 +421,18 @@ impl Hand<'_> {
                 if let Some((f, at)) = into {
                     if !matches!(item, Item::Server(_)) {
                         // On itself, or beside what it holds.
-                        return if *item == Item::Folder(f) { Ok(None) } else { Err(NESTED) };
+                        return if *item == Item::Folder(f) { Ok(None) } else { Err(NESTED.text()) };
                     }
                     self.insert(item, Some(&f), at);
                     return Ok(None);
                 }
                 if *side == Side::On {
-                    let (Item::Server(s), Item::Server(_)) = (target, item) else { return Err(NESTED) };
+                    let (Item::Server(s), Item::Server(_)) = (target, item) else { return Err(NESTED.text()) };
                     let id = self.folder(s);
                     self.insert(item, Some(&id), 1);
                     return Ok(Some(id));
                 }
-                let at = self.list(None).into_iter().filter(|x| x != item).position(|x| x == *target).ok_or(GONE)?;
+                let at = self.list(None).into_iter().filter(|x| x != item).position(|x| x == *target).ok_or(GONE.text())?;
                 self.insert(item, None, at + usize::from(*side == Side::After));
             }
             Op::NewFolder { server } => {
@@ -450,13 +452,13 @@ impl Hand<'_> {
                 let i = Item::Server(server.clone());
                 self.there(&i)?;
                 let Some(f) = self.around(&i) else { return Ok(None) };
-                let after = self.index(&Item::Folder(f), None).ok_or(GONE)?;
+                let after = self.index(&Item::Folder(f), None).ok_or(GONE.text())?;
                 self.insert(&i, None, after + 1);
             }
             Op::Step { item, up } => {
                 self.there(item)?;
                 let folder = self.around(item);
-                let at = self.index(item, folder.as_deref()).ok_or(GONE)?;
+                let at = self.index(item, folder.as_deref()).ok_or(GONE.text())?;
                 let last = self.list(folder.as_deref()).len() - 1;
                 if (*up && at == 0) || (!*up && at == last) {
                     return Ok(None);
@@ -466,7 +468,7 @@ impl Hand<'_> {
             Op::Style { folder, name, color } => {
                 self.there(&Item::Folder(folder.clone()))?;
                 let name: String = name.trim().chars().take(MAX_NAME).collect();
-                let f = self.l.folders.get_mut(folder).ok_or(GONE)?;
+                let f = self.l.folders.get_mut(folder).ok_or(GONE.text())?;
                 if f.name.is != name {
                     f.name = Said { stamp: self.stamp.clone(), is: name };
                 }
@@ -621,9 +623,9 @@ mod tests {
         d.is("[d a] [c b e]");
         let l = d.l.clone();
         for (item, target) in [(Item::Folder(g.clone()), Item::Folder(f.clone())), (Item::Folder(g.clone()), s("b"))] {
-            assert_eq!(d.l.apply(&Op::Drop { item, side: Side::On, target }, &d.on, 9_999, "mac"), Err(NESTED));
+            assert_eq!(d.l.apply(&Op::Drop { item, side: Side::On, target }, &d.on, 9_999, "mac"), Err(NESTED.text()));
         }
-        assert_eq!(d.l.apply(&Op::Drop { item: s("x"), side: Side::On, target: s("a") }, &d.on, 9_999, "mac"), Err(GONE));
+        assert_eq!(d.l.apply(&Op::Drop { item: s("x"), side: Side::On, target: s("a") }, &d.on, 9_999, "mac"), Err(GONE.text()));
         assert_eq!(d.l, l, "a refusal changes nothing");
         // The last one out takes the folder along.
         d.does(Op::TakeOut { server: "a".into() });

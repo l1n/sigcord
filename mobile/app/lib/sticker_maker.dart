@@ -423,7 +423,7 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             for (final s in stickers)
-              Semantics(button: true, label: 'Sticker', selected: s['cover'] == true, child: InkWell(
+              Semantics(button: true, label: s['spoken'] as String? ?? '', excludeSemantics: true, onTap: () => _edit(s), child: InkWell(
                 key: ValueKey('maker tile ${s['id']}'),
                 onTap: () => _edit(s),
                 borderRadius: BorderRadius.circular(8),

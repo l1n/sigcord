@@ -7,6 +7,8 @@
 //! converges on the same document).
 
 use crate::ids::*;
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,26 +96,26 @@ impl Permissions {
     /// (`channel_editor::override_choices`) and the audit log; the role
     /// editor's were "Send messages" while the overrides' were "Send
     /// Messages".
-    pub const LABELS: [(Permissions, &'static str, &'static str); 14] = [
-        (Permissions::SEND_MESSAGES, "send_messages", "Send Messages"),
-        (Permissions::ADD_REACTIONS, "add_reactions", "Add Reactions"),
-        (Permissions::INVITE_MEMBERS, "invite_members", "Invite Members"),
-        (Permissions::MANAGE_CHANNELS, "manage_channels", "Manage Channels"),
-        (Permissions::MANAGE_ROLES, "manage_roles", "Manage Roles"),
-        (Permissions::MANAGE_EMOJI, "manage_emoji", "Manage Emoji"),
-        (Permissions::KICK_MEMBERS, "kick_members", "Kick Members"),
-        (Permissions::BAN_MEMBERS, "ban_members", "Ban Members"),
-        (Permissions::MODERATE_MEMBERS, "moderate_members", "Time Out Members"),
-        (Permissions::MANAGE_EVENTS, "manage_events", "Manage Events"),
-        (Permissions::MANAGE_WEBHOOKS, "manage_webhooks", "Manage Webhooks"),
-        (Permissions::MENTION_EVERYONE, "mention_everyone", "Mention @everyone, @here and All Roles"),
-        (Permissions::MANAGE_SERVER, "manage_server", "Manage Server"),
-        (Permissions::ADMINISTRATOR, "administrator", "Administrator"),
+    pub const LABELS: [(Permissions, &'static str, Word); 14] = [
+        (Permissions::SEND_MESSAGES, "send_messages", word!("Send Messages", in "a permission")),
+        (Permissions::ADD_REACTIONS, "add_reactions", word!("Add Reactions", in "a permission")),
+        (Permissions::INVITE_MEMBERS, "invite_members", word!("Invite Members", in "a permission")),
+        (Permissions::MANAGE_CHANNELS, "manage_channels", word!("Manage Channels", in "a permission")),
+        (Permissions::MANAGE_ROLES, "manage_roles", word!("Manage Roles", in "a permission")),
+        (Permissions::MANAGE_EMOJI, "manage_emoji", word!("Manage Emoji", in "a permission")),
+        (Permissions::KICK_MEMBERS, "kick_members", word!("Kick Members", in "a permission")),
+        (Permissions::BAN_MEMBERS, "ban_members", word!("Ban Members", in "a permission")),
+        (Permissions::MODERATE_MEMBERS, "moderate_members", word!("Time Out Members", in "a permission")),
+        (Permissions::MANAGE_EVENTS, "manage_events", word!("Manage Events", in "a permission")),
+        (Permissions::MANAGE_WEBHOOKS, "manage_webhooks", word!("Manage Webhooks", in "a permission")),
+        (Permissions::MENTION_EVERYONE, "mention_everyone", word!("Mention @everyone, @here and All Roles", in "a permission")),
+        (Permissions::MANAGE_SERVER, "manage_server", word!("Manage Server", in "a permission")),
+        (Permissions::ADMINISTRATOR, "administrator", word!("Administrator", in "a permission")),
     ];
 
     /// A permission's words, by its name ("kick_members" → "Kick Members").
     pub fn label(name: &str) -> Option<&'static str> {
-        Self::LABELS.iter().find(|(_, n, _)| *n == name).map(|(_, _, l)| *l)
+        Self::LABELS.iter().find(|(_, n, _)| *n == name).map(|(_, _, l)| l.text())
     }
 
     pub fn intersection(self, other: Permissions) -> Permissions {
@@ -349,6 +351,15 @@ pub struct Thread {
     /// A forum post's tags, from its channel's.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub tags: BTreeSet<String>,
+}
+
+impl Thread {
+    /// When its oldest message can be from. Its root, but for a thread older
+    /// than that: a bridged one someone wrote in before its past was copied
+    /// hangs off a line naming it, newer than what was said in it.
+    pub fn since(&self) -> u64 {
+        self.root_sent_at.min(self.created_at)
+    }
 }
 
 /// A scheduled event (Discord's), in a channel or at a place.
@@ -656,6 +667,13 @@ pub struct Bridge {
     pub name: String,
     pub host: Aci,
     pub created_by: Aci,
+    /// The channels it carries, as it says itself: our apps put its mark
+    /// on them. `None`: a bridge from before it said, whose channels we
+    /// guess at (`engine/bridge.rs`); none at all is an empty list. Outside
+    /// every snapshot's id, and never a reason to refuse an edit: an older
+    /// app doesn't see it (see DESIGN.md, Bridges).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<BTreeSet<ChannelId>>,
 }
 
 pub const MAX_BRIDGES: usize = 10;
@@ -875,7 +893,10 @@ impl Manifest {
     }
 }
 
-/// Why a manifest snapshot was not accepted.
+/// Why a manifest snapshot was not accepted. Its own words (`Display`) are
+/// the log's and the callers' of our API; a person who asked for the change
+/// gets [`Rejection::user_text`].
+// Not translated: for the log and for callers.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Rejection {
     #[error("snapshot is for a different server")]
@@ -886,14 +907,43 @@ pub enum Rejection {
     NotMember,
     #[error("sender lacks permission: {0}")]
     MissingPermission(&'static str),
-    #[error("only the owner can change ownership or the control group")]
+    #[error("only the owner can change ownership or the control group, or delete the server")]
     OwnerOnly,
     #[error("cannot act on a member whose top role is at or above your own")]
     Hierarchy,
     #[error("snapshot claims a different author than its sender")]
     Forged,
+    /// What no app of ours lets a person ask for: one that asks is
+    /// broken, or another's.
     #[error("invalid manifest: {0}")]
     Invalid(String),
+    /// What a person can ask for (a count our apps don't check first):
+    /// the log's words, and theirs.
+    #[error("invalid manifest: {0}")]
+    Refused(&'static str, Word),
+    #[error("invalid manifest: onboarding: role {0} doesn't exist or carries permissions")]
+    OnboardingRole(RoleId),
+}
+
+impl Rejection {
+    /// What a person who asked for the change is told, in their language:
+    /// whole sentences, where `Display` is a line of the log.
+    pub fn user_text(&self) -> String {
+        match self {
+            Rejection::NotMember => tr!("You're not in this server.").into(),
+            Rejection::MissingPermission(key) => match Permissions::label(key) {
+                Some(permission) => tr!("You need the {permission} permission for that."),
+                None => tr!("You don't have permission for that.").into(),
+            },
+            Rejection::OwnerOnly => tr!("Only the server's owner can do that.").into(),
+            Rejection::Hierarchy => tr!("You can only do that to people and roles below your highest role, and only give permissions you have.").into(),
+            Rejection::Refused(_, why) => why.text().into(),
+            Rejection::OnboardingRole(_) => tr!("An onboarding answer gives a role that's gone, or one with permissions. Pick another role for it.").into(),
+            Rejection::Stale { .. } => tr!("Someone else changed this server at the same moment. Try again.").into(),
+            // Ours to mend, not theirs: why is as the log has it.
+            Rejection::WrongServer | Rejection::Forged | Rejection::Invalid(_) => tr!("sigcord can't make that change ({why}).", in "a change to a server; why is a few technical words, in English", why = self),
+        }
+    }
 }
 
 impl Manifest {
@@ -982,29 +1032,30 @@ impl Manifest {
 
     /// Check onboarding questions: unique ids, within limits, pointing at
     /// roles that may be picked and at channels that exist.
+    // Not translated: the log's words; people get the `word!` beside them.
     pub fn check_onboarding(&self) -> Result<(), Rejection> {
-        let bad = |s: &str| Err(Rejection::Invalid(format!("onboarding: {s}")));
+        let bad = |log, why| Err(Rejection::Refused(log, why));
         if self.onboarding.len() > ONBOARDING_MAX_QUESTIONS {
-            return bad("too many questions");
+            return bad("onboarding: too many questions", word!("Onboarding can ask 15 questions at most."));
         }
         let mut ids = BTreeSet::new();
         for q in &self.onboarding {
             if q.id.is_empty() || !ids.insert(&q.id) || q.title.trim().is_empty() {
-                return bad("each question needs its own id and a title");
+                return bad("onboarding: each question needs its own id and a title", word!("Each onboarding question needs a title."));
             }
             if q.options.is_empty() || q.options.len() > ONBOARDING_MAX_OPTIONS {
-                return bad("1 to 50 options per question");
+                return bad("onboarding: 1 to 50 options per question", word!("Each onboarding question needs 1 to 50 answers."));
             }
             let mut opts = BTreeSet::new();
             for o in &q.options {
                 if o.id.is_empty() || !opts.insert(&o.id) || o.label.trim().is_empty() {
-                    return bad("each option needs its own id and a label");
+                    return bad("onboarding: each option needs its own id and a label", word!("Each answer to an onboarding question needs a name."));
                 }
                 if let Some(r) = o.roles.iter().find(|r| !self.self_assignable(r)) {
-                    return bad(&format!("role {r} doesn't exist or carries permissions"));
+                    return Err(Rejection::OnboardingRole(r.clone()));
                 }
                 if o.channels.iter().any(|c| self.channel(c).is_none()) {
-                    return bad("no such channel");
+                    return bad("onboarding: no such channel", word!("An onboarding answer leads to a channel that's gone."));
                 }
             }
         }
@@ -1260,6 +1311,7 @@ impl Manifest {
     }
 
     /// Structural checks that do not depend on who sent the snapshot.
+    // Not translated: our apps ask for none of these.
     pub fn check_well_formed(&self) -> Result<(), Rejection> {
         let mut seen = BTreeSet::new();
         for c in &self.channels {
@@ -1314,6 +1366,8 @@ impl Manifest {
     /// Every change is checked against the sender's permissions in the
     /// *current* manifest, so a member cannot grant themselves a role and use
     /// it in the same snapshot.
+    // Not translated: what's `Invalid`, no app of ours asks for. What a
+    // person can ask for is `Refused`, a `word!`.
     pub fn validate_update(&self, next: &Manifest, sender: &Aci) -> Result<(), Rejection> {
         if next.server_id != self.server_id {
             return Err(Rejection::WrongServer);
@@ -1339,7 +1393,7 @@ impl Manifest {
         }
         if next.deleted {
             if sender != &self.owner {
-                return Err(Rejection::Invalid("only the owner can delete the server".into()));
+                return Err(Rejection::OwnerOnly);
             }
             let mut bare = next.clone();
             bare.deleted = false;
@@ -1378,7 +1432,7 @@ impl Manifest {
         // on, and may stop anyone's; anyone may stop their own.
         if next.channel_follows != self.channel_follows {
             if next.channel_follows.len() > MAX_CHANNEL_FOLLOWS {
-                return Err(Rejection::Invalid("too many follows".into()));
+                return Err(Rejection::Refused("too many follows", word!("This server follows as many channels as it can.")));
             }
             for f in next.channel_follows.iter().filter(|f| !self.channel_follows.contains(f)) {
                 need(Permissions::MANAGE_CHANNELS, "manage_channels")?;
@@ -1430,7 +1484,7 @@ impl Manifest {
                     || tags.len() != l.tags.len()
                     || !l.tags.iter().all(|t| valid_listing_tag(t))
                 {
-                    return Err(Rejection::Invalid("a listing needs a description (up to 300 characters) and up to 5 tags".into()));
+                    return Err(Rejection::Refused("a listing needs a description (up to 300 characters) and up to 5 tags", word!("A server's listing needs a description of up to 300 characters, and has 5 tags at most.")));
                 }
             }
         }
@@ -1456,7 +1510,7 @@ impl Manifest {
                         && new.len() <= MAX_STAGE_SPEAKERS
                         && new.difference(old).all(|a| next.is_member(a));
                     if !ok {
-                        return Err(Rejection::Invalid("speakers are up to 50 of a stage channel's members".into()));
+                        return Err(Rejection::Refused("speakers are up to 50 of a stage channel's members", word!("A stage has 50 speakers at most, all of them members of the server.")));
                     }
                 }
                 if !moderator && old.difference(new).any(|a| a != sender) {
@@ -1469,18 +1523,22 @@ impl Manifest {
             // Channels deleted since stay listed harmlessly; new ones must
             // exist.
             if next.directories.len() > MAX_DIRECTORIES || next.directories.difference(&self.directories).any(|c| next.channel(c).is_none()) {
-                return Err(Rejection::Invalid("directories are up to 10 of this server's channels".into()));
+                return Err(Rejection::Refused("directories are up to 10 of this server's channels", word!("A server has 10 directories at most, each one of its own channels.")));
             }
         }
         if next.automod.presets != self.automod.presets || next.automod.allow != self.automod.allow {
-            if next.automod.presets.iter().any(|p| crate::automod::preset(p).is_none()) || next.automod.allow.len() > 1000 {
-                return Err(Rejection::Invalid("unknown AutoMod preset, or too many allowed words".into()));
+            let log = "unknown AutoMod preset, or too many allowed words";
+            if next.automod.presets.iter().any(|p| crate::automod::preset(p).is_none()) {
+                return Err(Rejection::Invalid(log.into()));
+            }
+            if next.automod.allow.len() > 1000 {
+                return Err(Rejection::Refused(log, word!("AutoMod can allow 1000 words at most.")));
             }
         }
         if next.webhooks != self.webhooks {
             need(Permissions::MANAGE_WEBHOOKS, "manage_webhooks")?;
             if next.webhooks.len() > MAX_WEBHOOKS {
-                return Err(Rejection::Invalid("too many webhooks".into()));
+                return Err(Rejection::Refused("too many webhooks", word!("This server has as many webhooks as it can.")));
             }
             let mut ids = BTreeSet::new();
             for w in &next.webhooks {
@@ -1494,7 +1552,7 @@ impl Manifest {
         if next.bridges != self.bridges {
             need(Permissions::MANAGE_WEBHOOKS, "manage_webhooks")?;
             if next.bridges.len() > MAX_BRIDGES {
-                return Err(Rejection::Invalid("too many bridges".into()));
+                return Err(Rejection::Refused("too many bridges", word!("This server has as many bridges as it can.")));
             }
             let mut ids = BTreeSet::new();
             for b in &next.bridges {
@@ -1521,7 +1579,7 @@ impl Manifest {
         // changes, upwards, by someone who may invite.
         if next.invite_codes != self.invite_codes {
             if next.invite_codes.len() > MAX_INVITE_CODES {
-                return Err(Rejection::Invalid("too many invites".into()));
+                return Err(Rejection::Refused("too many invites", word!("This server has as many invites as it can.")));
             }
             let mut seen = BTreeSet::new();
             for c in &next.invite_codes {
@@ -1840,6 +1898,7 @@ impl Manifest {
     }
 }
 
+// Not translated: our apps grant only roles there are.
 fn check_role_grant(
     m: &Manifest,
     sender: &Aci,
@@ -1878,6 +1937,30 @@ mod tests {
         m.members.insert(mod_.clone(), Member { roles: [r_mod.clone()].into(), ..Default::default() });
         m.members.insert(user.clone(), Member::default());
         (m, owner, mod_, user, r_mod, r_vip)
+    }
+
+    /// The log's words are English whoever reads the app; people get whole
+    /// sentences, in their language.
+    #[test]
+    fn a_refusal_says_it_to_the_log_and_to_people() {
+        let role = RoleId("r1".into());
+        for (r, log, says) in [
+            (Rejection::MissingPermission("manage_server"), "sender lacks permission: manage_server", "You need the Manage Server permission for that."),
+            (Rejection::MissingPermission("view_channel"), "sender lacks permission: view_channel", "You don't have permission for that."),
+            (Rejection::NotMember, "sender is not a member of the server", "You're not in this server."),
+            (Rejection::OwnerOnly, "only the owner can change ownership or the control group, or delete the server", "Only the server's owner can do that."),
+            (Rejection::Hierarchy, "cannot act on a member whose top role is at or above your own", "You can only do that to people and roles below your highest role, and only give permissions you have."),
+            (Rejection::Refused("too many webhooks", word!("This server has as many webhooks as it can.")), "invalid manifest: too many webhooks", "This server has as many webhooks as it can."),
+            (Rejection::OnboardingRole(role), "invalid manifest: onboarding: role r1 doesn't exist or carries permissions", "An onboarding answer gives a role that's gone, or one with permissions. Pick another role for it."),
+            (Rejection::Stale { have: 4, got: 3 }, "version 3 is not newer than 4", "Someone else changed this server at the same moment. Try again."),
+            (Rejection::Invalid("bad thread x".into()), "invalid manifest: bad thread x", "sigcord can't make that change (invalid manifest: bad thread x)."),
+        ] {
+            assert_eq!((r.to_string().as_str(), r.user_text().as_str()), (log, says));
+            crate::lang::with(crate::lang::MADE_UP, || {
+                assert_eq!(r.to_string(), log);
+                assert!(r.user_text().starts_with('[') && r.user_text() != says, "{}", r.user_text());
+            });
+        }
     }
 
     #[test]

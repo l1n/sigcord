@@ -234,7 +234,7 @@ async fn a_folder_adds_up_whats_in_it() {
     w.ada.send_text(&ch, &format!("<@{}> it's getting cold", w.mac.me().0), None).await.unwrap();
     until("a mention", || folder(&w.mac).badge.is_some_and(|b| b.text == "1")).await;
     let menu = w.mac.rail_menu(&Item::Folder(f.clone()));
-    assert_eq!((menu[0].kind, menu[0].label.as_str()), (RowKind::MarkRead, MARK_READ));
+    assert_eq!((menu[0].kind, menu[0].label.as_str()), (RowKind::MarkRead, MARK_READ.text()));
     assert_eq!(w.mac.mark_folder_read(&f), 1);
     until("read", || !folder(&w.mac).unread && folder(&w.mac).badge.is_none()).await;
     assert_ne!(w.mac.rail_menu(&Item::Folder(f))[0].kind, RowKind::MarkRead);

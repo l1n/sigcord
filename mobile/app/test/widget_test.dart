@@ -225,10 +225,10 @@ void main() {
     expect(adds.last, 'mine');
   });
 
-  test('invite codes: core’s status line, its time in our words', () {
+  test('invite codes: core’s status line, and when it ends', () {
     final later = DateTime.now().millisecondsSinceEpoch + 3600 * 1000;
     expect(inviteStatusLine({'line': '3 of 10 uses · Never expires', 'spent': false}), '3 of 10 uses · Never expires');
-    expect(inviteStatusLine({'line': 'Used once · Expires', 'expires_at': later, 'spent': false}), startsWith('Used once · Expires '));
+    expect(inviteStatusLine({'line': 'Used once', 'expires_at': later, 'spent': false}), startsWith('Used once · Expires '));
     expect(inviteStatusLine({'line': 'Used up', 'spent': true}), 'Used up');
     expect(inviteStatusLine(null), '');
   });

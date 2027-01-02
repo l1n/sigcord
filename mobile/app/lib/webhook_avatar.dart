@@ -1,7 +1,7 @@
 // Webhook and bridged authors (a Discord member's post carried over by a
 // bridge, a CI bot's through a webhook): the picture their host sent for
 // them (core's `webhook_avatar`, an attachment), else their initial; their
-// name with the APP tag; and their card, which Discord shows for an app's
+// name with its tag (name_tag.dart); and their card, which Discord shows for an app's
 // post instead of a member's profile. See DESIGN.md, Bridges.
 
 import 'dart:typed_data';
@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'image_viewer.dart' show openViewer, attachmentItem;
-import 'messages.dart' show AppTag;
+import 'name_tag.dart';
 import 'pure.dart';
 import 'steady.dart';
 import 'store.dart';
@@ -26,12 +26,15 @@ String replyName(Json msg) => msg['webhook'] as String? ?? msg['author_name'] as
 /// from, and whose app carried it.
 String webhookOrigin(Json msg) => Pure.webhookOrigin(msg['author_name'] as String? ?? '', msg['bridged_from'] as String?);
 
-/// A webhook or bridged author's name and the APP tag, in a row (search,
-/// the inbox).
+/// A webhook or bridged author's name and its tag, in a row (search, the
+/// inbox).
 class WebhookName extends StatelessWidget {
-  const WebhookName({super.key, required this.store, required this.name, this.style});
+  const WebhookName({super.key, required this.store, required this.name, required this.tag, this.style});
   final GuildStore? store;
   final String name;
+
+  /// The message's `tag`.
+  final Object? tag;
   final TextStyle? style;
 
   @override
@@ -43,7 +46,7 @@ class WebhookName extends StatelessWidget {
             ? EmojiText(name, store: store!, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)
             : Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: st),
       ),
-      const Padding(padding: EdgeInsets.only(left: 6), child: AppTag()),
+      ...afterName(tag),
     ]);
   }
 }
@@ -64,7 +67,7 @@ Future<void> showWebhookCard(BuildContext context, GuildStore store, Json msg, {
       ),
     );
 
-/// The card itself: picture, name and APP; where it came from; the host a
+/// The card itself: picture, name and its tag; where it came from; the host a
 /// tap away (theirs isn't this author's profile).
 class WebhookCard extends StatelessWidget {
   const WebhookCard({super.key, required this.store, required this.msg, required this.onViewHost});
@@ -92,7 +95,7 @@ class WebhookCard extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: WebhookName(
-                  store: store, name: name, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Palette.header)),
+                  store: store, name: name, tag: msg['tag'], style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Palette.header)),
             ),
           ]),
           const SizedBox(height: 14),
@@ -104,7 +107,7 @@ class WebhookCard extends StatelessWidget {
             key: const ValueKey('webhook-card-host'),
             onPressed: onViewHost,
             style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-            child: EmojiText('View $host', store: store, style: TextStyle(color: Palette.link)),
+            child: EmojiText(Pure.serverLine('view_host', {'name': host}), store: store, ours: true, style: TextStyle(color: Palette.link)),
           ),
         ]),
       ),

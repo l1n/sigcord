@@ -184,12 +184,6 @@ pub fn presence_label(state: &str, me: bool) -> &'static str {
     }
 }
 
-/// Its parts as one line, the empty ones left out. The apps' "·" between
-/// parts is read out as "middle dot".
-pub fn spoken_line(parts: impl IntoIterator<Item = String>) -> String {
-    parts.into_iter().map(|p| p.replace(" · ", ", ")).filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join(", ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

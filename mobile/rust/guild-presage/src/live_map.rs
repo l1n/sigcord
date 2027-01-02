@@ -7,6 +7,8 @@
 //! ```
 //!
 //! `SG_LIVE_MAP` keeps the tiles, as the apps' cache does.
+//!
+//! Not translated: a test.
 
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -524,7 +524,7 @@ impl GuildApp {
         if self.call.capture != Capture::MadeUp {
             return;
         }
-        super::safety::open_user_settings(cx.entity(), window, cx);
+        super::safety::open_user_settings(cx.entity(), window, cx).read(cx).scroll.scroll_to_item(super::safety::VIDEO_CHECK);
         self.camera_test(true, cx);
     }
 }

@@ -396,7 +396,7 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
       button: true,
       enabled: on,
       liveRegion: recording ? true : null,
-      label: recording ? '${Pure.spoken('recording')}, ${Pure.spoken('record_send')}' : Pure.spoken('record'),
+      label: recording ? Pure.said([Pure.spoken('recording'), Pure.spoken('record_send')]) : Pure.spoken('record'),
       onTap: !on ? null : () => recording ? _end() : _start(),
       customSemanticsActions: {if (recording) CustomSemanticsAction(label: Pure.spoken('record_cancel')): _cancel},
       child: Tooltip(

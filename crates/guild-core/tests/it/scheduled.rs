@@ -298,9 +298,9 @@ async fn refused_at_once() {
     let no = |r: Result<u64, guild_core::ClientError>| r.unwrap_err().user_text(now_ms());
     assert_eq!(no(w.you.schedule(&w.g, text("late"), now_ms() - 1).await), "That time has passed. Pick a later one.");
     assert_eq!(no(w.you.schedule(&w.g, text("late"), now_ms() + scheduled::AHEAD_MS + HOUR).await), "Pick a time within a year from now.");
-    assert_eq!(no(w.you.schedule(&w.g, text("  \n"), soon).await), scheduled::NOTHING);
+    assert_eq!(no(w.you.schedule(&w.g, text("  \n"), soon).await), scheduled::NOTHING.text());
     for t in ["/shrug", "s/teh/the", "+👍"] {
-        assert_eq!(no(w.you.schedule(&w.g, text(t), soon).await), scheduled::NO_COMMANDS, "{t}");
+        assert_eq!(no(w.you.schedule(&w.g, text(t), soon).await), scheduled::NO_COMMANDS.text(), "{t}");
     }
     assert_eq!(no(w.you.schedule(&w.g, Draft { files: vec!["/nowhere/a.pdf".into()], ..Default::default() }, soon).await), "The file is no longer available");
     // The second is damaged: the first's copy goes too, both picks stay.
@@ -466,7 +466,7 @@ async fn one_being_changed_never_goes_as_it_was() {
     a_while().await;
     assert_eq!(w.got(&w.g, "old words"), 0);
     assert_eq!(missed(&w.you, &w.g).as_deref(), Some("Not sent: its time came while you were changing it."), "marked in the list");
-    assert_eq!(w.you.close_scheduled(a), Some(scheduled::PASSED_MEANWHILE));
+    assert_eq!(w.you.close_scheduled(a), Some(scheduled::PASSED_MEANWHILE.text()));
     assert_eq!(w.you.close_scheduled(a), None, "said once");
     a_while().await;
     assert_eq!(w.got(&w.g, "old words"), 0, "still theirs to send");
@@ -480,7 +480,7 @@ async fn one_being_changed_never_goes_as_it_was() {
     assert!(w.you.edit_scheduled(b, "/nick x").is_err(), "refused as scheduling it would be");
     a_while().await;
     assert_eq!(w.got(&w.g, "old plan"), 0, "and still open");
-    assert_eq!(w.you.edit_scheduled(b, "new **plan**").unwrap(), Some(scheduled::PASSED_MEANWHILE));
+    assert_eq!(w.you.edit_scheduled(b, "new **plan**").unwrap(), Some(scheduled::PASSED_MEANWHILE.text()));
     a_while().await;
     assert_eq!(w.ada.messages(&w.g, 50, None).len(), 0);
     w.you.send_scheduled_now(b).unwrap();

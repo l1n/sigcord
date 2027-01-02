@@ -1,0 +1,13 @@
+{
+ "about": "What a screen reader says of a pin on the friend map: who's there, then what each friend is doing.",
+ "core": "guild_core::map_stage::look::spot",
+ "pure": "map_spot",
+ "dart": null,
+ "cases": [
+  {"in": {"names": ["Ada"], "friends": [["Ada", "At home"]]}, "out": "Ada, At home"},
+  {"in": {"names": ["You", "Ada"], "friends": [["Ada", "At home"]]}, "out": "You and Ada, At home"},
+  {"in": {"names": ["Ada"], "friends": [["Ada", ""]]}, "out": "Ada"},
+  {"in": {"names": ["You", "Ada", "Bo"], "friends": [["Ada", "At home"], ["Bo", ""]]}, "out": "You, Ada and Bo. Ada, At home."},
+  {"in": {"names": ["Ada", "Bo"], "friends": [["Ada", ""], ["Bo", ""]]}, "out": "Ada and Bo"}
+ ]
+}

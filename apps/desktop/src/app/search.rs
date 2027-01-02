@@ -194,8 +194,8 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("search-x", px(48.)).text_color(t::faint()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).words(guild_core::search::NO_RESULTS))
-                    .child(div().text_xs().text_color(t::muted()).words(guild_core::search::NO_RESULTS_NOTE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).words(guild_core::search::NO_RESULTS.text()))
+                    .child(div().text_xs().text_color(t::muted()).words(guild_core::search::NO_RESULTS_NOTE.text())),
             );
         }
         let mut last_title = String::new();

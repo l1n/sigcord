@@ -95,7 +95,7 @@ impl GuildApp {
         let window = window.window_handle();
         cx.spawn(async move |this, cx| {
             // Core's words for a failure, the phone's too.
-            let res = h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| guild_core::engine::view_once::open_failed(e.code(), &e.to_string())));
+            let res = h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| guild_core::engine::view_once::open_failed(e.code(), &e.user_text(guild_core::now_ms()))));
             let _ = cx.update_window(window, |_, window, cx| {
                 let _ = this.update(cx, |app, cx| {
                     app.viewing.once_opening = None;
@@ -105,14 +105,14 @@ impl GuildApp {
                             Some(p) => app.view_once_video(PathBuf::from(p), window, cx),
                             None => {
                                 app.client.close_view_once();
-                                app.notify_error(guild_core::engine::view_once::CANT_SHOW, cx);
+                                app.notify_error(guild_core::engine::view_once::CANT_SHOW.text(), cx);
                             }
                         },
                         Ok(o) => match media::image_format(&o.bytes) {
                             Some(_) => app.view_once_picture(Held::of(Arc::new(o.bytes)), window, cx),
                             None => {
                                 app.client.close_view_once();
-                                app.notify_error(guild_core::engine::view_once::CANT_SHOW, cx);
+                                app.notify_error(guild_core::engine::view_once::CANT_SHOW.text(), cx);
                             }
                         },
                         Err(e) => app.notify_error(e, cx),

@@ -308,7 +308,7 @@ fn too_short_says_so(cx: &mut TestAppContext) {
     let p = draft(&w, cx, Stage::Channel).unwrap().path;
     act(&w, cx, |a, cx| a.debug_voice_stop(false, cx));
     assert_eq!(step(&w, cx, Stage::Channel), None);
-    assert_eq!(notice(&w, cx).as_deref(), Some(vn::TOO_SHORT));
+    assert_eq!(notice(&w, cx).as_deref(), Some(vn::TOO_SHORT.text()));
     assert!(!p.exists());
 }
 
@@ -321,7 +321,7 @@ fn the_limit_stops_it(cx: &mut TestAppContext) {
     press_mic(&w, cx, Stage::Channel);
     act(&w, cx, |a, _| a.voice_rec.mic.skip(vn::MAX_MS));
     until(cx, "it stops at the limit", |cx| step(&w, cx, Stage::Channel) == Some(Step::Review));
-    assert_eq!(notice(&w, cx).as_deref(), Some(vn::AT_LIMIT));
+    assert_eq!(notice(&w, cx).as_deref(), Some(vn::AT_LIMIT.text()));
     assert_eq!(draft(&w, cx, Stage::Channel).unwrap().clock(None), "1:00:00");
 }
 
@@ -365,7 +365,7 @@ fn microphone_access(cx: &mut TestAppContext) {
     });
     for (refuse, says) in [
         (StartError::Denied, off.to_string()),
-        (StartError::Said(vn::NO_MIC), vn::NO_MIC.to_string()),
+        (StartError::Said(vn::NO_MIC.text()), vn::NO_MIC.text().to_string()),
         (StartError::Said(vn::mic_busy(vn::System::Linux)), vn::mic_busy(vn::System::Linux).to_string()),
         (StartError::Failed("the device went away".into()), vn::record_failed("the device went away")),
     ] {
@@ -433,7 +433,7 @@ fn alone_and_where_files_cant_go(cx: &mut TestAppContext) {
     std::fs::write(&notes, "bring a blanket").unwrap();
     act(&w, cx, |a, cx| a.stage_files(Stage::Channel, vec![notes.clone()], cx));
     press_mic(&w, cx, Stage::Channel);
-    assert_eq!(notice(&w, cx).as_deref(), Some(vn::ALONE));
+    assert_eq!(notice(&w, cx).as_deref(), Some(vn::ALONE.text()));
     assert_eq!(step(&w, cx, Stage::Channel), None);
     act(&w, cx, |a, cx| a.debug_unstage(false, cx));
     press_mic(&w, cx, Stage::Channel);

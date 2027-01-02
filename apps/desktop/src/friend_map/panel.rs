@@ -18,6 +18,10 @@ pub(super) fn width(w: f64) -> f64 {
 /// Room round it.
 pub(super) const GAP: f64 = 12.0;
 
+/// How much of a row what's shared may take, beside whom it's with; longer,
+/// it's on two lines.
+pub(super) const BESIDE: f32 = 0.6;
+
 /// A line of a page that does something.
 pub(super) fn row(id: &'static str, icon: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
     let label = label.into();
@@ -122,14 +126,14 @@ impl MapScreen {
     fn render_page(&mut self, cx: &mut Context<Self>) -> Div {
         let title: SharedString = match self.tab {
             Tab::Friends => return self.render_friends(cx),
-            Tab::Sharing => WORDS.sharing.into(),
-            Tab::Places => WORDS.places.into(),
-            Tab::Footprint => WORDS.footprint.into(),
-            Tab::Settings => WORDS.settings.into(),
-            Tab::Explored => WORDS.explored.into(),
+            Tab::Sharing => WORDS.sharing.text().into(),
+            Tab::Places => WORDS.places.text().into(),
+            Tab::Footprint => WORDS.footprint.text().into(),
+            Tab::Settings => WORDS.settings.text().into(),
+            Tab::Explored => WORDS.explored.text().into(),
             Tab::Recap => self.recap_title(),
-            Tab::Closest => WORDS.closest.into(),
-            Tab::Listening => WORDS.listening.into(),
+            Tab::Closest => WORDS.closest.text().into(),
+            Tab::Listening => WORDS.listening.text().into(),
             Tab::SeenAs => self.seen.as_ref().map(|s| s.title.clone()).unwrap_or_default().into(),
             Tab::Favourites => self.view.burst_rules.quick_title.into(),
             Tab::Gates => self.view.gates.title.into(),
@@ -139,7 +143,7 @@ impl MapScreen {
             .items_center()
             .gap_1()
             .pb_1()
-            .child(small_button("map-page-back", "arrow-left", WORDS.close).on_click(cx.listener(|s, _, _, cx| {
+            .child(small_button("map-page-back", "arrow-left", WORDS.close.text()).on_click(cx.listener(|s, _, _, cx| {
                 s.back(cx);
             })))
             .child(div().min_w_0().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(title));
@@ -167,30 +171,30 @@ impl MapScreen {
         let head = div()
             .flex()
             .items_center()
-            .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(WORDS.title))
-            .child(small_button("map-sharing", "share-2", WORDS.sharing).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx))))
-            .child(small_button("map-settings", "layers", WORDS.settings).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Settings, cx))))
-            .child(small_button("map-close", "x", WORDS.back).on_click(cx.listener(|s, _, _, cx| s.leave(cx))));
+            .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(WORDS.title.text()))
+            .child(small_button("map-sharing", "share-2", WORDS.sharing.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx))))
+            .child(small_button("map-settings", "layers", WORDS.settings.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Settings, cx))))
+            .child(small_button("map-close", "x", WORDS.back.text()).on_click(cx.listener(|s, _, _, cx| s.leave(cx))));
         let mut col = div().flex().flex_col().gap_1().child(head).child(div().py_1().debug_selector(|| "map-search".into()).child(Input::new(&self.find).small()));
         let query = self.find.read(cx).value().to_string();
         let looking = !query.trim().is_empty();
         let found = search(&self.view, &query, guild_core::ids::now_ms());
         if found.is_empty() && looking {
-            return col.child(note(WORDS.none));
+            return col.child(note(WORDS.none.text()));
         }
         let (friends, places): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|f| f.kind == "friend");
         if friends.is_empty() && !looking {
-            col = col.child(div().text_color(t::text_strong()).words(WORDS.nobody)).child(note(WORDS.invite));
-            col = col.child(div().pt_1().flex().child(Button::new("map-invite").small().primary().label(WORDS.sharing).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx)))));
+            col = col.child(div().text_color(t::text_strong()).words(WORDS.nobody.text())).child(note(WORDS.invite.text()));
+            col = col.child(div().pt_1().flex().child(Button::new("map-invite").small().primary().label(WORDS.sharing.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx)))));
         }
         if looking && !friends.is_empty() {
-            col = col.child(section(WORDS.friends.to_uppercase()));
+            col = col.child(heading(WORDS.friends.text()));
         }
         for (i, f) in friends.into_iter().enumerate() {
             col = col.children(self.render_friend_row(i, &f, cx));
         }
         if looking && !places.is_empty() {
-            col = col.child(section(WORDS.your_places.to_uppercase()));
+            col = col.child(heading(WORDS.your_places.text()));
             for (i, p) in places.into_iter().enumerate() {
                 let icon = p.place.map_or("map-pin", place_icon);
                 col = col.child(
@@ -236,8 +240,8 @@ impl MapScreen {
         let face = self.face(&f.aci, &f.name, 36.0, cx);
         let (aci, name) = (f.aci.clone(), f.name.clone());
         // What they're doing, and how far; else how far and how fresh.
-        let line = match (&l.doing, f.distance_m) {
-            (Some(d), Some(m)) => format!("{d} · {}", distance(m)),
+        let line = match (&f.status, f.distance_m) {
+            (Some(s), Some(m)) => guild_core::lang::facts([s.line.clone(), distance(m)]),
             _ => l.line.clone(),
         };
         Some(
@@ -259,7 +263,8 @@ impl MapScreen {
                             .items_center()
                             .gap_1()
                             .children(f.status.as_ref().map(|s| tw::icon(doing_icon(s.icon), px(11.)).text_color(t::muted())))
-                            .child(div().min_w_0().truncate().text_xs().text_color(t::muted()).child(SharedString::from(line.clone()))),
+                            // Wrapped, not cut: how far is at its end.
+                            .child(div().min_w_0().text_xs().text_color(t::muted()).child(SharedString::from(line.clone()))),
                     ),
                 )
                 .children(l.battery.as_ref().map(battery))
@@ -271,7 +276,7 @@ impl MapScreen {
     fn render_settings(&mut self, cx: &mut Context<Self>) -> Div {
         let words = self.view.play_words;
         if let Some(picks) = self.picks.clone().filter(|_| self.asking) {
-            let empty = picks.is_empty().then_some(self.view.pick_words.empty);
+            let empty = picks.is_empty().then_some(self.view.pick_words.empty.text());
             let mut rows = vec![];
             for (i, p) in picks.into_iter().enumerate() {
                 let face = self.face(&p.aci, &p.name, 28.0, cx);
@@ -285,11 +290,11 @@ impl MapScreen {
                         .into_any_element(),
                 );
             }
-            return div().flex().flex_col().gap_1().child(note(words.ask_someone)).child(people_picker::picker("map-asks", &self.find_person, rows, empty));
+            return div().flex().flex_col().gap_1().child(note(words.ask_someone.text())).child(people_picker::picker("map-asks", &self.find_person, rows, empty));
         }
         let dark = t::is_dark();
         let auto = palette::chosen(palette::AUTO, dark);
-        let choices = std::iter::once((palette::AUTO, WORDS.colours_auto, auto)).chain(palette::palettes().into_iter().map(|p| (p.id, p.label, p)));
+        let choices = std::iter::once((palette::AUTO, WORDS.colours_auto.text(), auto)).chain(palette::palettes().into_iter().map(|p| (p.id, p.label.text(), p)));
         let mut colours = div().flex().flex_wrap().gap_2();
         for (id, label, p) in choices {
             let on = self.colours == id;
@@ -311,29 +316,29 @@ impl MapScreen {
         let mut col = div()
             .flex()
             .flex_col()
-            .child(section(WORDS.colours.to_uppercase()))
+            .child(heading(WORDS.colours.text()))
             .child(colours)
             .child(div().pt_2())
-            .child(row("map-to-sharing", "share-2", WORDS.sharing).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx))))
+            .child(row("map-to-sharing", "share-2", WORDS.sharing.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx))))
             .child(row("map-to-gates", "shield", self.view.gates.title).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Gates, cx))))
-            .child(row("map-to-places", "map-pin", WORDS.places).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Places, cx))))
-            .child(row("map-to-footprint", "footprints", WORDS.footprint).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Footprint, cx))))
-            .child(row("map-to-explored", "globe", WORDS.explored).on_click(cx.listener(|s, _, _, cx| s.open_explored(cx))))
-            .child(row("map-your-story", "clock", words.your_story).on_click(cx.listener(|s, _, _, cx| {
+            .child(row("map-to-places", "map-pin", WORDS.places.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Places, cx))))
+            .child(row("map-to-footprint", "footprints", WORDS.footprint.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Footprint, cx))))
+            .child(row("map-to-explored", "globe", WORDS.explored.text()).on_click(cx.listener(|s, _, _, cx| s.open_explored(cx))))
+            .child(row("map-your-story", "clock", words.your_story.text()).on_click(cx.listener(|s, _, _, cx| {
                 let story = s.client.map_story(None);
                 s.play(story, Some(0), cx);
             })))
-            .child(row("map-to-closest", "heart", WORDS.closest).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Closest, cx))))
-            .child(row("map-to-listening", "music", WORDS.listening).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Listening, cx))))
+            .child(row("map-to-closest", "heart", WORDS.closest.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Closest, cx))))
+            .child(row("map-to-listening", "music", WORDS.listening.text()).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Listening, cx))))
             .child(row("map-to-favourites", "sticker", self.view.burst_rules.quick_title).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Favourites, cx))))
-            .child(row("map-ask-someone", "hand", words.ask_someone).on_click(cx.listener(|s, _, window, cx| s.pick_someone(true, window, cx))));
+            .child(row("map-ask-someone", "hand", words.ask_someone.text()).on_click(cx.listener(|s, _, window, cx| s.pick_someone(true, window, cx))));
         // Friends we said may not ask us again.
         if !self.view.refused.is_empty() {
-            col = col.child(section(words.refused.to_uppercase()));
+            col = col.child(heading(words.refused.text()));
         }
         for (i, p) in self.view.refused.clone().into_iter().enumerate() {
             let face = self.face(&p.aci, &p.name, 24.0, cx);
-            col = col.child(div().flex().items_center().gap_2().py_1().child(face).child(div().flex_1().min_w_0().truncate().words(p.name.clone())).child(Button::new(("map-allow", i)).xsmall().ghost().label(words.allow).on_click(cx.listener(move |s, _, _, cx| {
+            col = col.child(div().flex().items_center().gap_2().py_1().child(face).child(div().flex_1().min_w_0().truncate().words(p.name.clone())).child(Button::new(("map-allow", i)).xsmall().ghost().label(words.allow.text()).on_click(cx.listener(move |s, _, _, cx| {
                 s.client.map_allow_asks(&p.aci);
                 s.reload(cx);
             }))));
@@ -367,7 +372,7 @@ impl MapScreen {
     /// Whom we share with, and what; and choosing someone else to.
     fn render_sharing(&mut self, cx: &mut Context<Self>) -> Div {
         let pick_words = self.view.pick_words.clone();
-        let mut col = div().flex().flex_col().child(section(pick_words.section.to_uppercase()));
+        let mut col = div().flex().flex_col().child(heading(pick_words.section.text()));
         // Only one of our devices sends our location: a phone, unless this
         // Mac is chosen.
         if !self.view.source {
@@ -435,7 +440,7 @@ impl MapScreen {
         }
         // Someone else: the people picker, in this panel, in the place
         // of the list while it's open.
-        let toggle = Button::new("map-share-someone").small().outline().label(pick_words.open).on_click(cx.listener(|s, _, window, cx| {
+        let toggle = Button::new("map-share-someone").small().outline().label(pick_words.open.text()).on_click(cx.listener(|s, _, window, cx| {
             if s.picks.take().is_none() {
                 s.pick_someone(false, window, cx);
             }
@@ -443,7 +448,7 @@ impl MapScreen {
         }));
         let someone = div().debug_selector(|| "map-share-someone".into()).child(toggle);
         if let Some(picks) = self.picks.clone().filter(|_| !self.asking) {
-            let empty = picks.is_empty().then_some(pick_words.empty);
+            let empty = picks.is_empty().then_some(pick_words.empty.text());
             let mut rows = vec![];
             for (i, p) in picks.into_iter().enumerate() {
                 let face = self.face(&p.aci, &p.name, 28.0, cx);
@@ -468,7 +473,7 @@ impl MapScreen {
             }
         }
         if rows.is_empty() {
-            col = col.child(note(pick_words.nobody));
+            col = col.child(note(pick_words.nobody.text()));
         }
         for (i, (p, share)) in rows.into_iter().enumerate() {
             let on = share.is_some();
@@ -513,7 +518,7 @@ impl MapScreen {
                                 move || format!("map-share-rule-{name}")
                             }).child(note(w)))),
                     )
-                    .child(div().text_xs().text_color(if on { t::green() } else { t::faint() }).child(SharedString::from(label.clone())))
+                    .child(div().flex_none().max_w(relative(BESIDE)).text_right().text_xs().text_color(if on { t::green() } else { t::faint() }).child(SharedString::from(label.clone())))
                     .children(buzz)
                     .says(guild_core::spoken::line([p.name.clone(), label])).aria_expanded(open)
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -567,7 +572,7 @@ impl MapScreen {
         let longest = e.modes.iter().map(|m| guild_core::friend_map::share_editor::explain(&m.mode)).max_by_key(|x| x.len()).unwrap_or_default();
         col = col.child(div().relative().child(div().text_xs().invisible().child(longest)).child(note(e.explain.clone()).absolute().inset_0()));
         if !e.how_long.is_empty() {
-            let mut how_long = div().flex().gap_1();
+            let mut how_long = div().flex().flex_wrap().gap_1();
             for (i, h) in e.how_long.iter().enumerate() {
                 let (aci, base, until) = (who.clone(), share.clone(), h.until);
                 how_long = how_long.child(
@@ -614,7 +619,8 @@ impl MapScreen {
 
     fn render_trip_pick(&mut self, dest: TripDest, to: BTreeSet<Aci>, cx: &mut Context<Self>) -> Div {
         let name = match &dest {
-            TripDest::Place { name, .. } => name.clone(),
+            // Ours are kept in English, as friends get them.
+            TripDest::Place { name, .. } => guild_core::friend_map::places::said(name).into_owned(),
             TripDest::Friend { name, .. } => name.clone(),
         };
         let ask = self.trip_ask.as_ref().filter(|(of, _)| of == &(dest, to.clone())).map(|a| a.1.clone());
@@ -656,7 +662,7 @@ impl MapScreen {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon(icon, px(16.)).text_color(t::muted()))
-                    .child(div().flex_1().text_color(t::text_strong()).child(SharedString::from(p.name.clone())))
+                    .child(div().flex_1().text_color(t::text_strong()).child(SharedString::from(p.said.clone())))
                     .child(Button::new(("map-place-go", i)).xsmall().ghost().label("On my way").on_click(cx.listener({
                         let name = p.name.clone();
                         move |s, _, _, cx| {
@@ -668,7 +674,7 @@ impl MapScreen {
                         s.client.map_remove_place(&id);
                         s.reload(cx);
                     })))
-                    .says(p.name.clone())
+                    .says(p.said.clone())
                     .on_click(cx.listener(move |s, _, _, cx| s.go(lat, lon, cx))),
             );
         }
@@ -711,11 +717,11 @@ impl MapScreen {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(gpui_kit::component::switch::Switch::new("map-fog").accessibility_label(WORDS.footprint_show).checked(fog).on_click(cx.listener(|s, on: &bool, _, cx| {
+                    .child(gpui_kit::component::switch::Switch::new("map-fog").accessibility_label(WORDS.footprint_show.text()).checked(fog).on_click(cx.listener(|s, on: &bool, _, cx| {
                         s.fog = *on;
                         cx.notify();
                     })))
-                    .child(div().text_sm().words(WORDS.footprint_show)),
+                    .child(div().text_sm().words(WORDS.footprint_show.text())),
             )
             .child(div().pt_3().child(Button::new("map-clear-footprint").small().ghost().label("Clear Footprint").on_click(cx.listener(|s, _, _, cx| {
                 s.client.map_clear_footprint();

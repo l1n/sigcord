@@ -366,6 +366,8 @@ impl EventsList {
                 div()
                     .pt_1p5()
                     .flex()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w(px(0.)).text_xs().text_color(t::faint()).words_line(&lines.created_by, px(14.)))

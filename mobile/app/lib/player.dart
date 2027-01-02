@@ -731,7 +731,7 @@ class _VideoStageState extends State<VideoStage> {
       return const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.videocam_off_outlined, size: 56, color: Colors.white54),
         SizedBox(height: 8),
-        Text('Couldn’t play this video', key: ValueKey('viewer-video-failed'), style: TextStyle(color: Colors.white70)),
+        Text('Couldn’t play this video', key: ValueKey('viewer-video-failed'), textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
       ]));
     }
     final size = _info?.size;

@@ -123,12 +123,21 @@ fn hash_hex(parts: &[&[u8]]) -> String {
     hex::encode(&h.finalize()[..16])
 }
 
+/// Bridges as an app from before [`Bridge::channels`] has them, to hash: it
+/// drops the field, and would refuse an edit whose id had it in.
+fn unsaid(bridges: &mut [Bridge]) {
+    for b in bridges {
+        b.channels = None;
+    }
+}
+
 /// Id of a snapshot nobody edited from: a hash of its whole content. Costs
 /// O(manifest), but only once per server.
 pub fn genesis_id(m: &Manifest) -> String {
     let mut bare = m.clone();
     bare.id = String::new();
     bare.parent = None;
+    unsaid(&mut bare.bridges);
     let json = serde_json::to_vec(&bare).expect("manifest serialises");
     hash_hex(&[b"sg-genesis", &json])
 }
@@ -139,6 +148,9 @@ impl ManifestDelta {
         let mut bare = self.clone();
         bare.id = String::new();
         bare.reason = None;
+        if let Some(b) = &mut bare.bridges {
+            unsaid(b);
+        }
         let json = serde_json::to_vec(&bare).expect("delta serialises");
         hash_hex(&[b"sg-delta", self.parent.id.as_bytes(), &json])
     }

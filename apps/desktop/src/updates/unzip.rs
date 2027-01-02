@@ -9,6 +9,8 @@
 //!
 //! Supported: what `ditto -c -k` writes (stored or deflated entries, data
 //! descriptors, Unix modes). Not: zip64, encryption, multi-disk archives.
+//!
+//! Not translated: why a zip is refused is for the log.
 
 use std::collections::HashSet;
 use std::io::{Read, Write};

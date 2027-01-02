@@ -7,6 +7,7 @@
 //! ```text
 //! menu_words                         → {edit_channel, permissions, delete_channel, edit_category,
 //!                                       create_channel, create_category, delete_category, …}
+//! audit_until {until, now, clock24} → "Until Today at 2:05 PM" (under a time out in the audit log)
 //! timed_out_line {until, now, clock24} → "Timed out until Today at 2:05 PM", or null once over
 //! member_apps {in_server, can_send}  → whether a member's menu lists the bots' user commands
 //! report_words                       → {report_message, report, why, note_label, note_hint, send}
@@ -25,6 +26,7 @@ use serde_json::json;
 enum Req {
     MenuWords,
     TimedOutLine { until: Local, now: Local, clock24: bool },
+    AuditUntil { until: Local, now: Local, clock24: bool },
     MemberApps { in_server: bool, can_send: bool },
     ReportWords,
     ReportsAbout { moderator: bool, server: String },
@@ -32,12 +34,13 @@ enum Req {
     AuditLogWords,
 }
 
-pub(crate) const METHODS: [&str; 7] = ["menu_words", "timed_out_line", "member_apps", "report_words", "reports_about", "server_pages", "audit_log_words"];
+pub(crate) const METHODS: [&str; 8] = ["menu_words", "timed_out_line", "audit_until", "member_apps", "report_words", "reports_about", "server_pages", "audit_log_words"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
         Req::MenuWords => json!(menu_words::words()),
         Req::TimedOutLine { until, now, clock24 } => json!(menu_words::timed_out_line(until, now, clock24)),
+        Req::AuditUntil { until, now, clock24 } => json!(guild_core::admin_view::audit_until(until, now, clock24)),
         Req::MemberApps { in_server, can_send } => json!(menu_words::apps_shown(in_server, can_send)),
         Req::ReportWords => json!(report_words::words()),
         Req::ReportsAbout { moderator, server } => json!(report_words::about(moderator, &server)),

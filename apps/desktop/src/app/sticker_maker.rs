@@ -312,7 +312,7 @@ impl GuildApp {
                         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                         match read_file(&p).and_then(|b| drafts.add_picture(&id, &b).map_err(|e| e.to_string())) {
                             Ok(d) => last = Some(d),
-                            Err(e) => failed.push(format!("{name}: {e}")),
+                            Err(e) => failed.push(guild_core::lang::because(&name, &e)),
                         }
                     }
                     (last.map(|d| d.view()), failed)
@@ -719,7 +719,7 @@ impl GuildApp {
                     .border_2()
                     .border_color(if on { t::accent() } else { gpui::transparent_black().into() })
                     .cursor_pointer()
-                    .says_tab(guild_core::spoken::line([format!("Sticker {}", s.number), s.emoji.join(" "), if s.cover { "cover".into() } else { String::new() }, s.problem.clone().unwrap_or_default()]), on)
+                    .says_tab(s.spoken.clone(), on)
                     .on_click(cx.listener(move |a, _, w, cx| a.maker_select(Some(sid.clone()), w, cx)))
                     .children(face.map(|f| img(f).absolute().top(px(2.)).left(px(2.)).size(px(TILE - 8.)).object_fit(ObjectFit::Contain)))
                     .child(div().absolute().bottom(px(2.)).left(px(4.)).text_xs().text_color(t::faint()).child(SharedString::from(s.number.to_string())))

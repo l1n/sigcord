@@ -17,6 +17,7 @@
 //!   (place: the channel's label or the place typed; end, now: {ms, offset})
 //! ```
 
+use crate::refusal::bad_request;
 use guild_core::event_rules as e;
 use guild_core::when::Local;
 use serde::Deserialize;
@@ -118,7 +119,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
             if !METHODS.contains(&head.get("method")?.as_str()?) {
                 return None;
             }
-            json!({"err": format!("bad request: {err}")})
+            json!({"err": bad_request(err).to_string()})
         }
     };
     Some(out.to_string())

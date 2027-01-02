@@ -264,7 +264,7 @@ class InboxRow extends StatelessWidget {
             )
           : null,
       // Its Jump button is what a tap does.
-      child: Said('${item['spoken'] ?? ''}, ${Pure.spokenMessage(m)}', onTap: onJump, child: InkWell(
+      child: Said(Pure.said([item['spoken'] as String?, Pure.spokenMessage(m)]), onTap: onJump, child: InkWell(
         onTap: onJump,
         child: Padding(
           padding: EdgeInsets.fromLTRB(unread ? 14 : 16, 10, 8, 10),
@@ -303,7 +303,7 @@ class InboxRow extends StatelessWidget {
                   Row(children: [
                     Flexible(
                         child: webhook != null
-                            ? WebhookName(store: store, name: webhook)
+                            ? WebhookName(store: store, name: webhook, tag: m['tag'])
                             : text(name, TextStyle(fontWeight: FontWeight.w700, color: color ?? Palette.header))),
                     const SizedBox(width: 8),
                     Text(Pure.whenLabel(m['sent_at'] as int? ?? 0), style: TextStyle(fontSize: 11.5, color: Palette.muted)),

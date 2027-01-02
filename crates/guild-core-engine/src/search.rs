@@ -4,6 +4,7 @@
 //! Quotes keep a phrase or a name with spaces together: `from:"Ada L"`.
 
 use crate::stored::StoredMessage;
+use crate::{tr, tr_n};
 use crate::ids::{Aci, GroupId, MessageRef};
 use crate::store::MessageSource;
 use std::collections::{BTreeSet, HashSet};
@@ -15,10 +16,10 @@ pub const SHOWN: usize = 50;
 /// The results' heading: "1 Result", "12 Results", "50+ Results" when the
 /// list is full (there may be more).
 pub fn count_label(hits: usize) -> String {
-    match hits {
-        1 => "1 Result".into(),
-        n if n >= SHOWN => format!("{SHOWN}+ Results"),
-        n => format!("{n} Results"),
+    if hits >= SHOWN {
+        tr_n!(most = SHOWN, "{most}+ Results", in "a heading over what a search found: there may be more")
+    } else {
+        tr_n!(n = hits, "1 Result", "{n} Results", in "a heading over what a search found")
     }
 }
 
@@ -27,20 +28,20 @@ pub use crate::chat_words::{NO_RESULTS, NO_RESULTS_NOTE};
 /// Where a search looks: the open server's name (`server`), or all of
 /// Signal from Home.
 pub fn scope_name(server: Option<&str>) -> String {
-    server.unwrap_or("Signal").to_string()
+    server.unwrap_or(crate::share::SIGNAL).to_string()
 }
 
 /// The search box's placeholder, as Discord's: "Search Night Owls", or
 /// "Search Signal" from Home. The phone said "Search everywhere".
 pub fn placeholder(server: Option<&str>) -> String {
-    format!("Search {}", scope_name(server))
+    tr!("Search {place}", in "in an empty search box: a server's name, or Signal", place = scope_name(server))
 }
 
 /// Under the search options: where a search looks.
 pub fn scope_note(server: Option<&str>) -> String {
     match server {
-        Some(s) => format!("Searches {s}."),
-        None => "Searches all your Signal chats and servers.".into(),
+        Some(server) => tr!("Searches {server}.", in "where a search looks"),
+        None => tr!("Searches all your Signal chats and servers.").into(),
     }
 }
 
@@ -55,10 +56,24 @@ pub struct SearchOption {
 /// Discord's search options, as its popup lists them. The phone listed
 /// its own (with "ada" and "general" for examples, and a third column).
 pub fn options() -> Vec<SearchOption> {
-    [("from:", "name"), ("in:", "channel"), ("has:", "file, image, link, poll or sticker"), ("mentions:", "me"), ("\"…\"", "an exact phrase")]
-        .into_iter()
-        .map(|(key, example)| SearchOption { key: key.into(), example: example.into() })
-        .collect()
+    let option = |key: &str, example: &str| SearchOption { key: key.into(), example: example.into() };
+    // What's typed is read as it stands here, whatever the language.
+    let kinds = tr!(
+        "{file}, {image}, {link}, {poll} or {sticker}",
+        in "what can be typed after has: in a search; the words themselves stay English",
+        file = "file",
+        image = "image",
+        link = "link",
+        poll = "poll",
+        sticker = "sticker"
+    );
+    vec![
+        option("from:", tr!("name", in "what's typed after from: in a search: whose messages")),
+        option("in:", tr!("channel", in "what's typed after in: in a search: where")),
+        option("has:", &kinds),
+        option("mentions:", "me"),
+        option("\"…\"", tr!("an exact phrase", in "what's typed in quotation marks in a search")),
+    ]
 }
 
 /// The filters to put in the box with a tap (the phone's chips), in

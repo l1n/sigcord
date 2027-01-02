@@ -5,17 +5,21 @@
 //! composer_placeholder {kind, name, note_to_self?} → "Message #general", "Message @Ada"
 //!   (kind: a channel view's, or "thread")
 //! app_words                          → {mark_read, mark_unread}
+//! button_words                       → {cancel, close, save, save_changes, back, done}
 //! emoji_categories                   → {people: "People", nature: "Nature", …}: what
 //!   each of the catalog's is called
 //! begun {text}, ended {text}         → text with a capital first, or with a full
 //!   stop unless it has one: what went wrong, as a sentence (guild_core::lang)
+//! in_a_row {way, parts}              → "Ada, Bo and Cy": whole phrases, one after the other
+//!   (way: list, commas, said, facts, sentences; guild_core::lang::Row)
+//! headed {heading, n}                → "Roles — 3"
 //! independence                       → {short, full} (sigcord isn't Signal's:
 //!   the first screen's line, and About's; guild_core::independence)
 //! flavour {name, release}            → {updates, demo}
 //!   (what a store's build shows and leaves out; guild_core::flavour)
 //! ```
 
-use guild_core::{app_words, lang};
+use guild_core::{app_words, button_words, lang};
 use guild_core::emoji::{category_name, CATEGORIES};
 use serde::Deserialize;
 use serde_json::json;
@@ -30,9 +34,12 @@ enum Req {
         note_to_self: bool,
     },
     AppWords,
+    ButtonWords,
     EmojiCategories,
     Begun { text: String },
     Ended { text: String },
+    InARow { way: lang::Row, parts: Vec<String> },
+    Headed { heading: String, n: usize },
     Independence,
     Flavour {
         name: String,
@@ -40,15 +47,18 @@ enum Req {
     },
 }
 
-pub(crate) const METHODS: [&str; 7] = ["composer_placeholder", "app_words", "emoji_categories", "begun", "ended", "independence", "flavour"];
+pub(crate) const METHODS: [&str; 10] = ["composer_placeholder", "app_words", "button_words", "emoji_categories", "begun", "ended", "in_a_row", "headed", "independence", "flavour"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
         Req::ComposerPlaceholder { kind, name, note_to_self } => json!(app_words::placeholder(&kind, &name, note_to_self)),
         Req::AppWords => json!(app_words::words()),
+        Req::ButtonWords => json!(button_words::WORDS),
         Req::EmojiCategories => json!(CATEGORIES.iter().map(|key| (*key, category_name(key))).collect::<std::collections::BTreeMap<_, _>>()),
         Req::Begun { text } => json!(lang::begun(&text)),
         Req::Ended { text } => json!(lang::ended(&text)),
+        Req::InARow { way, parts } => json!(lang::in_a_row(way, parts)),
+        Req::Headed { heading, n } => json!(lang::headed(&heading, n)),
         Req::Independence => json!(guild_core::independence::words()),
         Req::Flavour { name, release } => json!(guild_core::flavour::Flavour::parse(&name).shows(release)),
     })

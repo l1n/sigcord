@@ -163,9 +163,10 @@ class ArchivedEntry extends StatelessWidget {
     final n = ((view['archived'] as List?) ?? const []).length;
     if (view['hidden'] == true || archive || n == 0) return const SizedBox.shrink();
     final unread = (view['archived_unread'] as int?) ?? 0;
+    final label = view['archived_label'] as String? ?? '';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      child: Said(Pure.spokenUnread('Archived chats ($n)', unread), onTap: onOpen, child: InkWell(
+      child: Said(Pure.spokenUnread(label, unread), onTap: onOpen, child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onOpen,
         child: Padding(
@@ -174,7 +175,7 @@ class ArchivedEntry extends StatelessWidget {
             Icon(Icons.archive_outlined, size: 20, color: Palette.muted),
             const SizedBox(width: 8),
             Expanded(
-                child: Text('Archived chats ($n)',
+                child: Text(label,
                     style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Palette.muted))),
             if (unread > 0) Text('$unread', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.header)),
           ]),

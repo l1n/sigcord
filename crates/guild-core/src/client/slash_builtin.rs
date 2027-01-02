@@ -15,6 +15,7 @@ use crate::rich::{BodyRange, RangeKind};
 use crate::slash_builtin::{self as sb, Builtin, Here, Place};
 use crate::views::{CommandHint, CommandView};
 use serde::{Deserialize, Serialize};
+use crate::{tr, word};
 
 /// What became of a draft given to [`Client::run_command`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,7 +226,7 @@ impl Client {
         let parsed = {
             let user = |t: &str| sb::find_person(t, &people).map(|(a, n)| (a.to_string(), n.to_string()));
             let look = crate::options::Lookup { user: &user, channel: &|_| None, role: &|_| None };
-            crate::options::parse(&opts, &args, &look).map_err(|e| ClientError::Invalid(format!("/{}: {e}", b.name())))?
+            crate::options::parse(&opts, &args, &look).map_err(|e| ClientError::said(|| crate::lang::because(&format!("/{}", b.name()), &e)))?
         };
         let value = |k: &str| parsed.values.get(k).cloned().unwrap_or_default();
         let label = |k: &str| parsed.labels.get(k).cloned().unwrap_or_default();
@@ -239,7 +240,7 @@ impl Client {
             }
             Builtin::Giphy => {
                 if !self.gif_search_on() {
-                    return Err(ClientError::Invalid("GIF search is off. Turn it on with a GIPHY key in Settings.".into()));
+                    return Err(ClientError::Invalid(word!("GIF search is off. Turn it on with a GIPHY key in Settings.").into()));
                 }
                 Ok(SlashOutcome::Open { open: SlashOpen::Gifs { query: value("search") } })
             }
@@ -256,23 +257,23 @@ impl Client {
             Builtin::Invite => {
                 let sid = sid()?;
                 self.invite(&sid, &who(), true).await?;
-                done(format!("Invited {} to {}.", label("who"), self.server_name(&sid)))
+                done(tr!("Invited {name} to {server}.", name = label("who"), server = self.server_name(&sid)))
             }
             Builtin::Nick => {
                 let nick = value("nickname");
                 self.set_nickname(&sid()?, Some(nick.clone()).filter(|n| !n.trim().is_empty())).await?;
-                done(if nick.trim().is_empty() { "Your nickname here is cleared.".into() } else { format!("Your nickname here is now {}.", nick.trim()) })
+                done(if nick.trim().is_empty() { tr!("Your nickname here is cleared.").into() } else { tr!("Your nickname here is now {nickname}.", nickname = nick.trim()) })
             }
             Builtin::Leave if h.place == Place::Group => {
                 let v = self.plain_group(group)?;
                 if !v.leave_first.is_empty() {
-                    return Err(ClientError::Invalid(v.leave_first));
+                    return Err(ClientError::Invalid(v.leave_first.into()));
                 }
                 if !confirmed {
                     return Ok(SlashOutcome::Confirm { confirm: v.leave });
                 }
                 self.leave_plain_group(group).await?;
-                done(format!("You left {}.", if v.title.is_empty() { "the group" } else { &v.title }))
+                done(if v.title.is_empty() { tr!("You left the group.").into() } else { tr!("You left {name}.", in "a server or a group", name = v.title) })
             }
             Builtin::Leave => {
                 let sid = sid()?;
@@ -281,7 +282,7 @@ impl Client {
                     return Ok(SlashOutcome::Confirm { confirm: crate::asks::leave_server_confirm(&name) });
                 }
                 self.leave_server(&sid).await?;
-                done(format!("You left {name}."))
+                done(tr!("You left {name}.", in "a server or a group"))
             }
             Builtin::Kick if h.place == Place::Group => {
                 let name = label("who");
@@ -290,7 +291,7 @@ impl Client {
                     return Ok(SlashOutcome::Confirm { confirm: crate::asks::remove_from_group_confirm(&name, &group_name) });
                 }
                 self.remove_from_group(group, &who()).await?;
-                done(format!("Removed {name} from {group_name}."))
+                done(tr!("Removed {name} from {group}.", group = group_name))
             }
             Builtin::Kick | Builtin::Ban => {
                 let sid = sid()?;
@@ -298,7 +299,13 @@ impl Client {
                 let may = self.member_actions(&sid, &who);
                 let ask = if b == Builtin::Kick { may.kick_confirm } else { may.ban_confirm };
                 let Some(ask) = ask else {
-                    return Err(ClientError::Invalid(format!("You can't {} {name}: they rank at or above you, or it's you.", b.name())));
+                    return Err(ClientError::said(|| {
+                        if b == Builtin::Kick {
+                            tr!("You can't kick {name}: they rank at or above you, or it's you.")
+                        } else {
+                            tr!("You can't ban {name}: they rank at or above you, or it's you.")
+                        }
+                    }));
                 };
                 if !confirmed {
                     // The reason was typed with the command.
@@ -307,21 +314,21 @@ impl Client {
                 let reason = value("reason");
                 if b == Builtin::Kick {
                     self.kick_with_reason(&sid, &who, &reason).await?;
-                    done(format!("Kicked {name}."))
+                    done(tr!("Kicked {name}."))
                 } else {
                     self.ban_with_reason(&sid, &who, &reason).await?;
-                    done(format!("Banned {name}."))
+                    done(tr!("Banned {name}."))
                 }
             }
             Builtin::Timeout => {
                 let sid = sid()?;
                 let (who, name) = (who(), label("who"));
                 if !self.member_actions(&sid, &who).timeout {
-                    return Err(ClientError::Invalid(format!("You can't time out {name}: they rank at or above you, or it's you.")));
+                    return Err(ClientError::said(|| tr!("You can't time out {name}: they rank at or above you, or it's you.")));
                 }
                 let (_, secs, words) = sb::TIMEOUTS.iter().find(|t| t.0 == value("duration")).copied().unwrap_or(sb::TIMEOUTS[0]);
                 self.timeout_with_reason(&sid, &who, Some(crate::ids::now_ms() + secs * 1000), &value("reason")).await?;
-                done(format!("Timed out {name} for {words}."))
+                done(tr!("Timed out {name} for {time}.", time = words))
             }
             Builtin::Thread => {
                 let sid = sid()?;
@@ -335,7 +342,7 @@ impl Client {
                 let text = value("text");
                 self.edit_group_details(group, None, Some(&text)).await?;
                 let title = self.plain_group(group).map(|v| v.title).unwrap_or_default();
-                done(if text.trim().is_empty() { format!("Cleared {title}'s description.") } else { format!("Changed {title}'s description.") })
+                done(if text.trim().is_empty() { tr!("Cleared {group}'s description.", group = title) } else { tr!("Changed {group}'s description.", group = title) })
             }
             Builtin::Topic => {
                 let sid = sid()?;
@@ -348,7 +355,7 @@ impl Client {
                 let text = value("text").trim().to_string();
                 let cleared = text.is_empty();
                 self.edit_channel(&sid, &channel, ChannelEdit { topic: Some(text), ..Default::default() }).await?;
-                done(if cleared { format!("Cleared #{name}'s topic.") } else { format!("Changed #{name}'s topic.") })
+                done(if cleared { tr!("Cleared #{channel}'s topic.", channel = name) } else { tr!("Changed #{channel}'s topic.", channel = name) })
             }
         }
     }
@@ -370,7 +377,7 @@ impl Client {
             }
             None => {
                 if body.trim().is_empty() {
-                    return Err(ClientError::Invalid(format!("/{}: message is needed", b.name())));
+                    return Err(ClientError::said(|| tr!("/{command}: message is needed", in "what a command that posts still wants; message is the name of its option", command = b.name())));
                 }
                 let kind = if b == Builtin::Me { RangeKind::Italic } else { RangeKind::Spoiler };
                 ranges.push(BodyRange { start: 0, length: body.encode_utf16().count() as u32, kind });
@@ -385,7 +392,7 @@ impl Client {
     }
 
     fn server_name(&self, sid: &ServerId) -> String {
-        self.manifest(sid).map(|m| m.name).unwrap_or_else(|| "the server".into())
+        self.manifest(sid).map(|m| m.name).unwrap_or_else(|| tr!("the server", in "one we don't have, in the middle of a sentence").into())
     }
 }
 

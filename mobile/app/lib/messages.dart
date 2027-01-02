@@ -36,6 +36,7 @@ import 'mention_field.dart';
 import 'message_heading.dart';
 import 'message_view.dart';
 import 'mod_reason.dart' show confirmAsk;
+import 'name_tag.dart' show afterName;
 import 'notice_lift.dart';
 import 'onboarding.dart';
 import 'paste.dart';
@@ -643,6 +644,7 @@ class _ChannelViewState extends State<ChannelView> {
                           child: EmojiText(replyName(store.replyTo!),
                               store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
                         ),
+                        ...afterName(store.replyTo!['tag'], app: false),
                       ]),
               ),
               IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => store.setReply(null)),
@@ -1069,7 +1071,7 @@ class CallLine extends StatelessWidget {
     final on = Palette.on(context);
     return Semantics(
       container: true,
-      label: '$text, ${Pure.whenLabel(sentAt)}',
+      label: Pure.said([text, Pure.whenLabel(sentAt)]),
       excludeSemantics: join == null,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -1357,6 +1359,7 @@ class MessageTile extends StatelessWidget {
                       child: EmojiText('@${quote['author_name']}',
                           store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
                     ),
+                    ...afterName(quote['tag'], app: false),
                     const SizedBox(width: 4),
                     Flexible(
                       fit: fit,
@@ -1419,7 +1422,7 @@ class MessageTile extends StatelessWidget {
                                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, color: color ?? Palette.header)),
                           ),
                         ),
-                        if (webhook != null) const Padding(padding: EdgeInsets.only(left: 6), child: AppTag()),
+                        ...afterName(msg['tag']),
                       ], when: [
                         Text(Pure.whenLabel(msg['sent_at'] as int), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                         ...meta,
@@ -1446,23 +1449,23 @@ class MessageTile extends StatelessWidget {
     final spans = spansOf(msg);
     return {
       if (actions.canReply) Pure.chatWords['reply'] as String: () => onReply != null ? onReply!(msg) : store.setReply(msg),
-      if (quickReact != null && !reactions.any((r) => r['label'] == quick)) Pure.spoken('react_with', quick): quickReact,
+      if (quickReact != null && !reactions.any((r) => r['label'] == quick)) Pure.spokenDoes('react_with', quick): quickReact,
       if (actions.canReact)
         for (final r in reactions.take(5))
-          Pure.spoken(r['me'] == true || r['me_burst'] == true ? 'take_back' : 'react_with', named(r)): () => reactAs(store, msg, r),
+          Pure.spokenDoes(r['me'] == true || r['me_burst'] == true ? 'take_back' : 'react_with', named(r)): () => reactAs(store, msg, r),
       if (reactions.isNotEmpty) Pure.chatWords['view_reactions'] as String: () => showReactors(context, store, msg, reactions.first),
       if (quote != null && onQuote != null) Pure.spoken('go_to_quoted'): () => onQuote!(quote),
       for (final s in spans)
-        if (s['link'] case final String url) Pure.spoken('open_link', Uri.tryParse(url)?.host ?? url): () => openLink(store, url),
-      Pure.spoken('profile_of', webhook ?? msg['author_name'] as String? ?? ''): webhook != null
+        if (s['link'] case final String url) Pure.spokenDoes('open_link', Uri.tryParse(url)?.host ?? url): () => openLink(store, url),
+      Pure.spokenDoes('profile_of', webhook ?? msg['author_name'] as String? ?? ''): webhook != null
           ? () => showWebhookCard(context, store, msg, onViewHost: profile)
           : () => profile(msg['author'] as String),
       for (final s in spans)
         if (s['mention'] case final String aci)
-          Pure.spoken('profile_of', ((s['segment'] as Map?)?['text'] as String? ?? '').replaceFirst('@', '')): () => profile(aci),
+          Pure.spokenDoes('profile_of', ((s['segment'] as Map?)?['text'] as String? ?? '').replaceFirst('@', '')): () => profile(aci),
       for (final s in spans)
         if (s['segment'] case final Json seg when seg['t'] == 'custom')
-          Pure.spoken('about_emoji', Pure.spokenEmoji(seg['name'] as String? ?? '')): () => showEmojiInfo(context, store, seg),
+          Pure.spokenDoes('about_emoji', seg['name'] as String? ?? ''): () => showEmojiInfo(context, store, seg),
     };
   }
 
@@ -1520,7 +1523,7 @@ class MessageTile extends StatelessWidget {
                 // Signal's six and its "more": 40 each, to fit a 320 wide phone.
                 Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                   for (final e in quickReactionsOf(store).emoji)
-                    Semantics(button: true, label: Pure.spoken('react_with', e), child: InkWell(
+                    Semantics(button: true, label: Pure.spokenDoes('react_with', e), child: InkWell(
                       borderRadius: BorderRadius.circular(24),
                       onTap: () {
                         Navigator.pop(ctx);
@@ -1561,7 +1564,7 @@ class MessageTile extends StatelessWidget {
                     Tooltip(
                       message: ':${e['name']}:',
                       excludeFromSemantics: true,
-                      child: Semantics(button: true, label: Pure.spoken('react_with', Pure.spokenEmoji(e['name'] as String)), child: InkWell(
+                      child: Semantics(button: true, label: Pure.spokenDoes('react_with', Pure.spokenEmoji(e['name'] as String)), child: InkWell(
                         borderRadius: BorderRadius.circular(10),
                         onTap: () {
                           Navigator.pop(ctx);

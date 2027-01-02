@@ -203,7 +203,7 @@ class _StoriesScreenState extends State<StoriesScreen> {
           key: ValueKey('my-story-$i'),
           leading: StoryThumb(store: store, story: s, width: 36),
           title: Text(((s['views'] as Map?)?['label'] as String?) ?? '', style: TextStyle(fontWeight: FontWeight.w600, color: Palette.header)),
-          subtitle: Text([s['time'], if ((s['audience'] as String? ?? '').isNotEmpty) s['audience']].join(' · '), style: TextStyle(color: Palette.muted)),
+          subtitle: Text(Pure.facts([s['time'] as String?, s['audience'] as String?]), style: TextStyle(color: Palette.muted)),
           onTap: () => _open([myRow(mine)], 0, at: i),
         ),
       ListTile(

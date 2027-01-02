@@ -24,6 +24,7 @@
 //! ```
 
 use crate::Session;
+use crate::refusal::{bad_request, err_json, panicked};
 use guild_core::updates::{Build, Config, Platform, Timing, UpdateView, Watch, Watcher};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -48,6 +49,7 @@ pub(crate) fn forget(s: &Arc<Session>) {
     }
 }
 
+// Not translated: the app's own mistake.
 fn watcher(s: &Arc<Session>) -> anyhow::Result<Watcher> {
     WATCHERS.lock().unwrap().get(&key(s)).map(|(w, _)| w.clone()).ok_or_else(|| anyhow::anyhow!("updates aren't being watched"))
 }
@@ -105,7 +107,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
         return None;
     }
     let out = catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<Value> {
-        let req: UpdateReq = serde_json::from_value(head).map_err(|e| anyhow::anyhow!("bad request: {e}"))?;
+        let req: UpdateReq = serde_json::from_value(head).map_err(bad_request)?;
         Ok(match req {
             UpdateReq::UpdateWatch { config, platform, installed, dir, fetch, timing } => {
                 let watch = Watch { config: Config::parse(&config), platform, installed, dir: dir.filter(|d| !d.is_empty()).map(Into::into), fetch };
@@ -143,10 +145,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
             }
         })
     }))
-    .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error (panic)")));
+    .unwrap_or_else(|_| Err(panicked()));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 

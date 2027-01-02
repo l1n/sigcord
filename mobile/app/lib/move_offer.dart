@@ -138,12 +138,10 @@ class MoveBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MoveLine(
         icon: Icons.drive_file_move_outlined,
-        text: offer.waiting
-            ? 'The new sigcord is linked, and waits for your servers and history.'
-            : 'The new sigcord is on this phone. Move your servers and history to it.',
-        action: 'Show me',
+        text: Pure.moveOld(offer.waiting ? 'is_linked' : 'is_here'),
+        action: Pure.moveOld('show_me'),
         onAction: onShow,
-        later: 'Later',
+        later: Pure.updateLater,
         onLater: offer.later,
       );
 }

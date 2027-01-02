@@ -11,7 +11,7 @@ import 'package:signal_guilds/main.dart' show appNavigator;
 import 'package:signal_guilds/move.dart';
 import 'package:signal_guilds/move_in.dart';
 import 'package:signal_guilds/move_offer.dart';
-import 'package:signal_guilds/move_restore.dart' show staysBehind;
+import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/store.dart' show Json;
 import 'package:signal_guilds/updates.dart';
 
@@ -356,7 +356,7 @@ void main() {
       final (w, _) = old(fromPlay);
       await screen(tester, w);
       expect(find.textContaining('App lock doesn’t come along'), findsNothing);
-      expect(find.textContaining(staysBehind), findsOneWidget);
+      expect(find.textContaining(Pure.moveNew('stays_behind')), findsOneWidget);
       AppLock.instance.view = const {'on': true};
       addTearDown(() => AppLock.instance.view = const {});
       await tester.pumpWidget(const SizedBox());

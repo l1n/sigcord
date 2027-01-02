@@ -49,6 +49,7 @@ pub(crate) fn spec(p: &Picture) -> AttachmentSpec {
     }
 }
 
+// Not translated: a label our apps give is Signal's own kind of it.
 fn contact_of(c: &ContactCard) -> Contact {
     let some = |s: &str| (!s.is_empty()).then(|| s.to_string());
     // A company's card is named by it.

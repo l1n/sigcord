@@ -12,6 +12,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::admin_view::InviteCandidate;
 use guild_core::backend::WhoMay;
 use guild_core::plain_group::{self as plain, GroupMemberView, Permission, PlainGroupView};
+use guild_core::spoken::{does, Does};
 use std::rc::Rc;
 
 /// A row of the chat's right-click menu.
@@ -61,7 +62,7 @@ impl GuildApp {
         if v.powers.add {
             let g = group.to_string();
             out.push(
-                menu_item("chan-menu-group-invite", plain::INVITE_PEOPLE)
+                menu_item("chan-menu-group-invite", plain::INVITE_PEOPLE.text())
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.chan_menu = None;
                         this.open_add_people(g.clone(), w, cx);
@@ -72,7 +73,7 @@ impl GuildApp {
         if v.link.on && !v.link.url.is_empty() {
             let g = group.to_string();
             out.push(
-                menu_item("chan-menu-group-link", plain::COPY_GROUP_LINK)
+                menu_item("chan-menu-group-link", plain::COPY_GROUP_LINK.text())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.chan_menu = None;
                         this.copy_group_link(&g, cx);
@@ -82,7 +83,7 @@ impl GuildApp {
         }
         let g = group.to_string();
         out.push(
-            menu_item("chan-menu-group-settings", plain::GROUP_SETTINGS)
+            menu_item("chan-menu-group-settings", plain::GROUP_SETTINGS.text())
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.chan_menu = None;
                     this.open_group_settings(g.clone(), w, cx);
@@ -99,13 +100,13 @@ impl GuildApp {
         let mut out = vec![];
         if v.powers.add {
             let g = ch.group.clone();
-            out.push(header_button("group-invite-btn", "user-plus", plain::INVITE_PEOPLE).on_click(cx.listener(move |this, _, w, cx| {
+            out.push(header_button("group-invite-btn", "user-plus", plain::INVITE_PEOPLE.text()).on_click(cx.listener(move |this, _, w, cx| {
                 this.open_add_people(g.clone(), w, cx);
             }))
             .into_any_element());
         }
         let g = ch.group.clone();
-        out.push(header_button("group-settings-btn", "settings", plain::GROUP_SETTINGS).on_click(cx.listener(move |this, _, w, cx| {
+        out.push(header_button("group-settings-btn", "settings", plain::GROUP_SETTINGS.text()).on_click(cx.listener(move |this, _, w, cx| {
             this.open_group_settings(g.clone(), w, cx);
         }))
         .into_any_element());
@@ -133,7 +134,7 @@ impl GuildApp {
         });
         let s2 = settings.clone();
         window.open_dialog(cx, move |d, _, _| {
-            d.title(plain::GROUP_SETTINGS).w(px(520.)).child(s2.clone()).footer(
+            d.title(plain::GROUP_SETTINGS.text()).w(px(520.)).child(s2.clone()).footer(
                 div().flex().justify_end().pt_3().child(Button::new("group-settings-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
@@ -396,7 +397,7 @@ impl Render for GroupSettings {
                         .small()
                         .ghost()
                         .label("Remove as admin")
-                        .accessibility_label(says::of("Remove as admin", &m.name))
+                        .accessibility_label(does(Does::RemoveAdmin, &m.name))
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -414,7 +415,7 @@ impl Render for GroupSettings {
                         .small()
                         .danger()
                         .label("Remove")
-                        .accessibility_label(says::of("Remove", &m.name))
+                        .accessibility_label(does(Does::RemoveMember, &m.name))
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -542,7 +543,7 @@ impl Render for GroupSettings {
                 forms::confirm_asked(w, cx, leave_q.clone(), None, move |w, cx| {
                     let g = g.clone();
                     w.close_all_dialogs(cx);
-                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.leave_plain_group(&group_id(&g).map_err(|e| guild_core::ClientError::Invalid(e.to_string()))?).await }));
+                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.leave_plain_group(&group_id(&g).map_err(|e| guild_core::ClientError::Invalid(e.to_string().into()))?).await }));
                 })
             }))
             .when(blocked, |d| d.child(div().text_xs().text_color(t::faint()).words(v.leave_first.clone())));
@@ -684,7 +685,7 @@ impl Render for AddPeople {
                     .child(if done {
                         div().text_xs().text_color(t::green()).words("Added").into_any_element()
                     } else {
-                        Button::new(("group-add", i)).small().primary().label("Add").accessibility_label(says::of("Add", &c.label)).on_click(move |_, _, cx| me2.update(cx, |f, cx| f.add(who.clone(), cx))).into_any_element()
+                        Button::new(("group-add", i)).small().primary().label("Add").accessibility_label(does(Does::Add, &c.label)).on_click(move |_, _, cx| me2.update(cx, |f, cx| f.add(who.clone(), cx))).into_any_element()
                     }),
             );
         }

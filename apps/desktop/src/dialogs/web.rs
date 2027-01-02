@@ -78,6 +78,7 @@ pub fn download(path: &Path) {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let blob = Blob::new_with_u8_array_sequence(&js_sys::Array::of1(&js_sys::Uint8Array::from(&bytes[..])))?;
         let url = Url::create_object_url_with_blob(&blob)?;
+        // Not translated: for the log.
         let link: HtmlAnchorElement = element("a").ok_or("no page")?;
         link.set_href(&url);
         link.set_download(&path.file_name().unwrap_or_default().to_string_lossy());

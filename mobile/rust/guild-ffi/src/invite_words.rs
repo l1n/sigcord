@@ -10,6 +10,7 @@
 //! invite_spent_advice {can_set}      → "Pick new limits to turn the link back on."
 //! ```
 
+use crate::refusal::bad_request;
 use guild_core::invite_words as w;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -58,7 +59,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
             if !METHODS.contains(&head.get("method")?.as_str()?) {
                 return None;
             }
-            json!({"err": format!("bad request: {e}")})
+            json!({"err": bad_request(e).to_string()})
         }
     };
     Some(out.to_string())

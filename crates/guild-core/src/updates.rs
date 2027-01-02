@@ -24,6 +24,9 @@
 //! means: each platform's line is read exactly as that platform's own
 //! parser read it before it moved here (the Mac's in Rust, Android's and
 //! iOS's in Dart), and `tests/vectors/update_post.json` pins them.
+//!
+//! Not translated: the update group's lines, which every app there is reads, what's
+//! wrong with our own setup, and names of files.
 
 pub mod desktop;
 mod watcher;

@@ -18,8 +18,8 @@ impl GuildApp {
     pub(super) fn open_forward(&mut self, r: MessageRef, window: &mut Window, cx: &mut Context<Self>) -> Entity<ForwardForm> {
         self.copy_menu = None;
         let (app, client, rt) = (cx.entity().downgrade(), self.client.clone(), self.rt.clone());
-        let search = forms::input(window, cx, WORDS.search, "");
-        let note = forms::input(window, cx, WORDS.note, "");
+        let search = forms::input(window, cx, WORDS.search.text(), "");
+        let note = forms::input(window, cx, WORDS.note.text(), "");
         let form = cx.new(|cx| ForwardForm {
             app,
             targets: client.share_targets(),
@@ -43,7 +43,7 @@ impl GuildApp {
         });
         self.forwarding = Some(form.downgrade());
         let f = form.clone();
-        window.open_dialog(cx, move |d, _, _| d.title(WORDS.title).w(px(460.)).child(f.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(WORDS.title.text()).w(px(460.)).child(f.clone()));
         search.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
         form
@@ -63,7 +63,7 @@ impl GuildApp {
 
     /// In a message's right-click menu.
     pub(super) fn forward_row(&mut self, r: MessageRef, cx: &mut Context<Self>) -> AnyElement {
-        moderation::menu_item("message-forward", WORDS.action, false)
+        moderation::menu_item("message-forward", WORDS.action.text(), false)
             .debug_selector(|| "message-forward".into())
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.open_forward(r.clone(), w, cx);
@@ -83,7 +83,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("forward", px(18.)).text_color(t::muted()))
-            .says_tip(WORDS.action)
+            .says_tip(WORDS.action.text())
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.open_forward(r.clone(), w, cx);
             }))
@@ -207,7 +207,7 @@ impl Render for ForwardForm {
             .flex()
             .flex_col()
             .gap_3()
-            .child(people_picker::picker("forward-list", &self.search, rows, shown.is_empty().then_some(NOBODY)))
+            .child(people_picker::picker("forward-list", &self.search, rows, shown.is_empty().then(|| NOBODY.text())))
             .child(div().debug_selector(|| "forward-note".into()).child(Input::new(&self.note)))
             .children(self.said.clone().map(|(text, bad)| div().text_sm().text_color(if bad { t::danger() } else { t::muted() }).words(text)))
             .child(
@@ -221,7 +221,7 @@ impl Render for ForwardForm {
                         div().debug_selector(|| "forward-send".into()).child(
                             Button::new("forward-send")
                                 .primary()
-                                .label(WORDS.send)
+                                .label(WORDS.send.text())
                                 .disabled(self.busy || self.picked.is_empty())
                                 .on_click(cx.listener(|f, _, w, cx| f.send(w, cx))),
                         ),

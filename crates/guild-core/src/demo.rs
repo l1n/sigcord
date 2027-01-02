@@ -147,7 +147,8 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     // author with a picture of their own (see DESIGN.md, Bridges).
     let (ada_id, you_id) = (ada.me(), you.me());
     you.edit(&sid, move |m| {
-        m.bridges.push(Bridge { id: ChannelId::random().0, name: "Discord".into(), host: ada_id, created_by: you_id });
+        let channels = Some([general_id].into());
+        m.bridges.push(Bridge { id: ChannelId::random().0, name: "Discord".into(), host: ada_id, created_by: you_id, channels });
         Ok(())
     })
     .await?;

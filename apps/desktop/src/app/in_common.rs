@@ -10,6 +10,7 @@ use super::*;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::WindowExt as _;
 use guild_core::engine::in_common::InCommon;
+use guild_core::lang;
 use std::rc::Rc;
 
 /// What a click on an entry opens: (server, its chat). A plain group has
@@ -210,7 +211,7 @@ fn intro(ic: &InCommon, request: bool, open: Open, all: All) -> Div {
     let caution = ic.caution(request);
     let line = match (&ic.member_of, caution) {
         (Some(m), _) => m.clone(),
-        (None, Some(c)) => format!("{}. {c}", ic.summary),
+        (None, Some(c)) => lang::sentences([lang::ended(&ic.summary), c.to_string()]),
         (None, None) => ic.summary.clone(),
     };
     let mut chips = div().flex().flex_wrap().gap_1();

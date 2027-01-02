@@ -11,6 +11,8 @@ use crate::manifest::Manifest;
 use crate::media::{kind, Kind};
 use crate::place::chat_name;
 use crate::rich::{BodyRange, RangeKind};
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// A chat to share or forward to.
@@ -39,26 +41,26 @@ pub struct ShareTarget {
 pub const MAX_CHATS: usize = 5;
 
 /// In a message's menu.
-pub const ACTION: &str = "Forward";
+pub const ACTION: Word = word!("Forward", in "an action on a message: sends it to other chats too");
 /// The picker's words.
-pub const TITLE: &str = "Forward to";
-pub const SEARCH: &str = "Search chats";
-pub const NOTE: &str = "Add a message (optional)";
-pub const SEND: &str = "Send";
-pub const NOBODY: &str = "No chats by that name. Only ones you can post in are listed.";
+pub const TITLE: Word = word!("Forward to", in "a heading: the chats to forward a message to");
+pub const SEARCH: Word = word!("Search chats", in "an empty box to search in");
+pub const NOTE: Word = word!("Add a message (optional)", in "an empty box: what you type goes with the message you forward");
+pub const SEND: Word = word!("Send", in "a button: forwards a message");
+pub const NOBODY: Word = word!("No chats by that name. Only ones you can post in are listed.", in "the chats a message can be forwarded to");
 /// Why nothing went.
-pub const CANT: &str = "That message can't be forwarded.";
-pub const NO_CHAT: &str = "You can't post in one of those chats any more.";
+pub const CANT: Word = word!("That message can't be forwarded.");
+pub const NO_CHAT: Word = word!("You can't post in one of those chats any more.");
 
 /// The picker's words that take nothing, for the phone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub action: &'static str,
-    pub title: &'static str,
-    pub search: &'static str,
-    pub note: &'static str,
-    pub send: &'static str,
-    pub nobody: &'static str,
+    pub action: Word,
+    pub title: Word,
+    pub search: Word,
+    pub note: Word,
+    pub send: Word,
+    pub nobody: Word,
     pub max: usize,
 }
 
@@ -67,10 +69,9 @@ pub const WORDS: Words = Words { action: ACTION, title: TITLE, search: SEARCH, n
 /// Under the picker's list: how many are picked, and the most there can be.
 pub fn picked_line(picked: usize) -> String {
     match picked {
-        0 => format!("Pick up to {MAX_CHATS} chats"),
-        n if n >= MAX_CHATS => format!("{MAX_CHATS} chats, the most at once"),
-        1 => "1 chat".into(),
-        n => format!("{n} chats"),
+        0 => tr_n!(most = MAX_CHATS, "Pick up to {most} chats"),
+        n if n >= MAX_CHATS => tr_n!(most = MAX_CHATS, "{most} chats, the most at once"),
+        n => tr_n!(n, "1 chat", "{n} chats"),
     }
 }
 
@@ -105,37 +106,40 @@ mod as_base64 {
     }
 }
 
-/// "photo", "voice message": a file in a line about it.
-fn noun(a: &Attachment) -> &'static str {
-    match kind(a) {
-        Kind::Voice => "voice message",
-        Kind::Gif => "GIF",
-        Kind::Video => "video",
-        Kind::Picture => "photo",
-        Kind::File => "file",
-    }
-}
-
 /// While its files are fetched: `done` of `files` are here.
 pub fn getting(files: &[Attachment], done: usize) -> String {
     match files {
-        [one] => format!("Getting the {}…", noun(one)),
-        _ => format!("Getting its files: {} of {}…", (done + 1).min(files.len()), files.len()),
+        [one] => match kind(one) {
+            Kind::Voice => tr!("Getting the voice message…"),
+            Kind::Gif => tr!("Getting the GIF…"),
+            Kind::Video => tr!("Getting the video…"),
+            Kind::Picture => tr!("Getting the photo…"),
+            Kind::File => tr!("Getting the file…"),
+        }
+        .into(),
+        _ => tr!("Getting its files: {at} of {all}…", at = (done + 1).min(files.len()), all = files.len()),
     }
 }
 
 /// A file that's gone: Signal keeps them a while, and this one was never
 /// fetched here.
 pub fn gone(a: &Attachment) -> String {
-    format!("That {} isn't on Signal's servers any more, and it isn't on this device, so it can't be forwarded.", noun(a))
+    match kind(a) {
+        Kind::Voice => tr!("That voice message isn't on Signal's servers any more, and it isn't on this device, so it can't be forwarded."),
+        Kind::Gif => tr!("That GIF isn't on Signal's servers any more, and it isn't on this device, so it can't be forwarded."),
+        Kind::Video => tr!("That video isn't on Signal's servers any more, and it isn't on this device, so it can't be forwarded."),
+        Kind::Picture => tr!("That photo isn't on Signal's servers any more, and it isn't on this device, so it can't be forwarded."),
+        Kind::File => tr!("That file isn't on Signal's servers any more, and it isn't on this device, so it can't be forwarded."),
+    }
+    .into()
 }
 
 /// "Forwarded to Ada and #general", or to how many.
 pub fn sent(chats: &[ShareTarget]) -> String {
     let names: Vec<String> = chats.iter().map(|c| chat_name(&c.kind, &c.name)).collect();
     match names.len() {
-        0..=2 => format!("Forwarded to {}", crate::lang::list(&names)),
-        n => format!("Forwarded to {n} chats"),
+        0..=2 => tr!("Forwarded to {chats}", chats = crate::lang::list(&names)),
+        n => tr_n!(n, "Forwarded to 1 chat", "Forwarded to {n} chats"),
     }
 }
 

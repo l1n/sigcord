@@ -70,7 +70,7 @@ fn new_in(was: &Seen, now: &Seen, messages: &[MessageView]) -> Vec<String> {
     for m in messages.iter().filter(|m| now.failed.contains(&m.sent_at) && !was.failed.contains(&m.sent_at)) {
         if let Some(s) = &m.sending {
             let why = s.error.clone().map(|e| guild_core::lang::sentence(&e)).unwrap_or_default();
-            out.push(says::of(&s.label(), &why));
+            out.push(spoken::line([s.label(), why]));
         }
     }
     out
@@ -99,7 +99,7 @@ impl GuildApp {
             // A call can't wait for the end of a sentence.
             new.extend(ringing.filter(|_| was.ringing != now.ringing).map(|w| (w, true)));
             new.extend(self.notice.iter().filter(|_| was.notice != now.notice).map(|(text, _)| (text.clone(), false)));
-            new.extend(self.toasts.last().filter(|_| now.toast > was.toast).map(|(t, _)| (says::of(&t.title, &t.body), false)));
+            new.extend(self.toasts.last().filter(|_| now.toast > was.toast).map(|(t, _)| (spoken::line([t.title.to_string(), t.body.to_string()]), false)));
             if self.window_active {
                 new.extend(new_in(&was.chat, &now.chat, &self.messages).into_iter().map(|w| (w, false)));
                 if let Some(t) = &self.thread {
@@ -131,7 +131,7 @@ impl GuildApp {
             }
         };
         let words = ring_words(&ring);
-        Some(says::of(&words.title, &words.body))
+        Some(spoken::line([words.title.to_string(), words.body.to_string()]))
     }
 
     /// Have it said, at once if `now`.

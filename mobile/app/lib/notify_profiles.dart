@@ -14,6 +14,7 @@ import 'core_icons.dart' show chatIcon;
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
 import 'people_picker.dart';
+import 'pure.dart';
 import 'row_sheet.dart';
 import 'screen_reader.dart' show Ticked;
 import 'store.dart';
@@ -158,7 +159,7 @@ class _Badge extends StatelessWidget {
 
 /// When it's on, and whose it is if Signal's.
 Widget _line(Json row) =>
-    Text([if (row['from'] != null) row['from'], row['line']].join(' · '), style: TextStyle(fontSize: 13, color: row['on'] == true ? Palette.green : Palette.muted));
+    Text(Pure.facts([row['from'] as String?, row['line'] as String?]), style: TextStyle(fontSize: 13, color: row['on'] == true ? Palette.green : Palette.muted));
 
 Widget _name(GuildStore store, Json row) => EmojiText(row['name'] as String, store: store, maxLines: 1, overflow: TextOverflow.ellipsis);
 
@@ -212,7 +213,7 @@ class NotifyProfilesTile extends StatelessWidget {
                   key: const ValueKey('notify-profiles'),
                   leading: const Icon(Icons.bedtime_outlined),
                   title: Text(list['title'] as String),
-                  subtitle: on == null ? null : Text('${on['name']} · ${on['line']}'),
+                  subtitle: on == null ? null : Text(Pure.facts([on['name'] as String?, on['line'] as String?])),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: onTap,
                 );
@@ -498,7 +499,7 @@ class NotifyProfilePage extends StatelessWidget {
         title: Text(q['title'] as String),
         content: Text(q['body'] as String),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(Pure.button('cancel'))),
           FilledButton(
             key: const ValueKey('profile-delete-ok'),
             style: FilledButton.styleFrom(backgroundColor: Palette.dangerFill),

@@ -302,6 +302,14 @@ fn finer_squares_places_and_months() {
     assert_eq!(r.stats[1..].iter().map(|s| format!("{} {}", s.value, s.label)).collect::<Vec<_>>(), ["1 day on the map", "1 new country"]);
     assert_eq!(r.names.as_deref(), Some("New: 🇺🇸 United States of America, San Francisco"));
     assert!(!r.shape.is_empty() && r.quilt.len() == 64);
+    // In another language the number still stands alone, big, over what it
+    // counts, and the picture's pattern is the same.
+    let theirs = crate::lang::with(crate::lang::MADE_UP, || m.recap(v.months[0].id)).unwrap();
+    for (ours, theirs) in r.stats[1..].iter().zip(&theirs.stats[1..]) {
+        assert!(theirs.value == ours.value && theirs.label != ours.label && !theirs.label.contains(&ours.value), "{theirs:?}");
+        assert!(!theirs.label.contains('\u{2068}'), "{theirs:?}");
+    }
+    assert_eq!(theirs.quilt, r.quilt);
     assert!(m.recap(202001).is_none());
     // Drawn: fine squares near, grouped far out, whole ones where rough.
     let at = |lat, lon, z| {
@@ -360,10 +368,10 @@ fn a_widget_says_cycling_and_no_more() {
     m.receive(&bea, 1, Payload::Ghost, T0, true);
     let mut v = m.view(T0, &|_| "Bea".to_string());
     let f = &mut v.friends[0];
-    f.status = Some(shape::StatusView { icon: "cycling", line: "Cycling, or something like it".into(), short: Some("Cycling".into()), since: None, lasting: None, aside: None, place: None });
+    f.status = Some(shape::StatusView { icon: "cycling", line: "Cycling, or something like it".into(), short: Some("Cycling".into()), full: Default::default(), since: None, just: false, aside: None, place: None });
     let w = m.widget(&v, T0);
     assert_eq!((w.friends[0].line.as_str(), w.friends[0].short.as_str()), ("Cycling", "Cycling"));
-    v.friends[0].status = Some(shape::StatusView { icon: "place", line: "At Dolores Park, with Theo".into(), short: Some("At Dolores Park".into()), since: None, lasting: None, aside: None, place: None });
+    v.friends[0].status = Some(shape::StatusView { icon: "place", line: "At Dolores Park, with Theo".into(), short: Some("At Dolores Park".into()), full: Default::default(), since: None, just: false, aside: None, place: None });
     let w = m.widget(&v, T0);
     assert_eq!((w.friends[0].line.as_str(), w.friends[0].short.as_str()), ("At Dolores Park, with Theo", "At Dolores Park"));
 }
@@ -423,7 +431,7 @@ fn a_widget_says_whats_up_and_how_old() {
     // Its line is the map's own status, without how long: that goes stale.
     let mut v = m.view(T0 + 20 * MIN, &name);
     let s = v.friends[0].status.clone().unwrap();
-    assert!(s.lasting.is_some(), "{s:?}");
+    assert!(s.full.plain().starts_with(&format!("{} ", s.line)), "{s:?}");
     assert_eq!(m.widget(&v, T0 + 20 * MIN).friends[0].line, s.line);
     // Out of reach, it's where they were last.
     v.friends[0].status = Some(shape::StatusView { icon: "offline", line: "Out of reach".into(), aside: Some("Last seen at home".into()), ..s });

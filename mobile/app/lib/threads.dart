@@ -21,6 +21,7 @@ import 'emoji.dart';
 import 'forum.dart';
 import 'jump.dart';
 import 'mention_field.dart';
+import 'name_tag.dart' show afterName;
 import 'messages.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
@@ -913,8 +914,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
               child: Row(children: [
                 Text('Replying to ', style: TextStyle(color: Palette.muted)),
                 Expanded(
-                    child: EmojiText(replyName(replyTo!),
-                        store: store, style: const TextStyle(fontWeight: FontWeight.w700))),
+                    child: Row(children: [
+                  Flexible(child: EmojiText(replyName(replyTo!), store: store, style: const TextStyle(fontWeight: FontWeight.w700))),
+                  ...afterName(replyTo!['tag'], app: false),
+                ])),
                 IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
               ]),
             ),

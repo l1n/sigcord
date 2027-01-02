@@ -56,11 +56,15 @@ class SpecialPart extends StatelessWidget {
         return Padding(
           key: const ValueKey('story-reply'),
           padding: const EdgeInsets.only(bottom: 2),
-          child: Row(children: [
-            Icon(_icon(kind), size: 14, color: Palette.muted),
-            const SizedBox(width: 6),
-            Flexible(child: EmojiText(text, store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: Palette.muted))),
-            if (quote != null) ...[const SizedBox(width: 6), Flexible(child: quote)],
+          // The story goes under the words where a longer language's leave it
+          // no room beside them.
+          child: Wrap(spacing: 6, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(_icon(kind), size: 14, color: Palette.muted),
+              const SizedBox(width: 6),
+              Flexible(child: EmojiText(text, store: store, ours: true, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: Palette.muted))),
+            ]),
+            if (quote != null) quote,
           ]),
         );
       case 'story_reaction':

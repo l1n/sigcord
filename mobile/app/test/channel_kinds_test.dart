@@ -88,6 +88,46 @@ void main() {
     expect((sent['kind'], sent['forum'], sent['media']), ('text', true, true));
   });
 
+  // Core's pick for the kind, until one is picked or the one whose "+" was
+  // pressed: that stays, as Discord's does.
+  testWidgets('a new channel\'s category goes with its kind until one is picked', (tester) async {
+    Future<void> kind(String label) async {
+      await tester.tap(find.widgetWithText(ChoiceChip, label));
+      await tester.pumpAndSettle();
+    }
+
+    String? shown() => tester.state<FormFieldState<String?>>(find.byType(DropdownButtonFormField<String?>)).value;
+    for (final plus in [null, 't']) {
+      final guild = _Guild();
+      final store = _Store(guild)
+        ..tree = {
+          'categories': const [
+            {'id': 't', 'name': 'Chats', 'channels': [{'id': 'a', 'kind': 'text'}]},
+            {'id': 'v', 'name': 'Lounges', 'channels': [{'id': 'b', 'kind': 'voice'}]},
+            {'id': 'o', 'name': 'Others', 'channels': []},
+          ]
+        };
+      await tester.pumpWidget(_opener((ctx) => showChannelEditor(ctx, store, category: plus)));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(shown(), 't');
+      await kind('Voice');
+      expect(shown(), plus ?? 'v');
+      await kind('Text');
+      expect(shown(), 't');
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Others').last);
+      await tester.pumpAndSettle();
+      await kind('Stage');
+      expect(shown(), 'o', reason: 'picked: it stays');
+      await tester.enterText(find.widgetWithText(TextField, 'Channel name'), 'lounge');
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      expect((guild.sent('create_channel')['category'], guild.sent('create_channel')['kind']), ('o', 'stage'));
+    }
+  });
+
   testWidgets('Directory only for a text or announcement chat', (tester) async {
     for (final (kind, shows) in [('text', true), ('voice', false)]) {
       final guild = _Guild();

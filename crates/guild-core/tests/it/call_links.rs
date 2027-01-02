@@ -54,7 +54,7 @@ async fn made_changed_and_deleted() {
     assert!(one(&c).is_none() && c.link_passkey(&a.room).unwrap().is_none());
     assert!(calls.read_call_link(&a.link).await.is_err());
     // Its button pressed again.
-    assert_eq!(c.change_call_link(&calls, &a.room, &LinkChange::Delete).await.unwrap_err(), NOT_NOW);
+    assert_eq!(c.change_call_link(&calls, &a.room, &LinkChange::Delete).await.unwrap_err(), NOT_NOW.text());
     c.shutdown();
 }
 
@@ -179,10 +179,10 @@ async fn a_lost_passkey_and_a_link_of_an_earlier_build() {
     assert_eq!(states[..3], [("Board meeting", LinkState::Live), ("Open house", LinkState::Live), ("Summer party", LinkState::Expired)]);
     let lost = l.iter().find(|l| l.title == "Reading group").unwrap();
     assert!(!lost.can_change && !lost.can_delete && lost.can_join && lost.warning.is_some());
-    assert_eq!(c.change_call_link(&calls, &lost.room, &LinkChange::Delete).await.unwrap_err(), NOT_NOW);
+    assert_eq!(c.change_call_link(&calls, &lost.room, &LinkChange::Delete).await.unwrap_err(), NOT_NOW.text());
     c.link_remove(&lost.room).unwrap();
     // One we can still delete isn't just taken out of the list.
-    assert_eq!(c.link_remove(&l[0].room).unwrap_err(), NOT_NOW);
+    assert_eq!(c.link_remove(&l[0].room).unwrap_err(), NOT_NOW.text());
     // The rest are found as they are.
     c.read_call_links(&calls).await;
     assert_eq!(c.call_links().unwrap().iter().find(|l| l.title == "Old planning call").unwrap().state, LinkState::Gone);

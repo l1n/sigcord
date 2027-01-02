@@ -8,6 +8,7 @@
 //! that link core without this feature (guild-admind) don't carry it.
 
 use super::{MakerError, Mask};
+use crate::{lang, tr};
 use image::RgbaImage;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -39,7 +40,7 @@ pub struct Cutter {
 impl Cutter {
     /// Load and optimise the model (a second or so; off the UI thread).
     pub fn load(path: &Path) -> Result<Cutter, MakerError> {
-        let bad = |e: TractError| MakerError::Cutout(format!("The background remover couldn't start: {e}"));
+        let bad = |e: TractError| MakerError::Cutout(lang::because(tr!("The background remover couldn't start"), &e.to_string()));
         let mut model = tract_onnx::onnx().model_for_path(path).map_err(bad)?;
         // The model says its side in its input's shape: 320 or 1024.
         let side = model
@@ -83,7 +84,7 @@ impl Cutter {
         }
         let input = Tensor::from_shape(&[1, 3, s, s], &data).map_err(|e| MakerError::Cutout(e.to_string()))?;
         let t = std::time::Instant::now();
-        let out = tract_linalg::multithread::multithread_tract_scope(self.threads.clone(), || self.plan.run(tvec!(input.into()))).map_err(|e| MakerError::Cutout(format!("The background remover failed: {e}")))?;
+        let out = tract_linalg::multithread::multithread_tract_scope(self.threads.clone(), || self.plan.run(tvec!(input.into()))).map_err(|e| MakerError::Cutout(lang::because(tr!("The background remover failed"), &e.to_string())))?;
         tracing::info!(ms = t.elapsed().as_millis() as u64, "cut-out model run");
         let pred: Vec<f32> = out[0].to_plain_array_view::<f32>().map_err(|e| MakerError::Cutout(e.to_string()))?.iter().copied().take(s * s).collect();
         // Stretched to 0..1, as the model's authors do, then made firmer:

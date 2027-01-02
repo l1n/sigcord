@@ -9,6 +9,7 @@
 //! The words are the computer's, Discord's; the lengths Signal's, whose
 //! polls these are.
 
+use crate::{tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 /// Signal's longest question and answer (Signal-Android's
@@ -31,19 +32,16 @@ pub struct PollWords {
 
 pub fn words(allow_multiple: bool, ended: bool, voters: u32) -> PollWords {
     let hint = if ended {
-        "Voting has ended"
+        tr!("Voting has ended")
     } else if allow_multiple {
-        "Select one or more answers"
+        tr!("Select one or more answers")
     } else {
-        "Select one answer"
+        tr!("Select one answer")
     };
     PollWords {
         hint: hint.into(),
-        tally: match voters {
-            1 => "1 vote".into(),
-            n => format!("{n} votes"),
-        },
-        closed: ended.then(|| "Poll closed".into()),
+        tally: tr_n!(n = voters, "1 vote", "{n} votes"),
+        closed: ended.then(|| tr!("Poll closed", in "beside how many votes a poll has: nobody can vote any more").into()),
     }
 }
 
@@ -71,9 +69,9 @@ pub fn next_vote(mine: &[bool], allow_multiple: bool, i: usize) -> Vec<u32> {
 /// An option's tooltip: who voted for it, or "No votes yet".
 pub fn option_tip(voters: &[String]) -> String {
     if voters.is_empty() {
-        "No votes yet".into()
+        tr!("No votes yet").into()
     } else {
-        voters.join(", ")
+        crate::lang::commas(voters)
     }
 }
 
@@ -102,16 +100,16 @@ pub fn form(answers: usize, kind: &str, name: &str) -> PollForm {
     let max = crate::limits::POLL_MAX_OPTIONS;
     PollForm {
         title: match name.trim() {
-            "" => "Create a Poll".into(),
-            n => format!("Create a Poll in {}", crate::place::chat_name(kind, n)),
+            "" => tr!("Create a Poll", in "a heading").into(),
+            n => tr!("Create a Poll in {chat}", chat = crate::place::chat_name(kind, n)),
         },
-        note: "A Signal poll: everyone here can vote, in any Signal app.".into(),
-        question_hint: "What question do you want to ask?".into(),
-        answer_hint: "Type your answer".into(),
-        add: (answers < max).then(|| "Add another answer".into()),
-        count: format!("{answers} of {max} answers"),
-        multiple: "Allow multiple answers".into(),
-        send: "Post".into(),
+        note: tr!("A Signal poll: everyone here can vote, in any Signal app.").into(),
+        question_hint: tr!("What question do you want to ask?").into(),
+        answer_hint: tr!("Type your answer", in "in an empty box of a new poll: one of the answers to choose from").into(),
+        add: (answers < max).then(|| tr!("Add another answer").into()),
+        count: tr_n!(max, "{used} of {max} answers", in "how many boxes for answers a new poll has, and how many it may have", used = answers),
+        multiple: tr!("Allow multiple answers").into(),
+        send: tr!("Post", in "a button: sends the new poll to the chat").into(),
         question_max: QUESTION_MAX,
         option_max: OPTION_MAX,
         min_options: crate::limits::POLL_MIN_OPTIONS,

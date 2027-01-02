@@ -37,7 +37,7 @@ impl Client {
     /// it, so the phone keeps its own list, and a change there wins again.
     pub fn set_quick_reactions(&self, emoji: Vec<String>) -> CResult<()> {
         let signal = self.signal_reactions();
-        self.with_emoji_use(|u| u.choose_quick(&emoji, &signal)).map_err(ClientError::Invalid)?;
+        self.with_emoji_use(|u| u.choose_quick(&emoji, &signal)).map_err(|e| ClientError::Invalid(e.into()))?;
         self.save_emoji_use()
     }
 

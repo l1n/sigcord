@@ -60,7 +60,7 @@ pub fn settings_row(app: Entity<GuildApp>) -> Div {
         .items_center()
         .gap_4()
         .child(div().flex_1().min_w(px(0.)).child(div().text_color(t::text_strong()).words(w.title.text())).child(div().text_sm().text_color(t::muted()).words(w.note.text())))
-        .child(div().flex_none().debug_selector(|| "chat-style-open".into()).child(Button::new("chat-style-open").small().label(CHANGE.text()).accessibility_label(says::of(CHANGE.text(), w.title.text())).on_click(move |_, w, cx| {
+        .child(div().flex_none().debug_selector(|| "chat-style-open".into()).child(Button::new("chat-style-open").small().label(CHANGE.text()).accessibility_label(guild_core::chat_style::page::OPEN_SAYS.text()).on_click(move |_, w, cx| {
             app.update(cx, |a, cx| {
                 open(cx.entity(), a, Place::All, w, cx);
             })
@@ -110,7 +110,7 @@ fn mini(d: Div, bar: Rgba, card: Option<Rgba>, ink: Rgba) -> Div {
 
 /// A swatch with its name under it.
 fn named(name: impl Into<SharedString>, on: bool, swatch: Div) -> Div {
-    div().w(NAMED).flex().flex_col().items_center().gap_1().child(swatch).child(div().w_full().text_center().text_size(px(11.)).truncate().text_color(if on { t::text_strong() } else { t::muted() }).child(name.into()))
+    div().w(NAMED).flex().flex_col().items_center().gap_1().child(swatch).child(div().w_full().text_center().text_size(px(11.)).line_clamp(2).text_ellipsis().text_color(if on { t::text_strong() } else { t::muted() }).child(name.into()))
 }
 
 /// Chosen: a ring, and a tick (not by colour alone). The tick is beside
@@ -401,13 +401,13 @@ impl ChatStylePage {
             _ => false,
         });
         let row = about.and_then(|s| match &s.pick {
-            Color::Custom { id } => Some((s.name.clone(), id.clone())),
+            Color::Custom { id } => Some((s.name.clone(), s.menu_says.clone().unwrap_or_default(), id.clone())),
             _ => None,
         });
         let [edit, duplicate, delete] = page.custom_menu;
         div()
             .child(div().flex().flex_wrap().gap_y_2().children(swatches).children(add))
-            .when_some(row, |d, (name, id)| {
+            .when_some(row, |d, (name, [edits, duplicates, deletes], id)| {
                 let (a, b, c) = (id.clone(), id.clone(), id);
                 let room = page.add.is_some();
                 d.child(
@@ -417,12 +417,12 @@ impl ChatStylePage {
                         .items_center()
                         .gap_2()
                         .child(div().text_sm().text_color(t::text()).words(name.clone()))
-                        .child(div().debug_selector(|| "color-edit".into()).child(Button::new("color-edit").small().label(edit).accessibility_label(says::of(edit, &name)).on_click(cx.listener(move |this, _, _, cx| this.edit(Some(&a), cx)))))
-                        .child(div().debug_selector(|| "color-duplicate".into()).child(Button::new("color-duplicate").small().label(duplicate).accessibility_label(says::of(duplicate, &name)).disabled(!room).on_click(cx.listener(move |this, _, _, cx| {
+                        .child(div().debug_selector(|| "color-edit".into()).child(Button::new("color-edit").small().label(edit).accessibility_label(edits).on_click(cx.listener(move |this, _, _, cx| this.edit(Some(&a), cx)))))
+                        .child(div().debug_selector(|| "color-duplicate".into()).child(Button::new("color-duplicate").small().label(duplicate).accessibility_label(duplicates).disabled(!room).on_click(cx.listener(move |this, _, _, cx| {
                             this.client.duplicate_color(&b);
                             cx.notify();
                         }))))
-                        .child(div().debug_selector(|| "color-delete".into()).child(Button::new("color-delete").small().danger().label(delete).accessibility_label(says::of(delete, &name)).on_click(cx.listener(move |this, _, w, cx| this.delete(c.clone(), w, cx))))),
+                        .child(div().debug_selector(|| "color-delete".into()).child(Button::new("color-delete").small().danger().label(delete).accessibility_label(deletes).on_click(cx.listener(move |this, _, w, cx| this.delete(c.clone(), w, cx))))),
                 )
             })
     }

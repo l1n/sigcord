@@ -328,7 +328,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
                   : MediaSquare(store: widget.store, a: image, group: widget.group, label: '')),
         ),
         title: Text(link['title'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.link)),
-        subtitle: Text([if (host.isNotEmpty) host, _line(i)].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
+        subtitle: Text(Pure.facts([host, _line(i)]), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
         trailing: more,
         onTap: () => openLink(widget.store, link['url'] as String),
         onLongPress: () => _more(i),
@@ -462,7 +462,7 @@ class _SquareState extends State<MediaSquare> {
     return Semantics(
       // Its own, not its row's: a photo alone in a row would name the row.
       container: true,
-      label: [if (widget.onTap != null) attachmentName(widget.a), widget.label].where((s) => s.isNotEmpty).join(', '),
+      label: Pure.said([if (widget.onTap != null) attachmentName(widget.a), widget.label]),
       image: true,
       button: widget.onTap != null,
       child: HeldMenu(open: widget.onLongPress, child: GestureDetector(

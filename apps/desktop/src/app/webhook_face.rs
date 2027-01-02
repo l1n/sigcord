@@ -2,7 +2,8 @@
 //! bridge, a CI bot's through a webhook): the picture their host sent for
 //! them (`MessageView::webhook_avatar`), fetched and cached like any
 //! attachment, else their initial; and their card, which Discord shows for
-//! an app's post instead of a member's profile. See DESIGN.md, Bridges.
+//! an app's post instead of a member's profile. What's after the name is
+//! name_tag.rs's. See DESIGN.md, Bridges.
 
 use super::*;
 
@@ -16,16 +17,17 @@ pub(super) struct WebhookWho {
     host_name: String,
     /// What it was bridged from ("Discord"); none for a webhook's post.
     bridged_from: Option<String>,
+    tag: Option<guild_core::name_tag::NameTag>,
 }
 
 /// Who posted `m`, if it came through a webhook or a bridge.
 pub(super) fn who(m: &MessageView) -> Option<WebhookWho> {
     let name = m.webhook.clone()?;
-    Some(WebhookWho { name, avatar: m.webhook_avatar.clone(), host: m.author.clone(), host_name: m.author_name.clone(), bridged_from: m.bridged_from.clone() })
+    Some(WebhookWho { name, avatar: m.webhook_avatar.clone(), host: m.author.clone(), host_name: m.author_name.clone(), bridged_from: m.bridged_from.clone(), tag: m.tag.clone() })
 }
 
 /// A row's name in search, the inbox or pins: a webhook or bridged
-/// author's, with the APP tag, as in the chat; else the author's, in their
+/// author's, with its tag, as in the chat; else the author's, in their
 /// role's colour.
 pub(super) fn row_name(m: &MessageView) -> Div {
     match &m.webhook {
@@ -35,7 +37,7 @@ pub(super) fn row_name(m: &MessageView) -> Div {
             .items_center()
             .gap_1p5()
             .child(div().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(w, px(16.))))
-            .child(crate::webhooks::app_tag()),
+            .children(name_tag::of(m.tag.as_ref())),
         None => div().font_weight(FontWeight::SEMIBOLD).text_color(t::role_color(m.author_color)).child(tw::line(&m.author_name, px(16.))),
     }
 }
@@ -76,7 +78,7 @@ impl GuildApp {
 
     pub(super) fn render_webhook_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let c = self.webhook_card.as_ref()?;
-        let WebhookWho { name, avatar, host, host_name, bridged_from } = c.who.clone();
+        let WebhookWho { name, avatar, host, host_name, bridged_from, tag } = c.who.clone();
         let at = c.at;
         // Core's words, the phone's too.
         let how = guild_core::webhook::origin_line(&host_name, bridged_from.as_deref());
@@ -86,7 +88,7 @@ impl GuildApp {
         let face = match avatar.clone() {
             Some(a) => {
                 let n = name.clone();
-                div().id("webhook-card-photo").rounded_full().cursor_pointer().child(face).says(guild_core::spoken::words().show_picture).on_click(cx.listener(move |this, _, window, cx| this.view_webhook_face(a.clone(), n.clone(), window, cx))).into_any_element()
+                div().id("webhook-card-photo").rounded_full().cursor_pointer().child(face).says(guild_core::spoken::words().show_picture.text()).on_click(cx.listener(move |this, _, window, cx| this.view_webhook_face(a.clone(), n.clone(), window, cx))).into_any_element()
             }
             None => face.into_any_element(),
         };
@@ -97,7 +99,7 @@ impl GuildApp {
             .items_center()
             .gap_1p5()
             .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&name, px(20.)))
-            .child(crate::webhooks::app_tag());
+            .children(name_tag::of(tag.as_ref()));
         let host_link = div()
             .id("webhook-card-host")
             .pt_1()
@@ -138,7 +140,7 @@ impl GuildApp {
                 this.webhook_card = None;
                 cx.notify();
             }))
-            .aria_label(guild_core::spoken::words().profile_of.replace("{}", &name))
+            .aria_label(guild_core::spoken::does(guild_core::spoken::Does::ProfileOf, &name))
             .child(div().h(px(64.)).bg(t::accent()).opacity(0.85))
             .child(body);
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())

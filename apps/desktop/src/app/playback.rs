@@ -171,7 +171,7 @@ pub(super) fn time_line(position: f64, duration: Option<f64>) -> String {
 /// Windows). AVFoundation's reasons aren't for people.
 fn cant_play(why: Option<&str>, elsewhere: bool) -> String {
     match why.filter(|_| !cfg!(target_os = "macos")) {
-        Some(why) if elsewhere => format!("{why} {}", guild_core::video_play::elsewhere(DesktopOs::current())),
+        Some(why) if elsewhere => guild_core::lang::sentences([why, guild_core::video_play::elsewhere(DesktopOs::current())]),
         Some(why) => why.into(),
         None => "Couldn't play this video".into(),
     }

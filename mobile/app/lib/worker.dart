@@ -11,6 +11,7 @@ import 'dart:isolate';
 class WorkerError implements Exception {
   WorkerError(this.why);
   final String why;
+  // Not translated: the library that has the words may be what's missing.
   @override
   String toString() => "sigcord couldn't start: $why";
 }
@@ -32,6 +33,7 @@ class Worker {
     final ended = ReceivePort();
     final port = Completer<SendPort>();
     // Its error ([what, where]) comes before its end (null).
+    // Not translated: the system's reason, or none.
     ended.listen((m) {
       if (!port.isCompleted) port.completeError(WorkerError(m is List && m.isNotEmpty ? '${m.first}' : '$name ended'));
     });

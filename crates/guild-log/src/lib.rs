@@ -46,7 +46,9 @@ pub const FILES: usize = 2;
 /// instead (as the desktop's terminal, main.rs log_filter).
 pub const FILTER: &str = "info,guild_=debug,libsignal_service::websocket=off";
 
-/// Said before the log is shared, and at the top of a shared log.
+/// At the top of a shared log. The apps say it before too, in their
+/// person's language (core's `debug_log_words::NOTE`).
+// Not translated: whoever reads the log reads English.
 pub const NOTE: &str = "The log has no messages, names or numbers, but shows what the app did. Share it only with people you trust.";
 
 pub struct Options {
@@ -302,6 +304,7 @@ pub fn clear() -> io::Result<()> {
 
 /// What a shared log starts with: the app, the device, the backend ("demo"
 /// or "Signal": never the account), and the note.
+// Not translated: in the log.
 pub fn header(backend: &str, now: SystemTime) -> String {
     let model = device::model();
     format!(
@@ -329,11 +332,13 @@ pub fn report(backend: &str, max_bytes: Option<u64>) -> String {
 }
 
 /// "sigcord-debug-2026-12-15.txt"
+// Not translated: a file's name, the same wherever it's opened.
 pub fn file_name(now: SystemTime) -> String {
     format!("sigcord-debug-{}.txt", device::utc_date(now))
 }
 
 /// The report as a .txt in `out_dir` (for the share sheet, or to attach).
+// Not translated: the apps' own mistake.
 pub fn export(out_dir: &Path, backend: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(out_dir)?;
     let now = SystemTime::now();

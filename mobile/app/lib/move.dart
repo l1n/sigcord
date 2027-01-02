@@ -21,7 +21,7 @@ import 'bring_over.dart';
 import 'main.dart' show StartScreen, appNavigator;
 import 'move_in.dart';
 import 'move_offer.dart';
-import 'move_restore.dart' show staysBehind;
+import 'pure.dart';
 import 'scheduled_alarms.dart';
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
@@ -133,7 +133,6 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
   static int open = 0;
 
   UpdateWatcher get u => widget.updates;
-  String get name => u.offer?.name ?? 'the new version';
 
   MoveOffer get beside => u.beside;
 
@@ -164,18 +163,16 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _stop() async {
+    final q = (Pure.moveWords['stop'] as Map).cast<String, dynamic>();
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         scrollable: true,
-        title: const Text('Stop this copy?'),
-        content: const Text(
-          'It stops for good: it won’t send or receive anything more, and only says where sigcord went. Do this once '
-          'the new app has your account and servers.',
-        ),
+        title: Text(q['title'] as String),
+        content: Text(q['body'] as String),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Stop this copy')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.button('cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(q['action'] as String)),
         ],
       ),
     );
@@ -188,14 +185,12 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
     if (installed && !beside.takes) {
       return MoveStep(
         n: 1,
-        title: 'Update the new app',
-        body: beside.fromPlay
-            ? 'It’s on this phone, but this version of it can’t take anything over yet. Update it in Google Play, then come back here.'
-            : 'It’s on this phone, but this version of it can’t take anything over yet. Open it and let it update, then come back here.',
+        title: Pure.moveOld('update'),
+        body: Pure.moveOld(beside.fromPlay ? 'update_in_play' : 'update_itself'),
         action: FilledButton.icon(
           onPressed: () => beside.fromPlay ? MoveNative().store() : u.native.openNew(),
           icon: const Icon(Icons.system_update_rounded, size: 18),
-          label: Text(beside.fromPlay ? 'Open Google Play' : 'Open the new sigcord'),
+          label: Text(Pure.moveOld(beside.fromPlay ? 'open_play' : 'open_new')),
         ),
       );
     }
@@ -203,18 +198,18 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
     final nothing = !installed && u.moveApk == null;
     return MoveStep(
       n: 1,
-      title: 'Install the new app',
-      body: nothing
-          ? 'It isn’t on this phone${beside.gone ? ' any more' : ''}. Install it where you got it, or wait for the update group to offer it, then come back here.'
+      title: Pure.moveOld('install'),
+      body: Pure.moveOld(nothing
+          ? (beside.gone ? 'not_here_any_more' : 'not_here')
           : installed
-              ? 'It’s on this phone, beside this copy.'
-              : 'Android asks you to confirm. Nothing here changes or goes.',
-      done: installed ? (beside.fromPlay ? 'Installed, from Google Play' : 'Installed') : null,
+              ? 'installed_beside'
+              : 'install_asks'),
+      done: installed ? Pure.moveOld(beside.fromPlay ? 'installed_from_play' : 'installed') : null,
       note: installed
           ? null
           : switch (u.newApp) {
-              'permission' => 'Allow “Install unknown apps” for sigcord, then come back here.',
-              'confirming' => 'Confirm on Android’s screen.',
+              'permission' => Pure.updateAllow,
+              'confirming' => Pure.moveOld('confirm_install'),
               _ => null,
             },
       error: installed ? null : u.moveError,
@@ -223,7 +218,7 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
           : FilledButton.icon(
               onPressed: u.newApp == 'confirming' ? null : u.installNewApp,
               icon: const Icon(Icons.install_mobile_rounded, size: 18),
-              label: const Text('Install'),
+              label: Text(Pure.moveOld('do_install')),
             ),
     );
   }
@@ -241,23 +236,21 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
               Semantics(
                 header: true,
                 liveRegion: true,
-                child: Text('The new sigcord is set up already', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w700, fontSize: 15.5)),
+                child: Text(Pure.moveOld('set_up_already'), style: TextStyle(color: Palette.header, fontWeight: FontWeight.w700, fontSize: 15.5)),
               ),
               const SizedBox(height: 4),
               Text(
-                'What’s here can only go into a sigcord that has just been linked, and that one is in use already. To bring '
-                'everything over, start it over: in its App info, tap Storage, then Clear storage. That deletes what the new '
-                'one has, nothing here. Then come back here and go on.',
+                Pure.moveOld('start_it_over'),
                 style: TextStyle(color: Palette.muted, height: 1.35),
               ),
               const SizedBox(height: 10),
               FilledButton.icon(
                 onPressed: () => MoveNative().info(other: true),
                 icon: const Icon(Icons.info_outline_rounded, size: 18),
-                label: const Text('App info of the new sigcord'),
+                label: Text(Pure.moveOld('its_app_info')),
               ),
               const SizedBox(height: 10),
-              Text('Happy with it as it is? Stop this copy instead, below, so only one runs.', style: TextStyle(color: Palette.muted, height: 1.35)),
+              Text(Pure.moveOld('or_keep_it'), style: TextStyle(color: Palette.muted, height: 1.35)),
             ]),
           ),
         ),
@@ -270,69 +263,56 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
           final muted = TextStyle(color: Palette.muted, height: 1.35);
           final out = widget.out;
           final why = beside.waiting && beside.anothers
-              ? 'The new sigcord is linked to another Signal account, so nothing from here can go to it. Start it over (its App info, '
-                  'Storage, Clear storage), and link it to this account.'
+              ? Pure.moveOld('another_account')
               : null;
           return Scaffold(
-            appBar: AppBar(title: const Text('sigcord has moved')),
+            appBar: AppBar(title: Text(Pure.moveOld('title'))),
             body: ListView(padding: const EdgeInsets.all(20), children: [
               Text(
-                installed
-                    ? 'The new sigcord is on this phone, beside this copy. It’s where updates come from now. Your servers, settings '
-                        'and history go over to it. Then this copy stops.'
-                    : 'sigcord $name is a new app, signed with sigcord’s own key instead of the old testing one, and it’s '
-                        'where updates come from now. It installs beside this copy, nothing uninstalled first, and your servers, '
-                        'settings and history go over to it. Then this copy stops.',
+                installed ? Pure.moveOld('intro_here') : Pure.moveIntro(u.offer?.name),
                 style: TextStyle(color: Palette.text, height: 1.35),
               ),
               if (beside.setUp) _setUpAlready(),
               _install(),
               MoveStep(
                 n: 2,
-                title: 'Link it',
-                body: 'Open the new one and link it to your Signal account as you did this one (Signal on your phone: Settings › '
-                    'Linked devices). Nothing changes here yet: this copy keeps working.',
-                done: beside.waiting ? 'Linked' : null,
+                title: Pure.moveOld('link'),
+                body: Pure.moveOld('how_to_link'),
+                done: beside.waiting ? Pure.moveOld('linked') : null,
                 action: beside.waiting
                     ? null
                     : FilledButton.icon(
                         onPressed: ready ? () => u.native.openNew() : null,
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: const Text('Open the new sigcord'),
+                        label: Text(Pure.moveOld('open_new')),
                       ),
               ),
               MoveStep(
                 n: 3,
-                title: 'Bring everything over',
-                body: 'Once it’s linked, the new one asks for your servers, settings and message history. You can start that here '
-                    'too. Messages that come meanwhile aren’t missed.\n\n$staysBehind',
+                title: Pure.moveOld('bring'),
+                body: '${Pure.moveOld('about_bringing')}\n\n${Pure.moveOld('stays_behind')}',
                 error: why,
                 action: out == null
                     ? null
                     : FilledButton.icon(
                         onPressed: ready && beside.waiting && why == null ? () => bringOver(context, out, beside) : null,
                         icon: const Icon(Icons.drive_file_move_rounded, size: 18),
-                        label: const Text('Bring everything over'),
+                        label: Text(Pure.moveOld('do_bring')),
                       ),
               ),
-              const MoveStep(
-                n: 4,
-                title: 'This copy stops',
-                body: 'By itself, once the new one has everything. Until then nothing is lost, whatever happens to the new one. '
-                    'Then you can uninstall this one.',
-              ),
+              MoveStep(n: 4, title: Pure.moveOld('stops'), body: Pure.moveOld('about_stopping')),
               if (AppLock.instance.on)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
-                  child: Text('App lock doesn’t come along: turn it on in the new sigcord’s settings too.', style: TextStyle(color: Palette.text, height: 1.35)),
+                  child: Text(Pure.moveOld('app_lock'), style: TextStyle(color: Palette.text, height: 1.35)),
                 ),
               const SizedBox(height: 18),
-              Text('Set the new app up another way?', style: muted),
+              Text(Pure.moveOld('another_way'), style: muted),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton(onPressed: _stop, child: const Text('Stop this copy now')),
+                child: TextButton(onPressed: _stop, child: Text(Pure.moveOld('stop_now'))),
               ),
-              Text('Not now? This copy keeps working, but gets no more updates.', style: muted),
+              Text(Pure.moveOld('not_now'), style: muted),
             ]),
           );
         },
@@ -404,19 +384,18 @@ class _MovedScreenState extends State<MovedScreen> with WidgetsBindingObserver {
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Icon(Icons.drive_file_move_rounded, size: 56, color: Palette.blurple),
                   const SizedBox(height: 18),
-                  Text('sigcord moved',
+                  Text(Pure.moveOld('moved'),
                       textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: Palette.header)),
                   const SizedBox(height: 10),
-                  Text(alone ? 'Your servers and history are still here.' : 'Open the new app, then uninstall this one.',
+                  Text(Pure.moveOld(alone ? 'still_here' : 'open_then_uninstall'),
                       textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Palette.text, height: 1.35)),
                   const SizedBox(height: 10),
                   Text(
-                    alone
-                        ? '${installed ? 'The new sigcord on this phone has no account' : 'The new sigcord isn’t on this phone any more'}, '
-                            'and this copy has stopped. Use it again, and move once more whenever you like. Don’t uninstall it before '
-                            'that: what it has goes with it.'
-                        : 'This copy has stopped: it doesn’t send or receive anything, so your account runs in the new sigcord '
-                            'only.',
+                    Pure.moveOld(!alone
+                        ? 'stopped'
+                        : installed
+                            ? 'new_has_no_account'
+                            : 'new_is_gone'),
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Palette.muted, height: 1.35),
                   ),
@@ -426,7 +405,7 @@ class _MovedScreenState extends State<MovedScreen> with WidgetsBindingObserver {
                       onPressed: _again,
                       style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
                       icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                      label: const Text('Use this copy again'),
+                      label: Text(Pure.moveOld('use_again')),
                     ),
                     const SizedBox(height: 10),
                   ] else ...[
@@ -434,7 +413,7 @@ class _MovedScreenState extends State<MovedScreen> with WidgetsBindingObserver {
                       onPressed: () => native.openNew(),
                       style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: const Text('Open the new sigcord'),
+                      label: Text(Pure.moveOld('open_new')),
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -445,15 +424,14 @@ class _MovedScreenState extends State<MovedScreen> with WidgetsBindingObserver {
                         side: BorderSide(color: Palette.divider),
                         padding: const EdgeInsets.symmetric(vertical: 14)),
                     icon: const Icon(Icons.info_outline_rounded, size: 18),
-                    label: const Text('Open App info'),
+                    label: Text(Pure.moveOld('app_info')),
                   ),
                   const SizedBox(height: 6),
-                  if (!alone) Text('Uninstall it there.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+                  if (!alone) Text(Pure.moveOld('uninstall_there'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
                   if (!alone) ...[
                     const SizedBox(height: 20),
                     Text(
-                      'Signal on your phone still lists this copy under Settings › Linked devices: remove the older of the '
-                      'two sigcords there.',
+                      Pure.moveOld('signal_lists_it'),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12.5, color: Palette.muted, height: 1.35),
                     ),

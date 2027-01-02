@@ -50,7 +50,7 @@ impl GuildApp {
 
     /// The message menu's first row, where its `can_mark_unread` says.
     pub(super) fn mark_unread_row(&mut self, r: MessageRef, cx: &mut Context<Self>) -> AnyElement {
-        moderation::menu_item("message-mark-unread", guild_core::app_words::MARK_UNREAD, false)
+        moderation::menu_item("message-mark-unread", guild_core::app_words::MARK_UNREAD.text(), false)
             .debug_selector(|| "message-mark-unread".into())
             .on_click(cx.listener(move |this, _, _, cx| this.mark_unread_from(&r, cx)))
             .into_any_element()
@@ -59,7 +59,7 @@ impl GuildApp {
     /// A channel's or chat's menu: Mark Unread where Mark As Read isn't
     /// (its `can_mark_unread`).
     pub(super) fn chat_mark_unread_row(&mut self, group: String, cx: &mut Context<Self>) -> AnyElement {
-        moderation::menu_item("chan-menu-unread", guild_core::app_words::MARK_UNREAD, false)
+        moderation::menu_item("chan-menu-unread", guild_core::app_words::MARK_UNREAD.text(), false)
             .debug_selector(|| "chan-menu-unread".into())
             .on_click(cx.listener(move |this, _, _, cx| this.mark_chat_unread(&group, cx)))
             .into_any_element()

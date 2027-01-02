@@ -541,7 +541,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> {
                           subtitle: c['number'] == null ? null : Text(c['number'] as String),
                           trailing: added.contains(c['aci'])
                               ? Text('Added', style: TextStyle(color: Palette.accent))
-                              : FilledButton(key: ValueKey('add-${c['aci']}'), onPressed: () => _add(c), child: const Text('Add')),
+                              : FilledButton(key: ValueKey('add-${c['aci']}'), onPressed: () => _add(c), child: Text('Add', semanticsLabel: Pure.spokenDoes('add', c['label'] as String? ?? ''))),
                         ),
                     ]),
         ),

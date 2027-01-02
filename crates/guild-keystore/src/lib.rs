@@ -10,6 +10,8 @@
 //! | Android | wrapped by a key in Android Keystore | the wrapped key |
 //! | Windows | wrapped by DPAPI | the wrapped key |
 //! | Linux | the Secret Service (in a sandbox, the portal) | nothing |
+//!
+//! Not translated: for the log: people get guild-core-files' at_rest/words.rs.
 
 use guild_core::at_rest::{KeyStore, Trouble};
 use std::path::{Path, PathBuf};

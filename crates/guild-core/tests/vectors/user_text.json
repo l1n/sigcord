@@ -1,5 +1,5 @@
 {
- "about": "Why core refused a send, in the words both apps show (the phone gets them as the error's text). A timeout says how long is left, so the words need no time zone.",
+ "about": "Why core refused a send or a change to a server, in the words both apps show (the phone gets them as the error's text). A timeout says how long is left, so the words need no time zone.",
  "core": "guild_core::ClientError::user_text",
  "pure": null,
  "dart": null,
@@ -35,6 +35,11 @@
   {"in": {"error": {"code": "send_refused", "what": "edit"}, "now": 0}, "out": "Couldn't edit it: Signal didn't allow it."},
   {"in": {"error": {"code": "send_refused", "what": "vote"}, "now": 0}, "out": "Couldn't vote: Signal didn't allow it."},
   {"in": {"error": {"code": "send_refused", "what": "end_poll"}, "now": 0}, "out": "Couldn't end the poll: Signal didn't allow it."},
-  {"in": {"error": {"code": "send_refused", "what": "react"}, "now": 0}, "out": "Couldn't react: Signal didn't allow it."}
+  {"in": {"error": {"code": "send_refused", "what": "react"}, "now": 0}, "out": "Couldn't react: Signal didn't allow it."},
+  {"in": {"error": {"code": "rejected", "why": "missing_permission", "permission": "manage_server"}, "now": 0}, "out": "You need the Manage Server permission for that."},
+  {"in": {"error": {"code": "rejected", "why": "missing_permission", "permission": "kick_members"}, "now": 0}, "out": "You need the Kick Members permission for that."},
+  {"in": {"error": {"code": "rejected", "why": "hierarchy"}, "now": 0}, "out": "You can only do that to people and roles below your highest role, and only give permissions you have."},
+  {"in": {"error": {"code": "rejected", "why": "owner_only"}, "now": 0}, "out": "Only the server's owner can do that."},
+  {"in": {"error": {"code": "rejected", "why": "not_member"}, "now": 0}, "out": "You're not in this server."}
  ]
 }

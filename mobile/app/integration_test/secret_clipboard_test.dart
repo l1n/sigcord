@@ -1,6 +1,6 @@
 // On the device, on the demo (./dev itest; see itest.dart): secrets on the
 // clipboard (docs/design/navigation.md; copied.dart, SecretCopy.kt, the
-// iOS FilesChannel's copySecret). The recovery key's Copy key puts it on
+// iOS FilesChannel's copySecret). The recovery key's Copy Key puts it on
 // the system's clipboard marked, Android's IS_SENSITIVE extra read back
 // through the debug channel; after its wait it comes off if it's still
 // ours, and something copied since stays; a link goes on plainly. iOS's
@@ -42,12 +42,12 @@ void main() {
     final store = await openDemo(tester);
     addTearDown(() => setSecretClearForTest(null));
 
-    // The Copy key a person presses: core's minute.
+    // The Copy Key a person presses: core's minute.
     final ctx = tester.element(find.byType(HomeScreen));
     // ignore: unawaited_futures (the dialog stays up while we look)
     showDialog<void>(context: ctx, builder: (_) => RecoveryKeyDialog(recoveryKey: _key, path: '/nowhere/b.sgbackup', store: store));
-    await showsUp(tester, find.text('Copy key'));
-    await tester.tap(find.text('Copy key'));
+    await showsUp(tester, find.text('Copy Key'));
+    await tester.tap(find.text('Copy Key'));
     await pumpFor(tester, const Duration(milliseconds: 500));
     var b = await _board();
     expect(b['text'], _key);
@@ -56,7 +56,7 @@ void main() {
       expect(b['ours'], isTrue);
     }
     await shot(tester, 'secret-copy-key');
-    Navigator.of(tester.element(find.text('Copy key'))).pop();
+    Navigator.of(tester.element(find.text('Copy Key'))).pop();
     await pumpFor(tester, const Duration(milliseconds: 300));
 
     // A link: plainly.

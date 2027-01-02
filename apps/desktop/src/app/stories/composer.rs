@@ -280,7 +280,7 @@ impl GuildApp {
                         .border_2()
                         .border_color(if i == bg { t::text_strong() } else { t::sidebar() })
                         .cursor_pointer()
-                        .says_tab(guild_core::spoken::words().background.replace("{}", &(i + 1).to_string()), i == bg)
+                        .says_tab(guild_core::spoken::does(guild_core::spoken::Does::Background, &(i + 1).to_string()), i == bg)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(c) = this.compose() {
                                 c.bg = i;
@@ -288,7 +288,7 @@ impl GuildApp {
                             cx.notify();
                         }))
                 })))
-                .child(label("TEXT COLOUR"))
+                .child(label("TEXT COLOR"))
                 .child(div().flex().flex_wrap().gap_2().children(COLORS.iter().enumerate().map(|(i, c)| {
                     div()
                         .id(("story-color", i))

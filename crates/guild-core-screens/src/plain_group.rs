@@ -12,6 +12,8 @@
 use crate::confirm::Confirm;
 use crate::backend::{GroupChange, GroupInfo, WhoMay};
 use crate::ids::Aci;
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// Why Signal's group server would refuse `who` making `change` to the
@@ -19,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// do, as Signal's apps send only that.
 pub fn refusal(info: &GroupInfo, who: &Aci, change: &GroupChange) -> Option<&'static str> {
     if !info.members.contains(who) {
-        return Some("You're not in this group.");
+        return Some(tr!("You're not in this group."));
     }
     let admin = info.admins.contains(who);
     if admin {
@@ -27,26 +29,26 @@ pub fn refusal(info: &GroupInfo, who: &Aci, change: &GroupChange) -> Option<&'st
     }
     let approving = change.add_members.iter().any(|a| info.requesting.contains(a));
     if approving || change.remove_members.iter().any(|a| info.requesting.contains(a)) {
-        return Some("Only admins can approve or deny requests to join.");
+        return Some(tr!("Only admins can approve or deny requests to join."));
     }
     if !change.add_members.is_empty() && info.access.members == WhoMay::Admins {
-        return Some("Only admins can add people to this group.");
+        return Some(tr!("Only admins can add people to this group."));
     }
     if !change.remove_members.is_empty() {
-        return Some("Only admins can remove people from this group.");
+        return Some(tr!("Only admins can remove people from this group."));
     }
     if !change.make_admin.is_empty() || !change.revoke_admin.is_empty() {
-        return Some("Only admins can make or remove admins.");
+        return Some(tr!("Only admins can make or remove admins."));
     }
     let details = change.title.is_some() || change.description.is_some() || change.avatar.is_some();
     if details && info.access.details == WhoMay::Admins {
-        return Some("Only admins can change this group's name, description or photo.");
+        return Some(tr!("Only admins can change this group's name, description or photo."));
     }
     if change.invite_link.is_some() || change.reset_invite_link || change.link_approval.is_some() {
-        return Some("Only admins can change the group link.");
+        return Some(tr!("Only admins can change the group link."));
     }
     if change.announcement_only.is_some() || change.details_access.is_some() || change.members_access.is_some() {
-        return Some("Only admins can change what members may do.");
+        return Some(tr!("Only admins can change what members may do."));
     }
     None
 }
@@ -58,8 +60,8 @@ pub const TITLE_MAX: usize = 32;
 pub fn title_ok(title: &str) -> Result<String, &'static str> {
     let t = title.trim();
     match t.chars().count() {
-        0 => Err("A group needs a name."),
-        n if n > TITLE_MAX => Err("A group's name can be at most 32 characters."),
+        0 => Err(tr!("A group needs a name.")),
+        n if n > TITLE_MAX => Err(tr!("A group's name can be at most 32 characters.")),
         _ => Ok(t.into()),
     }
 }
@@ -129,9 +131,9 @@ impl Permission {
 
     fn words(self) -> (&'static str, &'static str) {
         match self {
-            Permission::AddMembers => ("Add members", "Who can add people to this group."),
-            Permission::EditDetails => ("Edit group info", "Who can change this group's name, description and photo."),
-            Permission::SendMessages => ("Send messages", "Who can send messages in this group."),
+            Permission::AddMembers => (tr!("Add members", in "what members of a Signal group may be allowed"), tr!("Who can add people to this group.")),
+            Permission::EditDetails => (tr!("Edit group info", in "what members of a Signal group may be allowed"), tr!("Who can change this group's name, description and photo.")),
+            Permission::SendMessages => (tr!("Send messages", in "what members of a Signal group may be allowed"), tr!("Who can send messages in this group.")),
         }
     }
 }
@@ -140,9 +142,9 @@ impl Permission {
 /// (where `powers.add` says), Copy group link (where its link is on) and
 /// Group settings, in Signal's words and casing (it's Signal's group). The
 /// computer's menu said "Group settings…"; one copy now, as the phone's.
-pub const INVITE_PEOPLE: &str = "Invite people";
-pub const COPY_GROUP_LINK: &str = "Copy group link";
-pub const GROUP_SETTINGS: &str = "Group settings";
+pub const INVITE_PEOPLE: Word = word!("Invite people", in "a Signal group's menu, and a button");
+pub const COPY_GROUP_LINK: Word = word!("Copy group link", in "a Signal group's menu");
+pub const GROUP_SETTINGS: Word = word!("Group settings", in "a Signal group's menu, and the title of what it opens");
 
 /// The rows above, for the phone (`sg_pure`'s `plain_group_words`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -153,14 +155,14 @@ pub struct Words {
 }
 
 pub fn words() -> Words {
-    Words { invite_people: INVITE_PEOPLE, copy_group_link: COPY_GROUP_LINK, group_settings: GROUP_SETTINGS }
+    Words { invite_people: INVITE_PEOPLE.text(), copy_group_link: COPY_GROUP_LINK.text(), group_settings: GROUP_SETTINGS.text() }
 }
 
 /// Signal's words for a permission's setting.
 pub fn who_may_label(w: WhoMay) -> &'static str {
     match w {
-        WhoMay::Members => "All members",
-        WhoMay::Admins => "Only admins",
+        WhoMay::Members => tr!("All members", in "who may do something in a Signal group"),
+        WhoMay::Admins => tr!("Only admins", in "who may do something in a Signal group"),
     }
 }
 
@@ -262,7 +264,7 @@ pub fn who_may_choices(now: WhoMay) -> Vec<WhoMayChoice> {
 pub fn view(info: &GroupInfo, me: &Aci, name_of: &dyn Fn(&Aci) -> String) -> PlainGroupView {
     let p = powers(info, me);
     let group = info.title.trim();
-    let group = if group.is_empty() { "this group" } else { group };
+    let group = if group.is_empty() { tr!("this group", in "in place of the name of a group that has none: Remove Ada from this group?") } else { group };
     let person = |a: &Aci, admin: bool, full: bool| {
         let name = name_of(a);
         let mine = a == me;
@@ -288,13 +290,14 @@ pub fn view(info: &GroupInfo, me: &Aci, name_of: &dyn Fn(&Aci) -> String) -> Pla
     let link = info.invite_link.as_ref();
     let shareable = link.is_some() && (p.admin || p.add);
     let n = info.members.len();
+    let on = tr!("On", in "a group's link");
     let only_admin = p.admin && info.admins.len() == 1 && n > 1;
     PlainGroupView {
         group: info.group.id.to_base64(),
         title: info.title.clone(),
         description: info.description.clone(),
         photo: info.avatar.clone(),
-        member_line: if n == 1 { "1 member".into() } else { format!("{n} members") },
+        member_line: tr_n!(n, "1 member", "{n} members"),
         powers: p,
         members,
         invited: sorted(&info.pending),
@@ -305,9 +308,9 @@ pub fn view(info: &GroupInfo, me: &Aci, name_of: &dyn Fn(&Aci) -> String) -> Pla
             url: link.filter(|_| shareable).map(|l| l.url.clone()).unwrap_or_default(),
             can_change: p.admin,
             line: match link {
-                None => "Off".into(),
-                Some(l) if l.approval => "On · an admin approves new members".into(),
-                Some(_) => "On".into(),
+                None => tr!("Off", in "a group's link").into(),
+                Some(l) if l.approval => lang::facts([on, tr!("an admin approves new members", in "a group's link that is on")]),
+                Some(_) => on.into(),
             },
             reset: crate::asks::reset_group_link_confirm(),
         },
@@ -328,17 +331,7 @@ pub fn view(info: &GroupInfo, me: &Aci, name_of: &dyn Fn(&Aci) -> String) -> Pla
             })
             .collect(),
         leave: crate::asks::leave_group_confirm(&info.title),
-        leave_first: if only_admin { "You're this group's only admin. Make someone else an admin first, then leave.".into() } else { String::new() },
-    }
-}
-
-/// "Ada", "Ada and Grace", "Ada, Grace and Linus": people as a notice
-/// names them.
-pub fn names_line(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        leave_first: if only_admin { tr!("You're this group's only admin. Make someone else an admin first, then leave.").into() } else { String::new() },
     }
 }
 
@@ -434,11 +427,5 @@ mod tests {
         assert_eq!(v.requesting.len(), 1);
         assert!(v.invited[0].can_remove && v.invited[0].remove.is_none());
         assert_eq!(v.leave_first, "You're this group's only admin. Make someone else an admin first, then leave.");
-    }
-
-    #[test]
-    fn names_in_a_notice() {
-        let n = |v: &[&str]| names_line(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!((n(&[]), n(&["Ada"]), n(&["Ada", "Bo"]), n(&["Ada", "Bo", "Cy"])), ("".into(), "Ada".into(), "Ada and Bo".into(), "Ada, Bo and Cy".into()));
     }
 }

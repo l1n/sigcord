@@ -135,6 +135,11 @@ pub fn when_label(ms: u64) -> String {
     when::when_label(local(ms), local(now_ms()), clock24())
 }
 
+/// "Until …": under a time out in the audit log.
+pub fn audit_until(until: u64) -> String {
+    guild_core::admin_view::audit_until(local(until), local(now_ms()), clock24())
+}
+
 /// "Timed out until …" for a timeout ending at `until`, or None once it's
 /// over: core's words and check (`menu_words::timed_out_line`).
 pub fn timed_out_line(until: u64) -> Option<String> {

@@ -16,6 +16,9 @@ use std::time::Duration;
 
 use crate::support::*;
 
+mod files;
+mod marks;
+
 fn opts() -> ClientOptions {
     ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(50), ..Default::default() }
 }
@@ -256,6 +259,27 @@ async fn held_history_waits_for_the_copy() {
     until("so does Ada", || old(&w.ada) == 40).await;
 }
 
+/// Someone writes in an old Discord thread before the channel's past is
+/// copied, so the thread hangs off a line newer than most of what was said in
+/// it. What's copied into it then shows in it, and counts.
+#[tokio::test]
+async fn a_thread_older_than_its_root_shows_it_all() {
+    let w = world().await;
+    let line = w.bot.bridge_post(&w.general, "Discord", "🧵 Plans", vec![], None).await.unwrap();
+    let root = MessageRef { group: w.general, author: w.bot.me(), sent_at: line };
+    let began = line - 86_400_000;
+    let id = w.bot.bridge_threads(&w.sid, vec![LayoutThread { root: root.clone(), name: "Plans".into(), created_at: began }]).await.unwrap().remove(0);
+    let now = w.bot.bridge_post(&w.general, "Dee", "still on?", vec![], Some(&root)).await.unwrap();
+    let quote = Quote { author: w.bot.me(), sent_at: line, text: String::new(), ranges: vec![] };
+    let old = |i: u64| HistoryItem { quote: Some(quote.clone()), ..item(began + i * 1000, "Eve", &format!("old {i}")) };
+    w.bot.bridge_import(&w.general, vec![old(1), old(2)]).unwrap();
+    w.bot.announce_history(&w.sid, vec![w.general]).await.unwrap();
+    for c in [&w.bot, &w.ada] {
+        until("the thread has it all", || c.thread_messages(&w.sid, &id).iter().map(|m| m.sent_at).eq([line, began + 1000, began + 2000, now])).await;
+        assert_eq!(c.threads(&w.general)[0].count, 3);
+    }
+}
+
 /// Discord threads become threads on bridged posts, dated as on Discord,
 /// so copied replies count as in them. A persona's picture shows beside
 /// its posts, but only from the bridge's account.
@@ -316,6 +340,8 @@ async fn the_demo_has_a_bridged_author_with_a_picture() {
     let demo = guild_core::demo::start(None, false).await.unwrap();
     let m = demo.you.manifest(&demo.server).unwrap();
     assert!(m.bridges.iter().any(|b| b.host == demo.bots[0].me()), "Ada's account is the bridge");
+    let marked: Vec<String> = demo.you.channels(demo.server.as_str()).categories.into_iter().flat_map(|c| c.channels).filter(|c| c.bridged.is_some()).map(|c| c.name).collect();
+    assert_eq!(marked, ["general"], "and says which channel it carries");
     let general = m.channels.iter().find(|c| c.name == "general").unwrap().group.id;
     let dee = || demo.you.messages(&general, 50, None).into_iter().find(|m| m.webhook.as_deref() == Some(guild_core::demo::DEMO_BRIDGED));
     until("You see Dee's picture", || dee().is_some_and(|m| m.webhook_avatar.is_some())).await;

@@ -12,8 +12,9 @@ import 'package:signal_guilds/attachments.dart' show PickedFile;
 import 'package:signal_guilds/backups.dart';
 import 'package:signal_guilds/main.dart' show StartScreen, appNavigator;
 import 'package:signal_guilds/move_in.dart';
-import 'package:signal_guilds/move_restore.dart' show staysBehind, wantWords;
 import 'package:signal_guilds/native.dart' show Guild;
+import 'package:signal_guilds/notify.dart' show NativeNotify, Notifier;
+import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
 
 /// "signal_guilds/move" (MoveIn.kt).
@@ -99,8 +100,16 @@ class _Guild extends Fake implements Guild {
   Future<void> stop() async => stopped++;
 }
 
+class _Notifier extends Fake implements Notifier {
+  int stopped = 0;
+  @override
+  void stop() => stopped++;
+}
+
 class _Store extends Fake implements GuildStore {
   _Store({this.demo = false});
+  @override
+  final _Notifier notifier = _Notifier();
   @override
   final bool demo;
   @override
@@ -307,7 +316,7 @@ void main() {
       await open(tester);
       expect(find.text('Bring everything over?'), findsOneWidget);
       expect(find.textContaining('so nothing is missed'), findsOneWidget);
-      expect(find.text(staysBehind), findsOneWidget);
+      expect(find.text(Pure.moveNew('stays_behind')), findsOneWidget);
       await tester.tap(bring);
       await tester.pumpAndSettle();
       expect(did, ['bring']);
@@ -360,9 +369,9 @@ void main() {
 
     testWidgets('the old one says no, or doesn’t answer: why', (tester) async {
       for (final w in ['account', 'nothing', null]) {
-        expect(wantWords(w), isNotEmpty);
+        expect(Pure.moveWontBring(w), isNotEmpty);
       }
-      why = wantWords('account');
+      why = Pure.moveWontBring('account');
       await open(tester);
       await tester.tap(bring);
       await tester.pumpAndSettle();
@@ -402,7 +411,7 @@ void main() {
         expect(bring, findsNothing, reason: '$o');
         expect(find.text('Pick the backup file'), findsOneWidget);
         expect(find.text('Bring it over from the old sigcord'), findsNothing);
-        expect(find.text(wantWords('account')), o == null ? findsNothing : findsOneWidget, reason: 'why not');
+        expect(find.text(Pure.moveWontBring('account')), o == null ? findsNothing : findsOneWidget, reason: 'why not');
       }
     });
 
@@ -526,11 +535,21 @@ void main() {
     testWidgets('only the demo was open: it closes, and the first screen takes the backup', (tester) async {
       final phone = _Phone(tester);
       final store = _Store(demo: true);
+      final said = <String>[];
+      final m = tester.binding.defaultBinaryMessenger;
+      m.setMockMethodCallHandler(NativeNotify.ch, (c) async {
+        said.add(c.method);
+        return null;
+      });
+      addTearDown(() => m.setMockMethodCallHandler(NativeNotify.ch, null));
       await open(tester, store);
+      expect(said, isNot(contains('forget')));
       phone.handed = {..._backup};
       MoveNative.arrived.say();
       await tester.pumpAndSettle();
       expect(store.guild.stopped, 1);
+      expect(store.notifier.stopped, 1, reason: 'the demo’s notifications stop coming');
+      expect(said, contains('forget'), reason: 'and those up go');
       expect(find.textContaining('from the old sigcord are here'), findsOneWidget);
       expect(phone.asked, isEmpty, reason: 'nothing refused');
     });

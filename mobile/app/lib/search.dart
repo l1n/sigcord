@@ -233,7 +233,7 @@ class SearchHitRow extends StatelessWidget {
       await store.openGroup(m['group'] as String, server: hit['server'] as String?);
     }
 
-    return Said('${Pure.spokenMessage(m)}, ${hit['title'] ?? ''}'.replaceAll(' · ', ', '), onTap: open, child: InkWell(
+    return Said(Pure.said([Pure.spokenMessage(m), hit['title'] as String?]), onTap: open, child: InkWell(
       onTap: open,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -258,7 +258,7 @@ class SearchHitRow extends StatelessWidget {
                 Row(children: [
                   Flexible(
                     child: webhook != null
-                        ? WebhookName(store: store, name: webhook)
+                        ? WebhookName(store: store, name: webhook, tag: m['tag'])
                         : EmojiText(name,
                             store: store,
                             maxLines: 1,

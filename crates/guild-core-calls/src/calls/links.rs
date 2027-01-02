@@ -11,6 +11,8 @@ use verified_garbage::kdf::hkdf::Hkdf;
 use super::CallLinkInfo;
 use crate::confirm::Confirm;
 use crate::ids::GroupId;
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
 
 const PREFIX: &str = "https://signal.link/call/#key=";
 /// Signal's alphabet for a link's key: no vowels, so no words.
@@ -163,7 +165,7 @@ impl LinkFail {
     pub fn of_status(code: u16) -> LinkFail {
         match code {
             600..=699 => LinkFail::Offline,
-            704 => LinkFail::Other(NOT_A_LINK.into()),
+            704 => LinkFail::Other(NOT_A_LINK.text().into()),
             _ => LinkFail::Status(code),
         }
     }
@@ -178,8 +180,8 @@ impl LinkFail {
     /// Looking a link up.
     pub fn words(&self) -> String {
         match self {
-            LinkFail::Status(404) => "That call link doesn't exist, or was deleted.".into(),
-            LinkFail::Status(401 | 403) => "Signal's call server wouldn't show that link.".into(),
+            LinkFail::Status(404) => tr!("That call link doesn't exist, or was deleted.").into(),
+            LinkFail::Status(401 | 403) => tr!("Signal's call server wouldn't show that link.").into(),
             f => f.other_words(),
         }
     }
@@ -187,19 +189,19 @@ impl LinkFail {
     /// Changing a link of ours. Nothing was changed.
     pub fn change_words(&self, change: &LinkChange) -> String {
         match (self, change) {
-            (LinkFail::Status(404), _) => "That call link was already deleted.".into(),
-            (LinkFail::Status(409), LinkChange::Delete) => "Couldn't delete the link while its call is on. Try again once everyone has left.".into(),
-            (LinkFail::Status(409), _) => "Couldn't change the link while its call is on. Try again once everyone has left.".into(),
-            (LinkFail::Status(s @ (401 | 403)), _) => format!("Signal's call server didn't take this link's admin key ({s}), so nothing was changed."),
+            (LinkFail::Status(404), _) => tr!("That call link was already deleted.").into(),
+            (LinkFail::Status(409), LinkChange::Delete) => tr!("Couldn't delete the link while its call is on. Try again once everyone has left.").into(),
+            (LinkFail::Status(409), _) => tr!("Couldn't change the link while its call is on. Try again once everyone has left.").into(),
+            (LinkFail::Status(s @ (401 | 403)), _) => tr!("Signal's call server didn't take this link's admin key ({code}), so nothing was changed.", code = s),
             (f, _) => f.other_words(),
         }
     }
 
     fn other_words(&self) -> String {
         match self {
-            LinkFail::Status(429) => "Signal's call server is busy. Try again later.".into(),
-            LinkFail::Status(s) => format!("Signal's call server had a problem ({s}). Try again later."),
-            LinkFail::Offline => "Couldn't reach Signal's call server. Check your connection and try again.".into(),
+            LinkFail::Status(429) => tr!("Signal's call server is busy. Try again later.").into(),
+            LinkFail::Status(s) => tr!("Signal's call server had a problem ({code}). Try again later.", code = s),
+            LinkFail::Offline => tr!("Couldn't reach Signal's call server. Check your connection and try again.").into(),
             LinkFail::Other(w) => w.clone(),
         }
     }
@@ -267,9 +269,9 @@ impl LinkView {
         let warning = if state == LinkState::Gone {
             None
         } else if !admin {
-            Some("This link's admin key is lost, so it can't be renamed, changed or deleted here, and nobody can be let in or removed.".into())
+            Some(tr!("This link's admin key is lost, so it can't be renamed, changed or deleted here, and nobody can be let in or removed.").into())
         } else if l.read_at != 0 && l.unchecked {
-            Some("Couldn't check this link just now. This is how it was when last seen.".into())
+            Some(tr!("Couldn't check this link just now. This is how it was when last seen.").into())
         } else {
             None
         };
@@ -299,12 +301,12 @@ impl LinkView {
 
 fn note(state: LinkState, approval: bool) -> &'static str {
     match state {
-        LinkState::Live if approval => "An admin lets each person in",
-        LinkState::Live => "Anyone with the link can join",
-        LinkState::Unread => "Not looked up yet",
-        LinkState::Revoked => "This link was turned off",
-        LinkState::Expired => "This link has expired",
-        LinkState::Gone => "This link was deleted",
+        LinkState::Live if approval => tr!("An admin lets each person in", in "under a call link"),
+        LinkState::Live => tr!("Anyone with the link can join", in "under a call link"),
+        LinkState::Unread => tr!("Not looked up yet", in "under a call link: Signal hasn't said yet how it is"),
+        LinkState::Revoked => tr!("This link was turned off", in "under a call link"),
+        LinkState::Expired => tr!("This link has expired", in "under a call link"),
+        LinkState::Gone => tr!("This link was deleted", in "under a call link"),
     }
 }
 
@@ -324,14 +326,13 @@ pub fn clean_name(name: &str) -> String {
 
 /// Delete's question: for good, and for everyone.
 pub fn delete_confirm(name: &str) -> Confirm {
-    let which = match name.trim() {
-        "" => "This link".to_string(),
-        n => format!("The link to {n}"),
-    };
     Confirm {
-        title: "Delete call link?".into(),
-        body: format!("{which} will no longer work for anyone who has it. This can't be undone."),
-        action: "Delete".into(),
+        title: tr!("Delete call link?").into(),
+        body: match name.trim() {
+            "" => tr!("This link will no longer work for anyone who has it. This can't be undone.").into(),
+            call => tr!("The link to {call} will no longer work for anyone who has it. This can't be undone."),
+        },
+        action: crate::asks::DELETE.text().into(),
         danger: true,
         reason: None,
     }
@@ -348,10 +349,10 @@ pub struct RemoveAsk {
 
 pub fn remove_ask(name: &str) -> RemoveAsk {
     RemoveAsk {
-        title: format!("Remove {name} from the call?"),
-        body: "Someone removed can join again, or ask to. Someone blocked can't come back to this call.".into(),
-        remove: "Remove",
-        block: "Block from call",
+        title: tr!("Remove {name} from the call?"),
+        body: tr!("Someone removed can join again, or ask to. Someone blocked can't come back to this call.").into(),
+        remove: tr!("Remove", in "a button: puts somebody out of a call, and they can come back"),
+        block: tr!("Block from call", in "a button: puts somebody out of a call for good"),
     }
 }
 
@@ -359,79 +360,82 @@ pub fn remove_ask(name: &str) -> RemoveAsk {
 pub fn requests_line(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [one] => format!("{one} would like to join"),
-        all => format!("{} people would like to join", all.len()),
+        [name] => tr!("{name} would like to join", in "a call"),
+        all => tr_n!(n = all.len(), "{n} people would like to join", in "a call"),
     }
 }
 
+// For translators: "Rename" is a button's name.
+const RENAME_IT: Word = word!("The link was made, but its name couldn't be saved. Try Rename.");
+
 /// A link was made, but not with the name asked for.
 pub fn made_note(asked: &str, info: &CallLinkInfo) -> Option<&'static str> {
-    (info.name.is_empty() && !clean_name(asked).is_empty()).then_some("The link was made, but its name couldn't be saved. Try Rename.")
+    (info.name.is_empty() && !clean_name(asked).is_empty()).then(|| RENAME_IT.text())
 }
 
 /// The words that take nothing.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct LinkWords {
-    pub title: &'static str,
-    pub about: &'static str,
-    pub yours: &'static str,
-    pub none: &'static str,
-    pub name: &'static str,
-    pub create: &'static str,
-    pub join_with: &'static str,
-    pub open: &'static str,
-    pub not_a_link: &'static str,
-    pub looking: &'static str,
-    pub rename: &'static str,
-    pub rename_label: &'static str,
-    pub save: &'static str,
-    pub approval: &'static str,
-    pub approval_about: &'static str,
-    pub delete: &'static str,
-    pub remove: &'static str,
-    pub copy: &'static str,
-    pub copied: &'static str,
-    pub join: &'static str,
-    pub deleted: &'static str,
-    pub let_in: &'static str,
-    pub refuse: &'static str,
-    pub let_all_in: &'static str,
-    pub refuse_all: &'static str,
-    pub remove_person: &'static str,
+    pub title: Word,
+    pub about: Word,
+    pub yours: Word,
+    pub none: Word,
+    pub name: Word,
+    pub create: Word,
+    pub join_with: Word,
+    pub open: Word,
+    pub not_a_link: Word,
+    pub looking: Word,
+    pub rename: Word,
+    pub rename_label: Word,
+    pub save: Word,
+    pub approval: Word,
+    pub approval_about: Word,
+    pub delete: Word,
+    pub remove: Word,
+    pub copy: Word,
+    pub copied: Word,
+    pub join: Word,
+    pub deleted: Word,
+    pub let_in: Word,
+    pub refuse: Word,
+    pub let_all_in: Word,
+    pub refuse_all: Word,
+    pub remove_person: Word,
 }
 
 pub const WORDS: LinkWords = LinkWords {
-    title: "Call links",
-    about: "A link anyone can join a call with, Signal's apps too. You let each person in, unless you say otherwise.",
-    yours: "Your call links",
-    none: "Links you make show up here.",
-    name: "Call name (optional)",
-    create: "Create a call link",
-    join_with: "Join with a link",
-    open: "Open the link",
+    title: word!("Call links", in "the heading of a page"),
+    about: word!("A link anyone can join a call with, Signal's apps too. You let each person in, unless you say otherwise."),
+    yours: word!("Your call links", in "a heading over a list"),
+    none: word!("Links you make show up here.", in "in place of the list of your call links"),
+    name: word!("Call name (optional)", in "in an empty box"),
+    create: word!("Create a call link", in "a button"),
+    join_with: word!("Join with a link", in "a heading over a box for somebody else's call link"),
+    open: word!("Open the link", in "a button: looks up the call link typed"),
     not_a_link: NOT_A_LINK,
-    looking: "Looking the link up…",
-    rename: "Rename",
-    rename_label: "Call name",
-    save: "Save",
-    approval: "Require admin approval",
-    approval_about: "You let each person in when they ask to join.",
-    delete: "Delete link",
-    remove: "Remove from the list",
-    copy: "Copy link",
-    copied: "Call link copied",
-    join: "Join call",
-    deleted: "Call link deleted",
-    let_in: "Let in",
-    refuse: "Refuse",
-    let_all_in: "Let all in",
-    refuse_all: "Refuse all",
-    remove_person: "Remove from call",
+    looking: word!("Looking the link up…"),
+    rename: word!("Rename", in "a button: gives a call link another name"),
+    rename_label: word!("Call name", in "over a box"),
+    save: word!("Save", in "a button: keeps a call link's new name"),
+    approval: word!("Require admin approval", in "a switch on a call link"),
+    approval_about: word!("You let each person in when they ask to join."),
+    delete: word!("Delete link", in "a button: a call link stops working"),
+    remove: word!("Remove from the list", in "a button: a call link that's gone goes off the list"),
+    copy: word!("Copy link", in "a button"),
+    copied: word!("Call link copied", in "said after Copy link"),
+    join: word!("Join call", in "a button"),
+    deleted: word!("Call link deleted", in "said after Delete link"),
+    let_in: word!("Let in", in "a button: somebody who asked may join the call"),
+    refuse: word!("Refuse", in "a button: somebody who asked may not join the call"),
+    let_all_in: word!("Let all in", in "a button: everybody who asked may join the call"),
+    refuse_all: word!("Refuse all", in "a button: nobody of those who asked may join the call"),
+    remove_person: word!("Remove from call", in "a row in a menu: puts somebody out of a call"),
 };
 
-pub const NOT_A_LINK: &str = "That isn't a Signal call link.";
+pub const NOT_A_LINK: Word = word!("That isn't a Signal call link.");
 /// Someone pressed a button that was drawn before the link changed.
-pub const NOT_NOW: &str = "That can't be done with this link any more.";
+pub const NOT_NOW: Word = word!("That can't be done with this link any more.");
 
 #[cfg(test)]
 mod tests {

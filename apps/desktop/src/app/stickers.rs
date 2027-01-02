@@ -81,6 +81,8 @@ pub(super) struct AnimClock {
     epoch: Instant,
     next: Cell<Option<Instant>>,
     view: Cell<Option<EntityId>>,
+    /// Where the chat's stopped as the picker opened ([`GuildApp::chat_stop`]).
+    stop: Cell<Option<Duration>>,
     /// Wakes so far, and animated stickers placed on screen (the perf run counts them).
     wakes: Cell<u64>,
     shown: Cell<u64>,
@@ -158,7 +160,7 @@ impl StickerUi {
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_stickers));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_stickers.text()));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.sticker_search(cx);
@@ -177,7 +179,7 @@ impl StickerUi {
             art_bytes: 0,
             loading: HashSet::new(),
             failed: HashSet::new(),
-            clock: Rc::new(AnimClock { epoch: Instant::now(), next: Cell::new(None), view: Cell::new(None), wakes: Cell::new(0), shown: Cell::new(0) }),
+            clock: Rc::new(AnimClock { epoch: Instant::now(), next: Cell::new(None), view: Cell::new(None), stop: Cell::new(None), wakes: Cell::new(0), shown: Cell::new(0) }),
             shelf: vec![],
             shelf_at: None,
             sections: Default::default(),
@@ -264,8 +266,14 @@ impl GuildApp {
     /// A sticker at `size`: its current frame; blank while it loads, its
     /// emoji if it can't be had.
     pub(crate) fn sticker_face(&mut self, pack: &PackRef, id: u32, emoji: &str, size: Pixels, px: u32, cx: &mut Context<Self>) -> AnyElement {
+        self.sticker_face_at(None, pack, id, emoji, size, px, cx)
+    }
+
+    /// As [`Self::sticker_face`]; with `stop`, held at where that time finds it.
+    #[allow(clippy::too_many_arguments)]
+    fn sticker_face_at(&mut self, stop: Option<Duration>, pack: &PackRef, id: u32, emoji: &str, size: Pixels, px: u32, cx: &mut Context<Self>) -> AnyElement {
         match self.sticker_art(pack, id, px, cx) {
-            Some(art) => self.art_el(art, size),
+            Some(art) => self.art_el(art, size, stop),
             None if self.stickers.failed.contains(&(pack.pack_id.clone(), id, px)) => {
                 let inner = if emoji.is_empty() { tw::icon("sticker", size * 0.5).text_color(t::faint()).into_any_element() } else { tw::emoji(emoji, size * 0.6) };
                 div().size(size).flex().items_center().justify_center().child(inner).into_any_element()
@@ -277,10 +285,14 @@ impl GuildApp {
     /// The frame due now. Animated and on screen, it asks for a wake-up at
     /// its next frame (checked as it's placed, so one scrolled away or
     /// under the fold asks nothing).
-    fn art_el(&self, art: Arc<StickerArt>, size: Pixels) -> AnyElement {
+    fn art_el(&self, art: Arc<StickerArt>, size: Pixels, stop: Option<Duration>) -> AnyElement {
         let clock = self.stickers.clock.clone();
         let still = super::burst::reduced_motion();
-        let (frame, next) = if still { (0, None) } else { art.frame_at(clock.epoch.elapsed()) };
+        let (frame, next) = match stop {
+            _ if still => (0, None),
+            Some(at) => (art.frame_at(at).0, None),
+            None => art.frame_at(clock.epoch.elapsed()),
+        };
         let pic = img(ImageSource::Render(art.frames[frame].clone())).size(size).object_fit(ObjectFit::Contain);
         let Some(next) = next else { return div().size(size).child(pic).into_any_element() };
         let waker = canvas(
@@ -300,10 +312,18 @@ impl GuildApp {
         div().relative().size(size).child(pic).child(waker).into_any_element()
     }
 
+    /// The chat's stickers hold still while the sticker picker is open, so
+    /// what moves is what's being chosen from (the phone's too): where.
+    fn chat_stop(&self) -> Option<Duration> {
+        let (clock, open) = (&self.stickers.clock, matches!(self.composer_picker, Some(ComposerPicker::Stickers(_))));
+        clock.stop.set(open.then(|| clock.stop.get().unwrap_or_else(|| clock.epoch.elapsed())));
+        clock.stop.get()
+    }
+
     /// A sticker in a message: 160 px, no bubble; a click opens its pack
     /// with it marked, as Signal's does ([Self::open_sticker_pack]).
     pub(super) fn sticker_in_chat(&mut self, ix: usize, st: &Sticker, cx: &mut Context<Self>) -> AnyElement {
-        let face = self.sticker_face(&st.pack, st.sticker_id, &st.emoji, px(CHAT_SIZE), LARGE, cx);
+        let face = self.sticker_face_at(self.chat_stop(), &st.pack, st.sticker_id, &st.emoji, px(CHAT_SIZE), LARGE, cx);
         let s = st.clone();
         let tag = format!("chat-sticker-{}-{}", st.pack.pack_id, st.sticker_id);
         div()
@@ -384,7 +404,7 @@ impl GuildApp {
         let tabs = self.render_sticker_strip(searching.is_some(), cx);
         let list = self.stickers.sections.list.clone();
         let body: AnyElement = match (searching, list) {
-            (Some((_, found)), _) if found.is_empty() => div().h(self.stickers_height()).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers).into_any_element(),
+            (Some((_, found)), _) if found.is_empty() => div().h(self.stickers_height()).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers.text()).into_any_element(),
             (Some((_, found)), _) => self.render_sticker_scroll(vec![scroll::results(found)], self.stickers.sections.found_at.clone(), cx),
             _ if self.stickers.manage => self.render_sticker_manage(cx),
             (None, None) => div().h(self.stickers_height()).into_any_element(),

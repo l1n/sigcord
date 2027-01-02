@@ -163,31 +163,37 @@ pub fn since_label(at: Local, now: Local, clock24: bool) -> String {
     }
 }
 
+/// Alone, a month can have another form than in a date.
+const LONG_MONTHS: [Word; 12] = [
+    word!("January", in "a month alone, as a heading"),
+    word!("February", in "a month alone, as a heading"),
+    word!("March", in "a month alone, as a heading"),
+    word!("April", in "a month alone, as a heading"),
+    word!("May", in "a month alone, as a heading"),
+    word!("June", in "a month alone, as a heading"),
+    word!("July", in "a month alone, as a heading"),
+    word!("August", in "a month alone, as a heading"),
+    word!("September", in "a month alone, as a heading"),
+    word!("October", in "a month alone, as a heading"),
+    word!("November", in "a month alone, as a heading"),
+    word!("December", in "a month alone, as a heading"),
+];
+
 /// The heading over a month's photos: "December", or "December 2025" when
 /// it isn't this year.
 pub fn month_label(at: Local, now: Local) -> String {
-    // Alone, a month can have another form than in a date.
-    const LONG: [Word; 12] = [
-        word!("January", in "a month alone, as a heading"),
-        word!("February", in "a month alone, as a heading"),
-        word!("March", in "a month alone, as a heading"),
-        word!("April", in "a month alone, as a heading"),
-        word!("May", in "a month alone, as a heading"),
-        word!("June", in "a month alone, as a heading"),
-        word!("July", in "a month alone, as a heading"),
-        word!("August", in "a month alone, as a heading"),
-        word!("September", in "a month alone, as a heading"),
-        word!("October", in "a month alone, as a heading"),
-        word!("November", in "a month alone, as a heading"),
-        word!("December", in "a month alone, as a heading"),
-    ];
     let (year, m, _) = at.date();
-    let month = LONG[m as usize - 1];
     if year == now.date().0 {
-        month.text().into()
+        LONG_MONTHS[m as usize - 1].text().into()
     } else {
-        tr!("{month} {year}", in "a month as a heading: December 2025")
+        month_of_year(m, year)
     }
+}
+
+/// "December 2025"; `month` from 1.
+pub fn month_of_year(month: u32, year: i64) -> String {
+    let month = LONG_MONTHS[month.clamp(1, 12) as usize - 1];
+    tr!("{month} {year}", in "a month as a heading: December 2025")
 }
 
 /// The bar over the first unread message: "4 new messages since 10:15 PM",

@@ -66,6 +66,8 @@ pub const SYSTEM_LANGUAGE: Word = word!("The same as the system");
 
 /// The window's title, from before it had more in it.
 pub const PRIVACY_AND_SAFETY: Word = word!("Privacy & Safety");
+/// A heading, and a row of the phones' list.
+pub const MY_PROFILE: Word = word!("My profile");
 pub const ONLINE_STATUS: Word = word!("Online status");
 pub const SHARE_STATUS: Word = word!("Share my status with my servers");
 pub const ABOUT_STATUS: Word = word!("Tells everyone in your servers when you're online, idle, or set to Do Not Disturb, as Discord does. Signal has nothing like it, so it's off until you turn it on. Members on the regular Signal app never see it.");
@@ -84,6 +86,31 @@ pub fn blocked_heading(n: usize) -> String {
 }
 
 // ------------------------------------------------------------- the phones
+
+/// Messages and calls while closed.
+#[derive(Serialize)]
+pub struct Background {
+    /// An iPhone's page, which has no switch.
+    pub iphone: Word,
+    pub loading: Word,
+    pub stay: Word,
+    pub about_staying: Word,
+    pub battery: Word,
+    pub about_battery: Word,
+    pub lock_screen: Word,
+    pub about_lock_screen: Word,
+}
+
+const BACKGROUND: Background = Background {
+    iphone: word!("iOS lets only Signal’s own app wake for calls and messages, so this app gets them while it’s open."),
+    loading: word!("Loading…", in "in place of a page that isn't there yet"),
+    stay: word!("Stay connected", in "a setting: to Signal, while sigcord is closed"),
+    about_staying: word!("Get messages and calls while the app is closed. A quiet notification shows while it’s on."),
+    battery: word!("Let it run in the background", in "a row: opens Android's question about sigcord"),
+    about_battery: word!("Android’s battery saving cuts the connection otherwise."),
+    lock_screen: word!("Show calls on the lock screen", in "a row: opens Android's settings"),
+    about_lock_screen: word!("Android asks you to allow full-screen notifications for calls."),
+};
 
 /// A row of the phones' list. What it says under its name goes by how it
 /// stands in some: each has a note of its own.
@@ -105,7 +132,7 @@ macro_rules! rows {
 }
 
 rows! {
-    profile: word!("My profile"), word!("Your name, photo, About and username on Signal");
+    profile: MY_PROFILE, word!("Your name, photo, About and username on Signal");
     blocked: word!("Blocked"), word!("People whose messages you don’t see");
     hide_plain: word!("Hide and mute plain Signal chats"), word!("DMs and groups that aren’t servers: off Home, no notifications, no badge. Only on this phone.");
     stories: word!("Stories"), word!("Share and view stories for 24 hours");
@@ -143,6 +170,7 @@ pub struct Words {
     pub about: Word,
     pub language: Word,
     pub system_language: Word,
+    pub background: Background,
 }
 
 pub fn words() -> Words {
@@ -161,6 +189,7 @@ pub fn words() -> Words {
         about: word!("About sigcord"),
         language: LANGUAGE,
         system_language: SYSTEM_LANGUAGE,
+        background: BACKGROUND,
     }
 }
 
@@ -196,7 +225,7 @@ mod tests {
                     other => panic!("{other}"),
                 }
             }
-            assert!(seen > 45, "{seen}");
+            assert!(seen > 53, "{seen}");
             assert!(theme_line("dark").starts_with('['), "{}", theme_line("dark"));
         });
     }

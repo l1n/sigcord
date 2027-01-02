@@ -1,6 +1,6 @@
 {
- "about": "Verify's explanation before the check, and what Verify says with no check waiting (Signal's spam check).",
- "core": "guild_core::challenge::VERIFY_TEXT",
+ "about": "Verify's explanation before the check, its title and buttons, the demo's note under it, and what Verify says with no check waiting (Signal's spam check).",
+ "core": "guild_core::challenge::WORDS",
  "pure": "verify_words",
  "dart": null,
  "cases": [
@@ -8,7 +8,11 @@
    "in": {},
    "out": {
     "text": "Signal wants to check that a person is sending from this device before it takes more messages. Answer its captcha, and the messages it held up go again.",
-    "not_asking": "Signal isn't asking for a check now. Retry the message."
+    "not_asking": "Signal isn't asking for a check now. Retry the message.",
+    "title": "Verify You're Human",
+    "continue": "Continue",
+    "not_now": "Not Now",
+    "demo": "This is the demo: its check is made up, and nothing leaves this device."
    }
   }
  ]

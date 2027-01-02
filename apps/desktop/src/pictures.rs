@@ -709,6 +709,7 @@ fn decoded(id: Id, made: Result<(rules::Picture, Option<Frame>), String>, cx: &m
         let (natural, plays_on) = (p.natural, p.plays_on);
         let size = p.frames.first().map_or((0, 0), |f| (f.width, f.height));
         let bytes = p.frames.iter().map(|f| f.pixels.len()).sum();
+        // Not translated: for the log.
         let Some(picture) = ready(p.frames) else { return s.failed(&id, now, "no pixels") };
         gone.extend(s.kept.put((id.clone(), size), picture, bytes));
         let k = s.known.entry(id.clone()).or_default();

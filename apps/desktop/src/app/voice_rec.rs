@@ -228,7 +228,7 @@ impl GuildApp {
         let (ms, db) = self.voice_rec.mic.sample();
         if self.voice_rec.drafts.get_mut(&place).is_some_and(|h| h.draft.tick(ms, db)) {
             if self.voice_stop(&place, cx) {
-                self.notify_error(vn::AT_LIMIT, cx);
+                self.notify_error(vn::AT_LIMIT.text(), cx);
             }
             return false;
         }
@@ -250,7 +250,7 @@ impl GuildApp {
         let why = match stopped {
             Ok(ms) => match held.draft.stopped(ms) {
                 Stopped::Kept => return true,
-                Stopped::TooShort => vn::TOO_SHORT.to_string(),
+                Stopped::TooShort => vn::TOO_SHORT.text().to_string(),
             },
             Err(e) => vn::record_failed(&e),
         };

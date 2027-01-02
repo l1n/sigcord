@@ -59,6 +59,7 @@ pub mod spam;
 pub mod place;
 pub mod app_invite;
 pub mod app_words;
+pub mod button_words;
 pub mod independence;
 pub mod flavour;
 pub mod thread_words;
@@ -78,6 +79,7 @@ pub use control::ReactionEmoji;
 pub use ids::*;
 pub use manifest::*;
 
+// Not translated: for us.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("decode error: {0}")]
@@ -86,4 +88,5 @@ pub enum Error {
 
 /// How a bot's answer for one person starts (sent to them 1:1): our apps
 /// show it in the channel it names, marked as only theirs.
+// Not translated: every app knows such an answer by it.
 pub const EPHEMERAL_HEAD: &str = "🔒 Only you can see this · ";

@@ -44,7 +44,7 @@ impl GifSearch {
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_gifs));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_gifs.text()));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => this.gif_typed(cx),
             InputEvent::PressEnter { .. } => {
@@ -120,7 +120,7 @@ impl GuildApp {
                     .when(!saved, |d| d.shows_over(group.clone()))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon(if saved { "star-fill" } else { "star" }, px(16.)).text_color(if saved { rgb(0xf0b232) } else { t::text_strong() }))
-                    .says_tip(if saved { gif_words::SAVED } else { gif_words::SAVE })
+                    .says_tip(if saved { gif_words::SAVED.text() } else { gif_words::SAVE.text() })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.save_gif(r.clone(), ai, k.clone(), cx)
@@ -139,7 +139,7 @@ impl GuildApp {
                     Ok(Ok(_)) => {
                         this.gifs_saved.insert(key);
                     }
-                    Ok(Err(guild_core::ClientError::Invalid(why))) => this.notify_error(format!("Couldn't save it: {why}."), cx),
+                    Ok(Err(guild_core::ClientError::Invalid(why))) => this.notify_error(format!("Couldn't save it: {}.", &*why), cx),
                     Ok(Err(e)) => this.notify_error(format!("Couldn't save it: {e}"), cx),
                     Err(e) => this.notify_error(format!("Couldn't save it: {e}"), cx),
                 }
@@ -211,7 +211,7 @@ impl GuildApp {
             .flex()
             .items_center()
             .gap_1()
-            .child(tab("gif-tab-favourites", "star", gif_words::FAVOURITES, !on_search).on_click(cx.listener(|this, _, _, cx| {
+            .child(tab("gif-tab-favourites", "star", gif_words::FAVOURITES.text(), !on_search).on_click(cx.listener(|this, _, _, cx| {
                 this.gif.on_search = false;
                 cx.notify()
             })))
@@ -237,7 +237,7 @@ impl GuildApp {
     fn render_gif_favourites(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let gifs = self.client.gifs();
         let mut grid = div().id("gif-grid").h(self.list_height(372., 130.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().gap_2().content_start();
-        grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(gif_words::FAVOURITES.to_uppercase()));
+        grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(gif_words::FAVOURITES.text().to_uppercase()));
         if gifs.is_empty() {
             grid = grid.child(
                 div()
@@ -250,7 +250,7 @@ impl GuildApp {
                     .gap_2()
                     .child(tw::icon("star", px(32.)).text_color(t::faint()))
                     // Core's words, the phone's too (its own way to save).
-                    .child(div().text_sm().text_color(t::text()).words(gif_words::NONE_YET))
+                    .child(div().text_sm().text_color(t::text()).words(gif_words::NONE_YET.text()))
                     .child(div().text_xs().text_color(t::muted()).text_center().child(gif_words::none_yet_note(false))),
             );
         }
@@ -291,7 +291,7 @@ impl GuildApp {
                             .shows_over(group)
                             .hover(|s| s.bg(t::danger()))
                             .child(tw::icon("star-off", px(14.)).text_color(t::on_fill()))
-                            .says_tip(gif_words::REMOVE)
+                            .says_tip(gif_words::REMOVE.text())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.remove_gif(remove_id.clone(), cx)
@@ -318,9 +318,9 @@ impl GuildApp {
                 .gap_2()
                 .child(tw::icon("search", px(36.)).text_color(t::faint()))
                 // Core's words, the phone's too.
-                .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(gif_words::SEARCH_OFF))
-                .child(div().text_sm().text_color(t::muted()).text_center().words(gif_words::SEARCH_OFF_NOTE))
-                .child(div().pt_1().child(Button::new("gif-open-settings").primary().small().label(gif_words::OPEN_SETTINGS).on_click(cx.listener(|this, _, window, cx| {
+                .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(gif_words::SEARCH_OFF.text()))
+                .child(div().text_sm().text_color(t::muted()).text_center().words(gif_words::SEARCH_OFF_NOTE.text()))
+                .child(div().pt_1().child(Button::new("gif-open-settings").primary().small().label(gif_words::OPEN_SETTINGS.text()).on_click(cx.listener(|this, _, window, cx| {
                     this.composer_picker = None;
                     cx.notify();
                     super::safety::open_user_settings(cx.entity(), window, cx);
@@ -455,7 +455,7 @@ impl GuildApp {
                     .when(!saved, |d| d.shows_over(group))
                     .hover(|s| s.bg(rgba(0x000000f0)))
                     .child(tw::icon(if saved { "star-fill" } else { "star" }, px(14.)).text_color(if saved { rgb(0xf0b232) } else { t::on_fill() }))
-                    .says_tip(if saved { gif_words::SAVED } else { gif_words::SAVE })
+                    .says_tip(if saved { gif_words::SAVED.text() } else { gif_words::SAVE.text() })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.save_found_gif(save.clone(), cx)
@@ -646,6 +646,7 @@ impl GuildApp {
     pub fn debug_gif_settings(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer_picker = None;
         let form = super::safety::open_user_settings(cx.entity(), window, cx);
+        form.read(cx).scroll.scroll_to_item(super::safety::GIFS);
         let key = key.to_string();
         form.update(cx, |f, cx| f.gif.update(cx, |g, cx| g.key.update(cx, |s, cx| s.set_value(key, window, cx))));
     }

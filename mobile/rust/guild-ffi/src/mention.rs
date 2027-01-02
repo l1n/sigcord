@@ -14,6 +14,7 @@
 //!   send_attachment; a range that doesn't fit stays as typed)
 //! ```
 
+use crate::refusal::{bad_request, err_json};
 use super::Session;
 use guild_core::client::group_id;
 use guild_core::emoji::complete::SUGGESTIONS;
@@ -46,10 +47,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !method.starts_with("mention_") && method != "emoji_suggestions" {
         return None;
     }
-    let out = serde_json::from_value::<MentionReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<MentionReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 

@@ -98,12 +98,12 @@ fn what_people_are_told() {
         (Why::TooBig, "This video is over 100 MB, too big to play here."),
         (Why::TooLong, "This video is over 2 hours long, too long to play here."),
         (Why::TooLarge(7680, 4320), "This video's picture is 7680×4320, too large to play here."),
-        (Why::Format("VP9".into()), "This video is VP9, which doesn't play here."),
+        (Why::Format(Format::Named("VP9")), "This video is VP9, which doesn't play here."),
         (Why::Damaged, "This video is damaged, so it can't play here."),
     ] {
         assert_eq!(why.say(), say);
     }
-    assert_eq!(no_sound("Opus"), "This video's sound is Opus, which doesn't play here");
+    assert_eq!(no_sound(&Format::Named("Opus")), "This video's sound is Opus, which doesn't play here");
 }
 
 #[test]
@@ -286,10 +286,10 @@ fn formats_it_doesnt_decode_are_named() {
         f[at..at + 4].copy_from_slice(kind);
         frames(f).unwrap_err()
     };
-    assert_eq!(named(b"vp09"), Why::Format("VP9".into()));
-    assert_eq!(named(b"av01"), Why::Format("AV1".into()));
-    assert_eq!(named(b"apcn"), Why::Format("ProRes".into()));
-    assert_eq!(frames(b"\x1a\x45\xdf\xa3\x01\x00\x00\x00\x00\x00\x00\x23\x42\x86".to_vec()).unwrap_err(), Why::Format("WebM".into()));
+    assert_eq!(named(b"vp09"), Why::Format(Format::Named("VP9")));
+    assert_eq!(named(b"av01"), Why::Format(Format::Named("AV1")));
+    assert_eq!(named(b"apcn"), Why::Format(Format::Named("ProRes")));
+    assert_eq!(frames(b"\x1a\x45\xdf\xa3\x01\x00\x00\x00\x00\x00\x00\x23\x42\x86".to_vec()).unwrap_err(), Why::Format(Format::Named("WebM")));
     assert_eq!(frames(b"not a video at all, whatever it's called".to_vec()).unwrap_err(), Why::Damaged);
     assert_eq!(frames(vec![]).unwrap_err(), Why::Damaged);
 }
@@ -571,7 +571,7 @@ fn sound_and_picture_keep_together() {
         hands.on(10);
         (p.status().position > at + 0.3).then_some(())
     });
-    assert_eq!(p.silent().as_deref(), Some(NO_OUTPUT));
+    assert_eq!(p.silent().as_deref(), Some(NO_OUTPUT.text()));
 }
 
 /// A video whose sound is in another format plays, and says so; so does
@@ -581,7 +581,7 @@ fn a_video_plays_without_its_sound() {
     let mut opus = COLOURS.to_vec();
     let at = find(&opus, b"mp4a", 0);
     opus[at..at + 4].copy_from_slice(b"Opus");
-    for (bytes, says) in [(opus.as_slice(), "This video's sound is Opus, which doesn't play here"), (COLOURS, NO_OUTPUT)] {
+    for (bytes, says) in [(opus.as_slice(), "This video's sound is Opus, which doesn't play here"), (COLOURS, NO_OUTPUT.text())] {
         let (file, hands) = (File::new(bytes), Hands::new());
         let p = hands.open(&file, SMALL, Some(Box::new(|_| None)));
         until("ready", || p.status().ready.then_some(()));
@@ -612,5 +612,5 @@ fn a_video_that_cant_play_says_why() {
 #[test]
 fn where_else_it_plays() {
     assert!(elsewhere(DesktopOs::Web).starts_with("Download"));
-    assert_eq!(elsewhere(DesktopOs::Mac), ELSEWHERE);
+    assert_eq!(elsewhere(DesktopOs::Mac), ELSEWHERE.text());
 }

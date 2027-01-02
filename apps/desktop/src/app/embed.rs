@@ -31,7 +31,7 @@ impl GuildApp {
                         .child(img(image).w(px(w)).h(px(h)))
                         // The picture opens in the viewer, with Open link
                         // there, as Discord's embeds do (viewer.rs).
-                        .says(guild_core::spoken::words().show_picture)
+                        .says(guild_core::spoken::words().show_picture.text())
                         .on_click(cx.listener(move |this, _, window, cx| this.view_preview(att.clone(), url.clone(), window, cx)))
                         .into_any_element()
                 }

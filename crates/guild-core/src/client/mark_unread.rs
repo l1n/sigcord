@@ -27,7 +27,7 @@ impl Client {
     /// (`unread_marker`).
     pub fn mark_unread(&self, r: &MessageRef) -> CResult<()> {
         if !self.inner.engine.lock().unwrap().mark_unread_from(r) {
-            return Err(ClientError::Invalid("That message can't be marked unread.".into()));
+            return Err(ClientError::Invalid(word!("That message can't be marked unread.").into()));
         }
         self.emit(vec![Change::Messages { group: r.group }, Change::Servers]);
         Ok(())
@@ -38,7 +38,7 @@ impl Client {
     /// next opened. Nothing is sent.
     pub fn mark_chat_unread(&self, group: &GroupId) -> CResult<()> {
         if !self.inner.engine.lock().unwrap().mark_chat_unread(group) {
-            return Err(ClientError::Invalid("That chat can't be marked unread.".into()));
+            return Err(ClientError::Invalid(word!("That chat can't be marked unread.").into()));
         }
         self.emit(vec![Change::Servers]);
         Ok(())

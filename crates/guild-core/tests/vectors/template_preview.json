@@ -9,8 +9,7 @@
     "text": "{\"template\": 1, \"name\": \"Owls\", \"everyone_permissions\": 3}"
    },
    "out": {
-    "name": "Owls",
-    "summary": "1 channel · 0 roles · 0 categories",
+    "line": "Owls — 1 channel · 0 roles · 0 categories",
     "error": null
    }
   },
@@ -19,8 +18,7 @@
     "text": "{\"template\": 1, \"name\": \"Night Owls\", \"everyone_permissions\": 3, \"roles\": [{\"id\": \"r1\", \"name\": \"Mod\", \"color\": 0, \"position\": 2, \"permissions\": 0}, {\"id\": \"r2\", \"name\": \"VIP\", \"color\": 0, \"position\": 1, \"permissions\": 0}], \"categories\": [{\"id\": \"c1\", \"name\": \"Text\", \"position\": 0}], \"channels\": [{\"name\": \"general\"}, {\"name\": \"random\"}], \"automod\": {\"words\": [\"spam\"]}, \"rules\": [\"Be kind\"]}"
    },
    "out": {
-    "name": "Night Owls",
-    "summary": "2 channels · 2 roles · 1 category · AutoMod · 1 rule",
+    "line": "Night Owls — 2 channels · 2 roles · 1 category · AutoMod · 1 rule",
     "error": null
    }
   },
@@ -29,8 +27,7 @@
     "text": "{\"template\": 2, \"name\": \"Later\", \"everyone_permissions\": 3}"
    },
    "out": {
-    "name": null,
-    "summary": null,
+    "line": null,
     "error": "template format 2 (this app reads 1)"
    }
   }

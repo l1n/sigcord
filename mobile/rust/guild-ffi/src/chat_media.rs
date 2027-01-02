@@ -17,6 +17,7 @@
 //! page can be short, or empty, with a `next`. A list that's open is asked
 //! for again, down to where it had got, when its chat's messages change.
 
+use crate::refusal::{bad_request, err_json};
 use super::Session;
 use guild_core::chat_media::{Cursor, Tab, PAGE};
 use guild_core::ids::GroupId;
@@ -53,13 +54,14 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
         "chat_media_again" => true,
         _ => return None,
     };
-    Some(match serde_json::from_value::<Ask>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|a| handle(s, a, again)) {
+    Some(match serde_json::from_value::<Ask>(head).map_err(bad_request).and_then(|a| handle(s, a, again)) {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
 fn handle(s: &Arc<Session>, a: Ask, again: bool) -> anyhow::Result<Value> {
+    // Not translated: the app's own mistake.
     let g = GroupId::from_base64(&a.group).map_err(|e| anyhow::anyhow!("bad group id: {e}"))?;
     let c = s.client()?;
     let thread = a.thread.as_deref();

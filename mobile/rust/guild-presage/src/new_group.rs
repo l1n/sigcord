@@ -43,6 +43,7 @@ async fn candidates(
 ) -> BResult<Vec<GroupMemberCandidate>> {
     let mut out: Vec<GroupMemberCandidate> = vec![];
     for a in members {
+        // Not translated: ours, or Signal's, and nothing a person can mend.
         let aci = crate::mapping::uuid_of(a).map(LAci::from).ok_or_else(|| other(format!("not an ACI: {}", a.0)))?;
         if aci == me || out.iter().any(|c| c.service_id == ServiceId::from(aci)) {
             continue;

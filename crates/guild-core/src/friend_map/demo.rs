@@ -3,6 +3,8 @@
 //! Presidio (the area the map crate's test tiles cover); the others only send
 //! what an app would: two together, one far away, one approximate and one
 //! out of reach. Nothing here ever reads a real location.
+//!
+//! Not translated: the demo's own places and people.
 
 use super::places::PlaceKind;
 use super::shape::{Answer, AskKind, BurstArt};
@@ -277,6 +279,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_demos_friends_read_well_and_are_found() {
+        crate::ids::steady_clock();
         let demo = crate::demo::start(None, false).await.unwrap();
         let start = std::time::Instant::now();
         let v = loop {
@@ -293,8 +296,9 @@ mod tests {
         assert_eq!(look("Ada").battery, None, "81% is nobody's news");
         let grace = look("Grace");
         assert!(grace.battery.as_ref().unwrap().charging);
-        assert_eq!(grace.doing.as_deref(), v.friends.iter().find(|f| f.name == "Grace").and_then(|f| f.status.as_ref()).map(|s| s.line.as_str()));
-        assert!(grace.doing.is_some() && grace.line == grace.doing.clone().unwrap(), "{grace:?}");
+        assert_eq!(Some(&grace.line), v.friends.iter().find(|f| f.name == "Grace").and_then(|f| f.status.as_ref()).map(|s| &s.line));
+        let doing = grace.doing.as_ref().unwrap();
+        assert!(doing.0[0].bold && doing.0[0].text == grace.line, "{grace:?}");
         assert!(["On the way", "Nearly there"].contains(&grace.pin.as_deref().unwrap()), "{grace:?}");
         assert!(grace.near.ends_with("just now") && grace.near.contains(" away · "), "{}", grace.near);
         // Under all that, a card has only what's left to say.

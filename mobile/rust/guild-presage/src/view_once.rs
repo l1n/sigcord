@@ -14,6 +14,7 @@ use crate::{mapping, other, Mgr};
 /// The sync for a view-once message we opened here (padding is added as
 /// it goes).
 pub(crate) fn opened(target: &MessageRef) -> BResult<SyncMessage> {
+    // Not translated: ours, or Signal's, and nothing a person can mend.
     let u = mapping::uuid_of(&target.author).ok_or_else(|| other("bad ACI"))?;
     Ok(SyncMessage {
         content: Some(SyncContent::ViewOnceOpen(ViewOnceOpen {

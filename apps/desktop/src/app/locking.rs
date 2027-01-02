@@ -187,7 +187,7 @@ impl GuildApp {
 impl safety::UserSettings {
     /// Down to App lock.
     pub fn debug_show_app_lock(&mut self, cx: &mut Context<Self>) {
-        self.scroll.scroll_to_top_of_item(9);
+        self.scroll.scroll_to_top_of_item(safety::APP_LOCK);
         cx.notify();
     }
 }

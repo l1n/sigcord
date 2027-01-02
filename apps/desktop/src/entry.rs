@@ -135,7 +135,7 @@ pub fn drawing(d: Drawing, width: f32, look: Look) -> impl IntoElement {
 /// The code's squares, dark on white whatever the theme (cameras want it
 /// so), in sigcord's coral bubble; `side` is the code's own.
 pub fn code(modules: Option<Rc<(usize, Vec<bool>)>>, side: f32, look: Look) -> impl IntoElement {
-    let words = if modules.is_some() { guild_core::entry::CODE } else { guild_core::entry::CODE_COMING };
+    let words = if modules.is_some() { guild_core::entry::CODE.text() } else { guild_core::entry::CODE_COMING.text() };
     let squares = canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -250,7 +250,8 @@ pub fn button(id: &'static str, label: &str, kind: Kind, look: &Look, press: imp
             }
             Kind::Link => d.py(px(10.)).text_color(look.link()).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).hover(|s| s.opacity(0.8)),
         })
-        .child(label.to_string())
+        // A long one in another language takes two lines.
+        .child(div().min_w_0().child(label.to_string()))
         .says(label.to_string())
         .on_click(press)
 }
@@ -284,12 +285,7 @@ pub fn left(until: u64, now: u64, look: Look) -> impl IntoElement {
     )
     .flex_none()
     .size(px(20.));
-    let words = Line(vec![
-        guild_core::entry::Span { text: format!("{} ", l.before), bold: false },
-        guild_core::entry::Span { text: l.time, bold: true },
-        guild_core::entry::Span { text: format!(" {}", l.after), bold: false },
-    ]);
-    let drawn = div().flex().items_center().gap(px(8.)).pl(px(8.)).pr(px(13.)).py(px(6.)).rounded(px(20.)).bg(look.card()).child(ring).child(line(&words, 13.5, 18., &look));
+    let drawn = div().flex().items_center().gap(px(8.)).pl(px(8.)).pr(px(13.)).py(px(6.)).rounded(px(20.)).bg(look.card()).child(ring).child(line(&l.line, 13.5, 18., &look));
     div().flex_none().words_as(l.aloud, drawn)
 }
 

@@ -7,7 +7,7 @@ use super::palette::{self, Ramp};
 use super::{Color, Paper, Place, Reset, Styles, MOST_CUSTOM};
 use crate::confirm::Confirm;
 use crate::lang::Word;
-use crate::word;
+use crate::{tr, tr_n, word};
 use super::said::swatch;
 use serde::{Deserialize, Serialize};
 
@@ -17,10 +17,13 @@ pub const MENU: Word = word!("Chat Color & Wallpaper");
 /// Under it, in Settings.
 pub const NOTE: Word = word!("Your name and the Send button in a chat, and what's behind its messages. Only you see it, on this device.");
 
+/// Its button in the computer's Settings, as a screen reader says it.
+pub const OPEN_SAYS: Word = word!("Change, Chat color & wallpaper", in "the Change button beside that setting, as a screen reader says it");
+
 /// Signal's "Dark mode dims wallpaper", whose setting comes in as this
 /// one: it's for light themes too, and what off does isn't to be guessed.
-const MATCH: &str = "Match wallpaper to theme";
-const MATCH_NOTE: &str = "Off: the wallpaper as it is, with messages on see-through cards.";
+const MATCH: Word = word!("Match wallpaper to theme", in "a switch");
+const MATCH_NOTE: Word = word!("Off: the wallpaper as it is, with messages on see-through cards.");
 
 /// What says the page is there: in Settings (`title`, with `note` under
 /// it), and in the menus of a chat, a channel and a server.
@@ -87,6 +90,9 @@ pub struct ColorSwatch {
     /// without a wallpaper it goes with).
     pub ramp: Option<Ramp>,
     pub on: bool,
+    /// For one of ours, what a screen reader says on each of
+    /// `custom_menu`: what it does, and to which.
+    pub menu_says: Option<[String; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -167,9 +173,9 @@ pub struct Names<'a> {
 
 fn whom(place: &Place, names: &Names) -> String {
     match place {
-        Place::All => "For all chats".into(),
-        Place::Server(_) => format!("For every channel in {}", names.place),
-        Place::Chat(_) => format!("For {}", names.place),
+        Place::All => tr!("For all chats", in "whom a chat color and a wallpaper are chosen for").into(),
+        Place::Server(_) => tr!("For every channel in {server}", in "whom a chat color and a wallpaper are chosen for", server = names.place),
+        Place::Chat(_) => tr!("For {chat}", in "whom a chat color and a wallpaper are chosen for", chat = names.place),
     }
 }
 
@@ -184,19 +190,25 @@ impl Styles {
         // Where a place with nothing of its own gets it from.
         let from = |has: fn(&super::Choice) -> bool| {
             let server = chain.iter().skip(1).any(|p| matches!(p, Place::Server(_)) && self.places.get(p).is_some_and(has));
-            format!("Same as {}", if server { names.server } else { "all chats" })
+            if server {
+                tr!("Same as {server}", in "the chat color or wallpaper: it's the server's", server = names.server)
+            } else {
+                tr!("Same as all chats", in "the chat color or wallpaper: it's what's chosen for all chats").into()
+            }
         };
         let auto = Color::Auto;
         let chosen = own.color.as_ref().or((place == Place::All).then_some(&auto));
-        let mut colors = vec![ColorSwatch { pick: Color::Auto, name: "Auto".into(), spoken: String::new(), ramp: self.ramp_of(&Color::Auto, wall), on: false }];
-        colors.extend(palette::COLORS.iter().map(|p| ColorSwatch { pick: Color::Preset { id: p.id.into() }, name: p.name.into(), spoken: String::new(), ramp: Some(p.ramp), on: false }));
+        let mut colors = vec![ColorSwatch { pick: Color::Auto, name: tr!("Auto", in "a chat color: the wallpaper's").into(), spoken: String::new(), ramp: self.ramp_of(&Color::Auto, wall), on: false, menu_says: None }];
+        colors.extend(palette::COLORS.iter().map(|p| ColorSwatch { pick: Color::Preset { id: p.id.into() }, name: p.name.text().into(), spoken: String::new(), ramp: Some(p.ramp), on: false, menu_says: None }));
         let many = self.custom.len() > 1;
-        colors.extend(self.custom.iter().enumerate().map(|(i, c)| ColorSwatch {
-            pick: Color::Custom { id: c.id.clone() },
-            name: if many { format!("Custom color {}", i + 1) } else { "Custom color".into() },
-            spoken: String::new(),
-            ramp: Some(c.ramp),
-            on: false,
+        colors.extend(self.custom.iter().enumerate().map(|(i, c)| {
+            let name = if many { tr!("Custom color {number}", in "one of your own chat colors", number = i + 1) } else { tr!("Custom color", in "your own chat color").into() };
+            let menu_says = [
+                tr!("Edit, {color}", in "a button beside one of your own chat colors, as a screen reader says it", color = name),
+                tr!("Duplicate, {color}", in "a button beside one of your own chat colors, as a screen reader says it", color = name),
+                tr!("Delete, {color}", in "a button beside one of your own chat colors, as a screen reader says it", color = name),
+            ];
+            ColorSwatch { pick: Color::Custom { id: c.id.clone() }, name, spoken: String::new(), ramp: Some(c.ramp), on: false, menu_says: Some(menu_says) }
         }));
         let bare = wall.is_none();
         for s in &mut colors {
@@ -207,10 +219,11 @@ impl Styles {
         let none_on = bare && (place == Place::All || own.wallpaper.is_some() || self.wallpaper(&chain[chain.len().min(1)..]).is_none_or(|w| w.paper == Paper::None));
         // One that's picked is as the one before it was (`set_paper`).
         let dim = own.wallpaper.as_ref().is_none_or(|w| w.dim);
-        let mut papers = vec![PaperSwatch { pick: Paper::None, name: "None", spoken: "None".into(), mini: None, on: none_on }];
+        let none = tr!("None", in "a wallpaper: none");
+        let mut papers = vec![PaperSwatch { pick: Paper::None, name: none, spoken: none.into(), mini: None, on: none_on }];
         papers.extend(palette::WALLPAPERS.iter().map(|(p, _)| {
             let pick = Paper::Preset { id: p.id.into() };
-            PaperSwatch { on: own.wallpaper.as_ref().is_some_and(|w| w.paper == pick), pick, name: p.name, spoken: swatch(p.name, Some(p.ramp)), mini: Mini::of(p.ramp, dim, theme) }
+            PaperSwatch { on: own.wallpaper.as_ref().is_some_and(|w| w.paper == pick), pick, name: p.name.text(), spoken: swatch(p.name.text(), Some(p.ramp)), mini: Mini::of(p.ramp, dim, theme) }
         }));
         let photo = match own.wallpaper.as_ref().map(|w| &w.paper) {
             Some(Paper::Photo { id, blur }) => Some((id.clone(), *blur)),
@@ -218,10 +231,10 @@ impl Styles {
         };
         let mut switches = vec![];
         if let Some((_, on)) = photo {
-            switches.push(Switch { id: SwitchId::Blur, label: "Blur photo", note: None, on });
+            switches.push(Switch { id: SwitchId::Blur, label: tr!("Blur photo", in "a switch: the wallpaper"), note: None, on });
         }
         if let Some(w) = own.wallpaper.as_ref().filter(|w| w.paper != Paper::None) {
-            switches.push(Switch { id: SwitchId::Dim, label: MATCH, note: Some(MATCH_NOTE), on: w.dim });
+            switches.push(Switch { id: SwitchId::Dim, label: MATCH.text(), note: Some(MATCH_NOTE.text()), on: w.dim });
         }
         let color_value = match colors.iter().find(|s| s.on) {
             Some(s) => s.name.clone(),
@@ -229,27 +242,31 @@ impl Styles {
         };
         let paper_value = match (papers.iter().find(|s| s.on), &photo) {
             (Some(s), _) => s.name.to_string(),
-            (None, Some(_)) => "Photo".into(),
+            (None, Some(_)) => tr!("Photo", in "the wallpaper: a photo of yours").into(),
             (None, None) => from(|c| c.wallpaper.is_some()),
         };
         Page {
             title: TITLE.text(),
             whom: whom(&place, names),
-            note: "Only you see it, on this device. Auto matches the color to the wallpaper.",
+            note: tr!("Only you see it, on this device. Auto matches the color to the wallpaper."),
             look: look(&worn, theme),
-            head: if place == Place::All { "Preview".into() } else { names.place.into() },
+            head: if place == Place::All { tr!("Preview", in "a heading: how chats will look").into() } else { names.place.into() },
             hint: names.hint.into(),
             preview: [
-                Line { name: "A friend".into(), text: "Here's how messages look.", when: "9:41", mine: false },
-                Line { name: names.me.into(), text: "Your name and the Send button take the chat's color.", when: "9:42", mine: true },
+                Line { name: tr!("A friend", in "a made-up name, over a message that shows how chats will look").into(), text: tr!("Here's how messages look.", in "a made-up message"), when: "9:41", mine: false },
+                Line { name: names.me.into(), text: tr!("Your name and the Send button take the chat's color.", in "a made-up message"), when: "9:42", mine: true },
             ],
-            color: Section { title: "Chat color", value: color_value },
+            color: Section { title: tr!("Chat color", in "a heading"), value: color_value },
             colors,
-            add: (self.custom.len() < MOST_CUSTOM).then_some("New color"),
-            custom_menu: ["Edit", "Duplicate", "Delete"],
-            wallpaper: Section { title: "Wallpaper", value: paper_value },
+            add: (self.custom.len() < MOST_CUSTOM).then_some(tr!("New color", in "a button: makes a chat color of your own")),
+            custom_menu: [
+                tr!("Edit", in "a button: changes one of your own chat colors"),
+                tr!("Duplicate", in "a button: makes another like one of your own chat colors"),
+                tr!("Delete", in "a button: deletes one of your own chat colors"),
+            ],
+            wallpaper: Section { title: tr!("Wallpaper", in "a heading"), value: paper_value },
             papers,
-            photo: PhotoRow { label: "Your photo", spoken: "Your photo, choose from photos", blur: photo.as_ref().is_some_and(|p| p.1), id: photo.map(|p| p.0) },
+            photo: PhotoRow { label: tr!("Your photo", in "a button: a photo as the wallpaper"), spoken: tr!("Your photo, choose from photos", in "the button for a photo as the wallpaper, as a screen reader says it"), blur: photo.as_ref().is_some_and(|p| p.1), id: photo.map(|p| p.0) },
             switches,
             resets: self.resets(&place, own, names),
             place,
@@ -258,34 +275,41 @@ impl Styles {
 
     /// Only those that would change something.
     fn resets(&self, place: &Place, own: &super::Choice, names: &Names) -> Vec<ResetRow> {
-        let ask = |title: &str, body: String| Confirm { title: title.into(), body, action: "Reset".into(), ..Default::default() };
+        let ask = |title: &str, body: String| Confirm { title: title.into(), body, action: tr!("Reset", in "a button: goes back to the usual chat color or wallpaper").into(), ..Default::default() };
         let mut out = vec![];
         if *place != Place::All {
             if own.color.is_some() {
-                let body = format!("{} goes back to the color that's chosen for all chats.", names.place);
-                out.push(ResetRow { what: Reset::Color, label: "Reset chat color", confirm: ask("Reset chat color?", body) });
+                let body = tr!("{chat} goes back to the color that's chosen for all chats.", chat = names.place);
+                out.push(ResetRow { what: Reset::Color, label: tr!("Reset chat color", in "a button"), confirm: ask(tr!("Reset chat color?"), body) });
             }
             if own.wallpaper.is_some() {
-                let body = format!("{} goes back to the wallpaper that's chosen for all chats.", names.place);
-                out.push(ResetRow { what: Reset::Wallpaper, label: "Reset wallpaper", confirm: ask("Reset wallpaper?", body) });
+                let body = tr!("{chat} goes back to the wallpaper that's chosen for all chats.", chat = names.place);
+                out.push(ResetRow { what: Reset::Wallpaper, label: tr!("Reset wallpaper", in "a button"), confirm: ask(tr!("Reset wallpaper?"), body) });
             }
             return out;
         }
         let n = |has: fn(&super::Choice) -> bool| self.places.values().filter(|c| has(c)).count();
         let (colors, papers) = (n(|c| c.color.is_some()), n(|c| c.wallpaper.is_some()));
-        let own_too = |n: usize, what: &str| if n == 1 { format!("The one with {what} of its own too.") } else { format!("The {n} with {what} of their own too.") };
         if own.color.is_some() {
-            out.push(ResetRow { what: Reset::Color, label: "Reset default color", confirm: ask("Reset default color?", "Chats without a color of their own go back to Auto.".into()) });
+            out.push(ResetRow { what: Reset::Color, label: tr!("Reset default color", in "a button"), confirm: ask(tr!("Reset default color?"), tr!("Chats without a color of their own go back to Auto.").into()) });
         }
         if colors > 0 {
-            out.push(ResetRow { what: Reset::AllColors, label: "Reset all colors", confirm: ask("Reset all colors?", format!("Every chat goes back to Auto. {}", own_too(colors, "a color"))) });
+            out.push(ResetRow { what: Reset::AllColors, label: tr!("Reset all colors", in "a button"), confirm: ask(tr!("Reset all colors?"), tr_n!(
+                    n = colors,
+                    "Every chat goes back to Auto. The one with a color of its own too.",
+                    "Every chat goes back to Auto. The {n} with a color of their own too."
+                )) });
         }
         if own.wallpaper.is_some() {
-            let body = "Chats without a wallpaper of their own have none.".into();
-            out.push(ResetRow { what: Reset::Wallpaper, label: "Reset default wallpaper", confirm: ask("Reset default wallpaper?", body) });
+            let body = tr!("Chats without a wallpaper of their own have none.").into();
+            out.push(ResetRow { what: Reset::Wallpaper, label: tr!("Reset default wallpaper", in "a button"), confirm: ask(tr!("Reset default wallpaper?"), body) });
         }
         if papers > 0 {
-            out.push(ResetRow { what: Reset::AllWallpapers, label: "Reset all wallpapers", confirm: ask("Reset all wallpapers?", format!("No chat has a wallpaper any more. {}", own_too(papers, "a wallpaper"))) });
+            out.push(ResetRow { what: Reset::AllWallpapers, label: tr!("Reset all wallpapers", in "a button"), confirm: ask(tr!("Reset all wallpapers?"), tr_n!(
+                    n = papers,
+                    "No chat has a wallpaper any more. The one with a wallpaper of its own too.",
+                    "No chat has a wallpaper any more. The {n} with a wallpaper of their own too."
+                )) });
         }
         out
     }

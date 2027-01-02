@@ -234,12 +234,12 @@ impl Client {
         let id = pack_id.to_string();
         self.edit(server, move |m| {
             if m.emoji.iter().any(|e| e.pack.pack_id == id) {
-                return Err(ClientError::Invalid("that pack holds this server's emoji: remove them instead".into()));
+                return Err(ClientError::Invalid(word!("that pack holds this server's emoji: remove them instead").into()));
             }
             let before = m.sticker_packs.len();
             m.sticker_packs.retain(|p| p.pack.pack_id != id);
             if m.sticker_packs.len() == before {
-                return Err(ClientError::Invalid("that pack isn't in this server's stickers".into()));
+                return Err(ClientError::Invalid(word!("that pack isn't in this server's stickers").into()));
             }
             Ok(())
         })
@@ -251,7 +251,7 @@ impl Client {
     pub async fn move_sticker_pack(&self, server: &ServerId, pack_id: &str, to: usize) -> CResult<()> {
         let id = pack_id.to_string();
         self.edit(server, move |m| {
-            let from = m.sticker_packs.iter().position(|p| p.pack.pack_id == id).ok_or_else(|| ClientError::Invalid("that pack isn't in this server's stickers".into()))?;
+            let from = m.sticker_packs.iter().position(|p| p.pack.pack_id == id).ok_or_else(|| ClientError::Invalid(word!("that pack isn't in this server's stickers").into()))?;
             let p = m.sticker_packs.remove(from);
             let to = to.min(m.sticker_packs.len());
             m.sticker_packs.insert(to, p);
@@ -276,7 +276,10 @@ impl Client {
     }
 
     /// Do one of the pack view's actions, and say what was done, in the
-    /// words both apps show. Add to server adds it under the view's title.
+    /// words both apps show. Add to server adds it under the view's title
+    /// (everyone there sees it: [`title_to_share`]).
+    ///
+    /// [`title_to_share`]: crate::views::sticker_pack::StickerPackView::title_to_share
     pub async fn act_on_sticker_pack(&self, pack: &PackRef, action: crate::views::sticker_pack::PackAction, server: Option<&ServerId>) -> CResult<String> {
         use crate::views::sticker_pack::{done, PackAction};
         let view = self.sticker_pack_view(pack, server, None).await;
@@ -287,9 +290,9 @@ impl Client {
             PackAction::AddToServer => {
                 let sid = server.filter(|s| s.0 != crate::HOME).ok_or(ClientError::NoServer)?;
                 if let Some(e) = &view.error {
-                    return Err(ClientError::Invalid(e.clone()));
+                    return Err(ClientError::Invalid(e.clone().into()));
                 }
-                self.add_sticker_pack(sid, pack.clone(), &view.title).await?;
+                self.add_sticker_pack(sid, pack.clone(), view.title_to_share()).await?;
                 server_name = self.manifest(sid).map(|m| m.name).unwrap_or_default();
             }
         }

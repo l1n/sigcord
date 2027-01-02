@@ -8,6 +8,7 @@
 //! the computer.
 
 use crate::when::{self, Local};
+use crate::{lang, tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 /// Discord's caps on an event's name, description and place.
@@ -22,22 +23,22 @@ pub const LOCATION_MAX: usize = 100;
 pub fn problem(name: &str, description: &str, start: u64, end: Option<u64>, channel: Option<&str>, location: &str) -> Option<String> {
     let len = |s: &str| s.trim().chars().count();
     if name.trim().is_empty() {
-        return Some("Give the event a name.".into());
+        return Some(tr!("Give the event a name.").into());
     }
     if len(name) > NAME_MAX {
-        return Some(format!("Keep the name to {NAME_MAX} characters."));
+        return Some(tr_n!(n = NAME_MAX, "Keep the name to 1 character.", "Keep the name to {n} characters.", in "of an event"));
     }
     if len(description) > DESCRIPTION_MAX {
-        return Some(format!("Keep the description to {DESCRIPTION_MAX} characters."));
+        return Some(tr_n!(n = DESCRIPTION_MAX, "Keep the description to 1 character.", "Keep the description to {n} characters.", in "of an event"));
     }
     // Discord's rule: an end after the start, not at it.
     if end.is_some_and(|e| e <= start) {
-        return Some("The event has to end after it starts.".into());
+        return Some(tr!("The event has to end after it starts.").into());
     }
     match channel {
         Some(c) if !c.is_empty() => None,
-        _ if location.trim().is_empty() => Some("Say where it is: pick a channel, or type a place.".into()),
-        _ if len(location) > LOCATION_MAX => Some(format!("Keep the place to {LOCATION_MAX} characters.")),
+        _ if location.trim().is_empty() => Some(tr!("Say where it is: pick a channel, or type a place.", in "an event").into()),
+        _ if len(location) > LOCATION_MAX => Some(tr_n!(n = LOCATION_MAX, "Keep the place to 1 character.", "Keep the place to {n} characters.", in "where an event is")),
         _ => None,
     }
 }
@@ -55,9 +56,9 @@ pub fn default_start(now: Local) -> u64 {
 /// `status` is its view's.
 pub fn status_line(status: &str, start: Local, end: Option<Local>, now: Local, clock24: bool) -> String {
     match status {
-        "live" => "Happening now".into(),
-        "cancelled" => "Cancelled".into(),
-        "ended" => format!("Ended · {}", when::when_label(end.unwrap_or(start), now, clock24)),
+        "live" => tr!("Happening now", in "an event").into(),
+        "cancelled" => tr!("Cancelled", in "an event").into(),
+        "ended" => lang::facts([tr!("Ended", in "an event; when it did stands after it: Ended · Today at 9:00 PM").to_string(), when::when_label(end.unwrap_or(start), now, clock24)]),
         _ => when::when_label(start, now, clock24),
     }
 }
@@ -80,9 +81,8 @@ pub fn summary(statuses: &[&str]) -> EventsSummary {
         upcoming,
         live: statuses.contains(&"live"),
         label: match upcoming {
-            0 => "Events".into(),
-            1 => "1 Event".into(),
-            n => format!("{n} Events"),
+            0 => tr!("Events", in "a button and the list it opens: a server's events").into(),
+            n => tr_n!(n, "1 Event", "{n} Events", in "a button: how many events a server has coming up"),
         },
     }
 }
@@ -121,9 +121,8 @@ pub fn channels(all: &[ChannelPick]) -> Vec<ChannelPick> {
 /// The events list's line over its cards: how many are coming up.
 pub fn upcoming_line(upcoming: usize) -> String {
     match upcoming {
-        0 => "Nothing coming up".into(),
-        1 => "1 upcoming event".into(),
-        n => format!("{n} upcoming events"),
+        0 => tr!("Nothing coming up", in "a server's events").into(),
+        n => tr_n!(n, "1 upcoming event", "{n} upcoming events"),
     }
 }
 
@@ -131,34 +130,28 @@ pub fn upcoming_line(upcoming: usize) -> String {
 /// schedule one).
 pub fn empty_text(can_create: bool) -> &'static str {
     if can_create {
-        "Schedule one for a watch party, a meeting or a game night."
+        tr!("Schedule one for a watch party, a meeting or a game night.", in "under: No upcoming events")
     } else {
-        "When someone schedules one, it shows up here."
+        tr!("When someone schedules one, it shows up here.", in "under: No upcoming events")
     }
 }
 
 /// How many are interested, or None for no one ("3 interested").
 pub fn interested_line(n: u32) -> Option<String> {
-    (n > 0).then(|| format!("{n} interested"))
+    (n > 0).then(|| tr_n!(n, "{n} interested", in "how many members are, in an event"))
 }
 
 /// "Created by Ada".
 pub fn created_by(name: &str) -> String {
-    format!("Created by {name}")
+    tr!("Created by {name}", in "an event")
 }
 
 /// A card's place: its channel (as `ChannelPick::label` names it) or the
 /// place typed, and when it ends while it hasn't ("#general · until 11:00
 /// PM"). Only the phone said when it ends.
 pub fn place_line(place: &str, end: Option<Local>, over: bool, now: Local, clock24: bool) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if !place.trim().is_empty() {
-        parts.push(place.trim().to_string());
-    }
-    if let Some(e) = end.filter(|_| !over) {
-        parts.push(format!("until {}", when::when_short(e, now, clock24)));
-    }
-    parts.join(" · ")
+    let until = end.filter(|_| !over).map(|e| tr!("until {when}", in "an event's end, after where it is: #general · until 11:00 PM", when = when::when_short(e, now, clock24)));
+    lang::facts([place.trim().to_string(), until.unwrap_or_default()])
 }
 
 /// The events list's line and what it says empty, together (`sg_pure`'s
@@ -227,33 +220,33 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        events: "Events",
-        create: "Create Event",
-        empty: "No upcoming events",
-        interested: "Interested",
-        options: "Event Options",
-        edit: "Edit Event",
-        cancel: "Cancel Event",
-        delete: "Delete Event",
-        live: "Happening now",
-        details: "Details",
-        edit_title: "Edit Event",
-        save: "Save Event",
-        topic: "Event Topic",
-        topic_hint: "What's your event?",
-        description: "Description",
-        description_hint: "Tell people a little more (optional)",
-        start: "Start Date and Time",
-        end: "End Date and Time (Optional)",
-        not_set: "Not set",
-        clear: "Clear",
-        where_: "Where",
-        in_channel: "In a Channel",
-        elsewhere: "Somewhere Else",
-        channel: "Channel",
-        location: "Location",
-        location_hint: "Where is it? A place, a link…",
-        note: "Times are your local time. Members who mark it Interested get a notification when it starts.",
+        events: tr!("Events", in "a button and the list it opens: a server's events"),
+        create: tr!("Create Event", in "a button, and the form it opens"),
+        empty: tr!("No upcoming events"),
+        interested: tr!("Interested", in "a button: you are, in an event"),
+        options: tr!("Event Options", in "a button: opens an event's menu"),
+        edit: tr!("Edit Event", in "a menu's row, and the form it opens"),
+        cancel: tr!("Cancel Event", in "a menu's row: it won't take place"),
+        delete: tr!("Delete Event", in "a menu's row"),
+        live: tr!("Happening now", in "an event"),
+        details: tr!("Details", in "a button: an event's"),
+        edit_title: tr!("Edit Event", in "a menu's row, and the form it opens"),
+        save: tr!("Save Event", in "a button: what was changed about it"),
+        topic: tr!("Event Topic", in "a box in an event's form: its name"),
+        topic_hint: tr!("What's your event?", in "what the box for an event's name says while it's empty"),
+        description: tr!("Description", in "a box in an event's form"),
+        description_hint: tr!("Tell people a little more (optional)", in "what the box for an event's description says while it's empty"),
+        start: tr!("Start Date and Time", in "in an event's form"),
+        end: tr!("End Date and Time (Optional)", in "in an event's form"),
+        not_set: tr!("Not set", in "when an event ends"),
+        clear: tr!("Clear", in "a button: when an event ends, so it isn't set"),
+        where_: tr!("Where", in "a heading in an event's form"),
+        in_channel: tr!("In a Channel", in "where an event is: one of the server's"),
+        elsewhere: tr!("Somewhere Else", in "where an event is: in no channel"),
+        channel: tr!("Channel", in "a heading in an event's form: the channel it's in"),
+        location: tr!("Location", in "a box in an event's form: where it is"),
+        location_hint: tr!("Where is it? A place, a link…", in "what the box for where an event is says while it's empty"),
+        note: tr!("Times are your local time. Members who mark it Interested get a notification when it starts.", in "under an event's form"),
     }
 }
 

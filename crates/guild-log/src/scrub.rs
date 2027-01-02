@@ -18,7 +18,9 @@
 //!   brackets allowed between), and the North American (555) 123-4567,
 //!   555-123-4567, 555.123.4567 and 555 123 4567 → `[phone]`
 //! - hex longer than 16 characters, and base64 (or base64url) longer than 20
-//!   that looks random rather than like words → `…a1b`
+//!   that's padded or looks random rather than like words → `…a1b`
+//!
+//! Not translated: in the log.
 
 use std::borrow::Cow;
 
@@ -393,13 +395,14 @@ fn long_runs(s: &str) -> Option<String> {
             return None;
         }
         let core = &s[i..j];
-        if !(hex_id(core) || random(core)) {
-            return None;
-        }
         // base64's padding goes with it.
         let mut k = j;
         while k < b.len() && k - j < 2 && b[k] == b'=' {
             k += 1;
+        }
+        let ends = !b.get(k).is_some_and(|&c| run_char(c) || c == b'=');
+        if !(hex_id(core) || random(core) || (ends && padded(core, k - j))) {
+            return None;
         }
         Some((k, last3(core)))
     })
@@ -411,10 +414,19 @@ fn hex_id(t: &str) -> bool {
     t.len() > 16 && t.bytes().all(hex) && t.bytes().any(digit) && t.bytes().any(|c| c.is_ascii_alphabetic())
 }
 
+/// Longer than 20 and base64 by its `pad` (`=`s), however much it looks like
+/// words. A field's name before its `=` isn't: small letters and `_`, which
+/// padded base64 (the standard alphabet) hasn't got.
+fn padded(t: &str, pad: usize) -> bool {
+    let name = t.contains('_') && t.bytes().all(|c| c == b'_' || c.is_ascii_lowercase());
+    t.len() > 20 && pad > 0 && (t.len() + pad) % 4 == 0 && !name
+}
+
 /// Longer than 20 and not like words: letters and digits mixed, or both
 /// cases with capitals at 1 letter in 5 or more (CamelCase names have
-/// about 1 in 7, random base64 1 in 2), or the character kind (digit,
-/// capital, small letter) changing at 2 places in 5 or more.
+/// about 1 in 7, random base64 1 in 2), or both cases with two pairs of
+/// letters that words don't have, or the character kind (digit, capital,
+/// small letter) changing at 2 places in 5 or more.
 fn random(t: &str) -> bool {
     if t.len() <= 20 {
         return false;
@@ -430,11 +442,29 @@ fn random(t: &str) -> bool {
     if digits > 0 && upper + lower > 0 {
         return true;
     }
-    if upper > 0 && lower > 0 && upper * 5 >= (upper + lower) {
+    if upper > 0 && lower > 0 && (upper * 5 >= (upper + lower) || unsaid(t) >= 2) {
         return true;
     }
     let changes = chars.windows(2).filter(|w| kind(w[0]) != kind(w[1])).count();
     changes * 5 >= chars.len() * 2
+}
+
+/// By the first letter of a pair, the second ones that words don't have
+/// after it. Counted in the long CamelCase names of all we build with
+/// (38,000 of them, 2,000 our own): a pair here is in fewer than 10, and no
+/// name of ours has two. Where letters are random, 3 pairs in 10 are here.
+const UNSAID: [&[u8]; 26] = [
+    b"eo", b"hkqvwxz", b"gjvwxz", b"kz", b"", b"bdghjkpqwxz",
+    b"cjkqvwxz", b"fghjkqx", b"hijwy", b"bcdfghjklmnpqrtvwxyz", b"chjkoqrvxyz", b"hjnqz",
+    b"hjkqvxz", b"z", b"qz", b"jkqvz", b"abcdefghijklmnopqrstvwxyz", b"hjz",
+    b"jz", b"jkqvz", b"hjkquvwyz", b"cdfhjnqruvwxyz", b"fgjkqtuvxyz", b"hjlnoqruvwxz",
+    b"ghjkquvxyz", b"bcdfghjklmnpqrstuvxyz",
+];
+
+/// How many such pairs `t` has. A capital begins a word.
+fn unsaid(t: &str) -> usize {
+    let b = t.as_bytes();
+    b.windows(2).filter(|w| w[0].is_ascii_alphabetic() && w[1].is_ascii_lowercase() && UNSAID[usize::from(w[0].to_ascii_lowercase() - b'a')].contains(&w[1])).count()
 }
 
 #[cfg(test)]

@@ -339,7 +339,7 @@ class AppsTiles extends StatelessWidget {
               ListTile(
                 leading: PersonAvatar(store: store, name: c['bot_name'] as String? ?? '', seed: c['bot'] as String? ?? '', radius: 14),
                 title: Text((c['description'] as String? ?? '').isEmpty ? '/${c['name']}' : c['description'] as String),
-                subtitle: Text('/${c['name']} · ${c['bot_name']}'),
+                subtitle: Text(Pure.facts(['/${c['name']}', c['bot_name'] as String?])),
                 onTap: () => onUse(c['name'] as String),
               ),
           ]);

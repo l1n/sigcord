@@ -7,6 +7,8 @@
 //! and nothing says that a recorder made it, or where. What's kept is
 //! written anew rather than left, as a shop puts its buyer, and a program
 //! the day and itself, in the same notes.
+//!
+//! Not translated: tags' names, and what recorders write.
 
 use super::boxes::{inside, Bx};
 use super::riff::le32;

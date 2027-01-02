@@ -476,9 +476,12 @@ class Palette {
   /// A line across the messages themselves.
   static Color get line => onPaper ? Color(0xFF000000 | ((_look!['inks'] as Map)['line'] as int)) : divider;
 
+  /// What's hardest to read on there (Pure.readableInk's), if it does.
+  static Map<String, dynamic>? get ground => (_look?['ground'] as Map?)?.cast();
+
   static final _roles = <int, Color>{};
 
-  static Color _role(int c) => _roles[c] ??= Color(0xFF000000 | (onPaper ? Pure.readableInk(c, (_look!['ground'] as Map).cast()) : c));
+  static Color _role(int c) => _roles[c] ??= Color(0xFF000000 | (onPaper ? Pure.readableInk(c, ground!) : c));
 
   static Color get rail => current.rail;
   static Color get sidebar => current.sidebar;

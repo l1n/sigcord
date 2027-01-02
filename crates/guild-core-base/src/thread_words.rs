@@ -11,6 +11,8 @@
 //! composer (`gate`).
 
 use crate::when::{self, Local};
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// Discord's longest thread name; core refuses a longer one.
@@ -23,10 +25,10 @@ pub const NAME_MAX: usize = 100;
 pub fn name_of(typed: &str) -> Result<String, &'static str> {
     let name = typed.trim();
     if name.is_empty() {
-        return Err("a thread needs a name");
+        return Err(tr!("a thread needs a name", in "why it wasn't made or renamed"));
     }
     if name.chars().count() > NAME_MAX {
-        return Err("a thread's name is 100 characters at most");
+        return Err(tr!("a thread's name is 100 characters at most", in "why it wasn't made or renamed"));
     }
     Ok(name.into())
 }
@@ -44,21 +46,16 @@ pub fn suggested_name(body: &str) -> String {
 /// "No messages yet", "1 message", "12 messages".
 pub fn count_label(count: u32) -> String {
     match count {
-        0 => "No messages yet".into(),
-        1 => "1 message".into(),
-        n => format!("{n} messages"),
+        0 => tr!("No messages yet").into(),
+        n => tr_n!(n, "1 message", "{n} messages"),
     }
 }
 
 /// A thread's line in the threads list: how many messages, when the last
 /// was (if any), who started it.
 pub fn list_line(count: u32, last_at: Option<Local>, now: Local, clock24: bool, started_by: &str) -> String {
-    let mut parts = vec![count_label(count)];
-    if let Some(at) = last_at.filter(|a| a.ms > 0) {
-        parts.push(when::when_label(at, now, clock24));
-    }
-    parts.push(format!("started by {started_by}"));
-    parts.join(" · ")
+    let last = last_at.filter(|a| a.ms > 0).map(|at| when::when_label(at, now, clock24));
+    lang::facts([count_label(count), last.unwrap_or_default(), tr!("started by {name}", in "a thread, after how many messages it has: 3 messages · started by Ada", name = started_by)])
 }
 
 /// Create Thread's or Rename Thread's dialog.
@@ -78,49 +75,56 @@ pub struct NameForm {
 /// Create Thread on a message saying `body`.
 pub fn create_form(body: &str) -> NameForm {
     NameForm {
-        title: "Create Thread".into(),
-        note: "Give the thread a name. Replies in it stay out of the channel, like Discord.".into(),
-        hint: "Thread name".into(),
+        title: tr!("Create Thread", in "a dialog's title, and its button").into(),
+        note: tr!("Give the thread a name. Replies in it stay out of the channel, like Discord.").into(),
+        hint: tr!("Thread name", in "what the box says while it's empty").into(),
         name: suggested_name(body),
         max: NAME_MAX,
-        action: "Create Thread".into(),
+        action: tr!("Create Thread", in "a dialog's title, and its button").into(),
     }
 }
 
 /// Rename Thread, for the thread now named `name`.
 pub fn rename_form(name: &str) -> NameForm {
-    NameForm { title: "Rename Thread".into(), note: String::new(), hint: "Thread name".into(), name: name.into(), max: NAME_MAX, action: "Save".into() }
+    NameForm {
+        title: RENAME.text().into(),
+        note: String::new(),
+        hint: tr!("Thread name", in "what the box says while it's empty").into(),
+        name: name.into(),
+        max: NAME_MAX,
+        action: tr!("Save", in "a button: a thread's new name").into(),
+    }
 }
 
 /// The thread menus' and panel's words, Discord's Title Case. The phone
 /// wrote its menu in sentence case ("Rename thread", "Edit tags", "Post
 /// tags"); its sheet's notes under Archive and Delete are both apps' now.
-pub const THREADS: &str = "Threads";
-pub const RENAME: &str = "Rename Thread";
-pub const ARCHIVE: &str = "Archive Thread";
-pub const UNARCHIVE: &str = "Unarchive Thread";
-pub const DELETE: &str = "Delete Thread";
-pub const OPTIONS: &str = "Thread Options";
-pub const ADD_TAGS: &str = "Add Tags";
-pub const EDIT_TAGS: &str = "Edit Tags";
+pub const THREADS: Word = word!("Threads", in "a button and the list it opens: a channel's threads");
+pub const RENAME: Word = word!("Rename Thread", in "a menu's row, and its dialog's title");
+pub const ARCHIVE: Word = word!("Archive Thread", in "a menu's row");
+pub const UNARCHIVE: Word = word!("Unarchive Thread", in "a menu's row: it was archived");
+pub const DELETE: Word = word!("Delete Thread", in "a menu's row");
+pub const OPTIONS: Word = word!("Thread Options", in "a button: opens a thread's menu");
+pub const ADD_TAGS: Word = word!("Add Tags", in "a menu's row: to a forum post that has none");
+pub const EDIT_TAGS: Word = word!("Edit Tags", in "a menu's row: a forum post's");
 /// Retagging a post: its dialog's title, and what it says over the tags.
-pub const POST_TAGS: &str = "Post Tags";
-pub const TAGS_NONE: &str = "This forum has no tags. Add some in its channel settings.";
-pub const TAGS_PICK: &str = "Pick the tags that fit this post.";
+pub const POST_TAGS: Word = word!("Post Tags", in "a dialog's title: the tags of a forum post");
+pub const TAGS_NONE: Word = word!("This forum has no tags. Add some in its channel settings.");
+pub const TAGS_PICK: Word = word!("Pick the tags that fit this post.");
 /// Under Archive Thread and Delete Thread, where a menu has room for it.
-pub const ARCHIVE_NOTE: &str = "Hidden from the active list; it can still be read.";
-pub const DELETE_NOTE: &str = "Its messages stay in Signal as replies.";
+pub const ARCHIVE_NOTE: Word = word!("Hidden from the active list; it can still be read.", in "under: Archive Thread");
+pub const DELETE_NOTE: Word = word!("Its messages stay in Signal as replies.", in "under: Delete Thread");
 /// A channel with no threads. The computer said "Hover a message", the
 /// phone "Long-press a message": both open a message's menu.
-pub const EMPTY_TITLE: &str = "There are no threads.";
-pub const EMPTY_BODY: &str = "Open a message's menu and pick Create Thread to keep a side conversation out of the channel.";
+pub const EMPTY_TITLE: Word = word!("There are no threads.");
+pub const EMPTY_BODY: Word = word!("Open a message's menu and pick Create Thread to keep a side conversation out of the channel.");
 
 /// Under a thread's first message, over its replies: how many, or (none
 /// yet) an invitation. The computer said "No replies yet" there, the
 /// phone the same at the foot with "Start the conversation."
 pub fn panel_line(count: u32) -> String {
     match count {
-        0 => "No replies yet. Start the conversation.".into(),
+        0 => tr!("No replies yet. Start the conversation.").into(),
         n => count_label(n),
     }
 }
@@ -137,11 +141,11 @@ pub struct Section {
 /// how many ("ACTIVE — 2"), and none left empty. Only the phone split it;
 /// the computer drew one list with "3 threads" over it.
 pub fn sections(archived: &[bool]) -> Vec<Section> {
-    [("ACTIVE", false), ("ARCHIVED", true)]
+    [(tr!("ACTIVE", in "a heading: threads that aren't archived"), false), (tr!("ARCHIVED", in "a heading: archived threads"), true)]
         .into_iter()
         .filter_map(|(title, a)| {
             let rows: Vec<usize> = archived.iter().enumerate().filter(|(_, x)| **x == a).map(|(i, _)| i).collect();
-            (!rows.is_empty()).then(|| Section { title: format!("{title} — {}", rows.len()), rows })
+            (!rows.is_empty()).then(|| Section { title: lang::headed(title, rows.len()), rows })
         })
         .collect()
 }
@@ -171,15 +175,15 @@ pub fn gate(archived: bool, sending: Option<bool>, must_agree: bool, can_manage:
     let act = |id: &str, label: &str| Some(GateAction { id: id.into(), label: label.into() });
     if archived {
         return Some(Gate {
-            text: "This thread is archived. It's read-only until someone who manages it unarchives it.".into(),
-            action: if can_manage { act("unarchive", "Unarchive") } else { None },
+            text: tr!("This thread is archived. It's read-only until someone who manages it unarchives it.").into(),
+            action: if can_manage { act("unarchive", tr!("Unarchive", in "a button: a thread")) } else { None },
         });
     }
     if let Some(posted) = sending {
-        let text = if posted { "Replies open once the post's thread is made." } else { "Replies open once the post has been sent." };
+        let text = if posted { tr!("Replies open once the post's thread is made.") } else { tr!("Replies open once the post has been sent.") };
         return Some(Gate { text: text.into(), action: None });
     }
-    must_agree.then(|| Gate { text: "Agree to the server's rules to reply.".into(), action: act("rules", crate::rules_words::READ_RULES) })
+    must_agree.then(|| Gate { text: tr!("Agree to the server's rules to reply.").into(), action: act("rules", crate::rules_words::READ_RULES.text()) })
 }
 
 /// The words above, for the phone (`sg_pure`'s `thread_words`).
@@ -204,21 +208,21 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        threads: THREADS,
-        rename: RENAME,
-        archive: ARCHIVE,
-        unarchive: UNARCHIVE,
-        delete: DELETE,
-        options: OPTIONS,
-        add_tags: ADD_TAGS,
-        edit_tags: EDIT_TAGS,
-        post_tags: POST_TAGS,
-        tags_none: TAGS_NONE,
-        tags_pick: TAGS_PICK,
-        archive_note: ARCHIVE_NOTE,
-        delete_note: DELETE_NOTE,
-        empty_title: EMPTY_TITLE,
-        empty_body: EMPTY_BODY,
+        threads: THREADS.text(),
+        rename: RENAME.text(),
+        archive: ARCHIVE.text(),
+        unarchive: UNARCHIVE.text(),
+        delete: DELETE.text(),
+        options: OPTIONS.text(),
+        add_tags: ADD_TAGS.text(),
+        edit_tags: EDIT_TAGS.text(),
+        post_tags: POST_TAGS.text(),
+        tags_none: TAGS_NONE.text(),
+        tags_pick: TAGS_PICK.text(),
+        archive_note: ARCHIVE_NOTE.text(),
+        delete_note: DELETE_NOTE.text(),
+        empty_title: EMPTY_TITLE.text(),
+        empty_body: EMPTY_BODY.text(),
     }
 }
 

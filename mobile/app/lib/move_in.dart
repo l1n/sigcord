@@ -79,7 +79,7 @@ class MoveNative {
   Future<Json?> ask() async => (await _call<Map>('ask'))?.cast<String, dynamic>();
 
   /// Opens the old app at its move screen: '' once it's open, else why not.
-  Future<String> openOld() async => await _call<String>('openOld') ?? 'It can’t be opened.';
+  Future<String> openOld() async => await _call<String>('openOld') ?? Pure.moveNew('cant_open');
 
   Future<void> close(String what) => _call('close', {'what': what});
 
@@ -118,10 +118,7 @@ class MoveNative {
 
 /// Why the old app's backup didn't come over ([m]: take's answer), for the
 /// start screen.
-String notTakenWords(Json m) => m['refused'] == 'space'
-    ? 'There’s no room here for what comes from the old sigcord: it needs about ${Pure.sizeText((m['need'] as num?)?.toInt() ?? 0)} free. '
-        'Make room, then try again.'
-    : 'What the old sigcord sent didn’t arrive. Try again.';
+String notTakenWords(Json m) => Pure.moveNotTaken(m['refused'] == 'space' ? Pure.sizeText((m['need'] as num?)?.toInt() ?? 0) : null);
 
 /// The old sigcord, seen from the new one with an account open
 /// (main.dart starts it): whether it's still here, running or stopped, for
@@ -249,6 +246,9 @@ class OldApp extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _leaveDemo(GuildStore s) async {
     _store = null;
+    // Nothing more of its comes up; the first screen takes down what had
+    // (Shut.forget).
+    s.notifier.stop();
     await MapExtrasHub.stop();
     try {
       await s.guild.stop();
@@ -324,22 +324,20 @@ class OldAppBanner extends StatelessWidget {
         builder: (context, _) => old.unlocked
             ? MoveLine(
                 icon: Icons.lock_open_rounded,
-                text: 'App lock was on in the old sigcord. It’s off here: anyone who has this phone unlocked can read your messages.',
-                action: 'Turn it on',
+                text: Pure.moveNew('lock_was_on'),
+                action: Pure.moveNew('lock'),
                 onAction: () => showPrivacy(context),
-                later: 'Leave it off',
+                later: Pure.moveNew('no_lock'),
                 onLater: old.unlockedSaid,
               )
             : !old.banner
             ? const SizedBox.shrink()
             : MoveLine(
                 icon: old.stopped ? Icons.check_circle_outline_rounded : Icons.info_outline_rounded,
-                text: old.stopped
-                    ? 'You’ve moved. The old sigcord has stopped, so you can uninstall it.'
-                    : 'The old sigcord is on this phone too, still running beside this one.',
-                action: old.stopped ? 'Uninstall it' : 'What to do',
+                text: Pure.moveNew(old.stopped ? 'you_moved' : 'still_running'),
+                action: Pure.moveNew(old.stopped ? 'uninstall_it' : 'what_to_do'),
                 onAction: old.stopped ? () => old.native.info(other: true) : () => openOldApp(old),
-                later: 'Close',
+                later: Pure.button('close'),
                 onLater: old.putAway,
               ),
       );
@@ -405,49 +403,44 @@ class _OldAppScreenState extends State<OldAppScreen> {
         builder: (context, _) {
           final text = TextStyle(color: Palette.text, height: 1.35);
           return Scaffold(
-            appBar: AppBar(title: const Text('The old sigcord')),
+            appBar: AppBar(title: Text(Pure.moveNew('old'))),
             body: ListView(padding: const EdgeInsets.all(20), children: [
               if (old.stopped) ...[
-                Text('It has stopped, so your account runs only here. Uninstall it: Android’s App info opens, tap Uninstall there.', style: text),
+                Text(Pure.moveNew('has_stopped'), style: text),
                 const SizedBox(height: 14),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: FilledButton(onPressed: () => old.native.info(other: true), child: const Text('Uninstall the old sigcord')),
+                  child: FilledButton(onPressed: () => old.native.info(other: true), child: Text(Pure.moveNew('uninstall_old'))),
                 ),
               ] else if (!old.here)
-                Text('It isn’t on this phone any more.', style: text)
+                Text(Pure.moveNew('gone'), style: text)
               else ...[
                 Text(
-                  widget.refused
-                      ? 'What the old one has can’t go in here: only into a sigcord that has just been linked, and this one is in use '
-                          'already. Nothing here has changed. You can:'
-                      : 'It still runs beside this one, as a linked device of its own, and has what you had before. You can:',
+                  Pure.moveNew(widget.refused ? 'cant_go_in' : 'both_run'),
                   style: text,
                 ),
                 _Choice(
-                  title: 'Keep this one as it is',
-                  body: 'Open the old one and tap “Stop this copy now”, so only one runs. Older messages and settings that only the old one has '
-                      'stay there, and go when you uninstall it.',
-                  button: 'Open the old sigcord',
+                  title: Pure.moveNew('keep'),
+                  body: Pure.moveWords['keep'] as String,
+                  button: Pure.moveNew('open_old'),
                   onPressed: _openOld,
                 ),
                 _Choice(
-                  title: 'Bring everything over instead',
-                  body: 'Start this one over: in Android’s App info, tap Storage, then Clear storage. That deletes this copy’s account, '
-                      'messages and settings, not the old one’s. Then open sigcord again: it offers the move.',
-                  button: 'Open App info',
+                  title: Pure.moveNew('bring_after_all'),
+                  body: Pure.moveNew('start_over'),
+                  button: Pure.moveNew('app_info'),
                   onPressed: () => old.native.info(),
                 ),
                 if (!old.knows)
                   Padding(
                     padding: const EdgeInsets.only(top: 14),
-                    child: Text('The old one needs an update first: this version of it can’t hand anything over.', style: text),
+                    child: Text(Pure.moveNew('old_needs_update'), style: text),
                   ),
               ],
               if (error != null)
-                Padding(padding: const EdgeInsets.only(top: 14), child: Text('The old sigcord: $error', style: TextStyle(color: Palette.danger))),
+                Padding(padding: const EdgeInsets.only(top: 14), child: Text(Pure.moveNotOpened(error!), style: TextStyle(color: Palette.danger))),
               const SizedBox(height: 18),
-              Text('Signal on your phone lists both under Settings › Linked devices. Remove the one you stop using there.',
+              Text(Pure.moveNew('signal_lists_both'),
                   style: TextStyle(color: Palette.muted, height: 1.35)),
             ]),
           );

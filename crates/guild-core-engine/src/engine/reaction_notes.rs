@@ -17,8 +17,8 @@
 //! ":party:" as the chat's chips do.
 
 use super::*;
-use crate::lang::Word;
-use crate::{tr, word};
+use crate::lang::{self, Word};
+use crate::{tr, tr_n, word};
 use crate::views::Reacted;
 use std::collections::VecDeque;
 
@@ -58,9 +58,9 @@ impl ReactionNotify {
 
     pub fn label(self) -> &'static str {
         match self {
-            ReactionNotify::Everywhere => tr!("Everywhere"),
+            ReactionNotify::Everywhere => tr!("Everywhere", in "which reactions to your messages notify you"),
             ReactionNotify::Plain => tr!("Direct messages and groups"),
-            ReactionNotify::Never => tr!("Never"),
+            ReactionNotify::Never => tr!("Never", in "which reactions to your messages notify you"),
         }
     }
 
@@ -131,28 +131,37 @@ fn gone(group: &GroupId, sent_at: u64) -> Notification {
 }
 
 /// "Ada and Linus reacted 👍 ❤️ to “see you at…”". Nobody is named in a
-/// 1:1 chat, whose notification has their name above already.
-fn body(people: &[String], emoji: &[String], to: &str) -> String {
+/// 1:1 chat, whose notification has their name above already. `to`: our
+/// message, in its words or what it is; none where it isn't said.
+fn body(people: &[String], emoji: &[String], to: Option<&str>) -> String {
     let emoji = emoji[..emoji.len().min(EMOJI)].join(" ");
     if people.is_empty() {
-        return format!("Reacted {emoji} to {to}");
+        return match to {
+            Some(message) => tr!("Reacted {emoji} to {message}"),
+            None => tr!("Reacted {emoji} to your message"),
+        };
     }
-    let mut names = people.to_vec();
-    if names.len() > NAMED {
-        let rest = names.len() - (NAMED - 1);
-        names.truncate(NAMED - 1);
-        names.push(format!("{rest} others"));
+    let names = match people.len() {
+        n if n > NAMED => tr_n!(n = n - (NAMED - 1), "{names} and 1 other", "{names} and {n} others", in "the first who reacted to a message, and how many more did", names = lang::commas(&people[..NAMED - 1])),
+        _ => lang::list(people),
+    };
+    match to {
+        Some(message) => tr!("{names} reacted {emoji} to {message}"),
+        None => tr!("{names} reacted {emoji} to your message"),
     }
-    format!("{} reacted {emoji} to {to}", crate::lang::list(&names))
 }
 
 /// Our words, short and on one line, in quotes.
 fn quoted(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(QUOTE) {
-        Some((i, _)) => format!("“{}…”", line[..i].trim_end()),
-        None => format!("“{line}”"),
+        Some((i, _)) => in_quotes(&format!("{}…", line[..i].trim_end())),
+        None => in_quotes(&line),
     }
+}
+
+fn in_quotes(message: &str) -> String {
+    tr!("“{message}”", in "the words of a message, quoted in a sentence")
 }
 
 impl Engine {
@@ -317,17 +326,17 @@ impl Engine {
         // (`notification_of`): what hides it there hides it here.
         let words = !msg.view_once && msg.poll.is_none() && !rich::plain(&msg.body, &msg.ranges, &|_| "@".into()).trim().is_empty();
         let to = match self.preview(&msg, manifest) {
-            _ if self.flagged_for_notice(&u.group, &msg, manifest) => "your message".into(),
-            p if p.is_empty() => "your message".into(),
-            p if words => quoted(&p),
-            p => p,
+            _ if self.flagged_for_notice(&u.group, &msg, manifest) => None,
+            p if p.is_empty() => None,
+            p if words => Some(quoted(&p)),
+            p => Some(p),
         };
         Some(Notification {
             group: u.group.to_base64(),
             server: self.locate(&u.group).map(|(s, _)| s.manifest.server_id.0.clone()),
             title: self.place_title(&u.group),
             author: last,
-            body: body(&names, &emoji, &to),
+            body: body(&names, &emoji, to.as_deref()),
             sent_at: u.sent_at,
             direct,
             read_up_to: self.activity.get(&u.group).map_or(0, |a| a.read_up_to),
@@ -581,8 +590,8 @@ mod tests {
         assert_eq!(said(text(&"long words ".repeat(20)), G, 11), format!("Ada reacted 🎉 to “{}…”", "long words ".repeat(20)[..60].trim_end()));
         let dm = dm_group(&Aci("a0000000-0000-4000-8000-00000000000a".into())).unwrap();
         assert_eq!(said(text("hi"), dm, 12), "Reacted 🎉 to “hi”", "its title is their name");
-        assert_eq!(body(&["Ada".into(), "Bo".into(), "Cy".into()], &["👍".into()], "x"), "Ada, Bo and Cy reacted 👍 to x");
-        assert_eq!(body(&["Ada".into(), "Bo".into(), "Cy".into(), "Di".into()], &["👍".into()], "x"), "Ada, Bo and 2 others reacted 👍 to x");
+        assert_eq!(body(&["Ada".into(), "Bo".into(), "Cy".into()], &["👍".into()], Some("x")), "Ada, Bo and Cy reacted 👍 to x");
+        assert_eq!(body(&["Ada".into(), "Bo".into(), "Cy".into(), "Di".into()], &["👍".into()], Some("x")), "Ada, Bo and 2 others reacted 👍 to x");
     }
 
     /// Someone new is named once their name is known, in place.
@@ -780,7 +789,7 @@ mod tests {
                         if !people.contains(&name) { people.push(name); }
                         if !emoji.contains(&EMOJIS[*x].to_string()) { emoji.push(EMOJIS[*x].to_string()); }
                     }
-                    body(&people, &emoji, &if t == 5 { "“see you at the usual place”".into() } else { format!("“m{t}”") })
+                    body(&people, &emoji, Some(&if t == 5 { "“see you at the usual place”".into() } else { format!("“m{t}”") }))
                 });
                 let got = up.get(&t).map(|s| s.body.clone());
                 if want.is_some() && away.contains(&t) && got.is_none() {

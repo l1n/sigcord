@@ -26,7 +26,6 @@ import 'home.dart';
 import 'language.dart';
 import 'move.dart';
 import 'move_in.dart';
-import 'move_restore.dart' show wantWords;
 import 'native.dart';
 import 'pictures.dart' show PictureMemory;
 import 'pure.dart';
@@ -106,6 +105,7 @@ String appDataDir() {
     // No plugin needed: the system temp dir is <app container>/tmp, and
     // HOME isn't always in the environment. Keys belong in Application
     // Support, not the user-visible Documents folder.
+    // Not translated: a folder.
     return '${Directory.systemTemp.parent.path}/Library/Application Support/signal-guilds';
   }
   final home = Platform.environment['HOME'] ?? Directory.systemTemp.path;
@@ -153,8 +153,10 @@ class _StartScreenState extends State<StartScreen> {
   /// What [busy] waits for (null: something on top of this screen).
   String? waiting;
 
-  static const _openingFiles = 'Opening sigcord’s files on this phone…', _startingDemo = 'Starting the demo…';
-  static const _notStarted = 'sigcord didn’t start in time. Try again, or close sigcord and open it again. The debug log below says more.';
+  // By core's names for them (Pure.start): said in the language there is
+  // when they're drawn.
+  static const _openingFiles = 'opening', _startingDemo = 'starting_demo';
+  static String get _notStarted => Pure.start('not_started');
 
   /// A session a button asked for. An account that opens by itself (_resume)
   /// takes the time it takes.
@@ -170,7 +172,7 @@ class _StartScreenState extends State<StartScreen> {
   void _shareWaits() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Start with Signal${_demoOffered ? ' (or look around)' : ''} to share there. What you shared waits until then.')));
+        content: Text(Pure.start(_demoOffered ? 'share_waits_or_demo' : 'share_waits'))));
   }
 
   @override
@@ -313,8 +315,7 @@ class _StartScreenState extends State<StartScreen> {
     debugPrint('sigcord: moving in from the old app');
     final early = m['early'] == true;
     if (early && busy && !(ModalRoute.of(context)?.isCurrent ?? true)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Your backup from the old sigcord is here. You can restore it once this one is linked.'), duration: Duration(seconds: 8)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Pure.moveNew('came_early')), duration: const Duration(seconds: 8)));
     }
     setState(() {
       moveIn = m;
@@ -374,7 +375,7 @@ class _StartScreenState extends State<StartScreen> {
 
   Future<void> _openOld() async {
     final why = await MoveNative().openOld();
-    if (mounted) setState(() => error = why.isEmpty ? null : 'The old sigcord: $why');
+    if (mounted) setState(() => error = why.isEmpty ? null : Pure.moveNotOpened(why));
   }
 
   /// The old app, asked by the new one for its move screen, but with no
@@ -433,9 +434,9 @@ class _StartScreenState extends State<StartScreen> {
   /// happens. Null, or why not.
   Future<String?> _bring() async {
     final a = await MoveNative().want();
-    if (a?['ok'] != true) return wantWords(a?['why'] as String?);
+    if (a?['ok'] != true) return Pure.moveWontBring(a?['why'] as String?);
     final why = await MoveNative().openOld();
-    return why.isEmpty ? null : 'The old sigcord: $why';
+    return why.isEmpty ? null : Pure.moveNotOpened(why);
   }
 
   /// Debug and profile builds, which a test can't link: stand for an install
@@ -619,8 +620,8 @@ class _StartScreenState extends State<StartScreen> {
   /// Out of the way, in the corner. Linking trouble is the first a tester
   /// may need to share, so the log is there on every step.
   List<EntryMenuItem> get _menu => [
-        (label: 'About & licences', onTap: () => showAbout(context)),
-        (label: 'Debug log', onTap: () => showDebugLog(context, backend: notLinked)),
+        (label: Pure.start('about'), onTap: () => showAbout(context)),
+        (label: Pure.start('debug_log'), onTap: () => showDebugLog(context, backend: notLinked)),
       ];
 
   /// The old app, as the first screen has a place for it (guild_core::entry).
@@ -646,7 +647,11 @@ class _StartScreenState extends State<StartScreen> {
           'stand_in': _demoAccount != null,
         }),
         onGo: _go,
-        busy: busy ? waiting ?? Pure.entryWords['moment'] as String : null,
+        busy: !busy
+            ? null
+            : waiting == null
+                ? Pure.entryWords['moment'] as String
+                : Pure.start(waiting!),
         error: error,
         menu: _menu,
       );
@@ -702,8 +707,7 @@ class _StartScreenState extends State<StartScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Servers, channels, roles and custom emoji, on top of ordinary Signal groups. '
-                      'Everything stays end-to-end encrypted by Signal.',
+                      Pure.start('what_it_is'),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Palette.muted, height: 1.4),
                     ),
@@ -715,19 +719,19 @@ class _StartScreenState extends State<StartScreen> {
                     if (opening != null) OpeningCard(opening: opening!, onDo: (what) => _openingGuild?.call('at_rest_do', {'do': what}).ignore()),
                     const SizedBox(height: 20),
                     if (busy && opening == null)
-                      waiting == null ? const Center(child: CircularProgressIndicator()) : SlowWait(waiting!, key: ValueKey(waiting)),
+                      waiting == null ? const Center(child: CircularProgressIndicator()) : SlowWait(Pure.start(waiting!), log: waiting!, key: ValueKey(waiting)),
                     if (error != null) Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
-                    if (error != null && !busy && moveIn == null && opening == null) TextButton(onPressed: _resume, child: const Text('Try again')),
+                    if (error != null && !busy && moveIn == null && opening == null) TextButton(onPressed: _resume, child: Text(Pure.start('try_again'))),
                     // Side by side: a small phone has no room for another line.
                     Wrap(alignment: WrapAlignment.center, children: [
                       TextButton(
                         onPressed: () => showAbout(context),
-                        child: Text('About & licences', style: TextStyle(color: Palette.muted)),
+                        child: Text(Pure.start('about'), style: TextStyle(color: Palette.muted)),
                       ),
                       // Linking trouble is the first a tester may need to share.
                       TextButton(
                         onPressed: () => showDebugLog(context, backend: notLinked),
-                        child: Text('Debug log', style: TextStyle(color: Palette.muted)),
+                        child: Text(Pure.start('debug_log'), style: TextStyle(color: Palette.muted)),
                       ),
                     ]),
                   ],

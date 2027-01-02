@@ -25,6 +25,7 @@
 //! Every step logs counts and timings only: never a story, a name or an id.
 
 use crate::{mapping, other, Mgr, Reply, State};
+use guild_core::tr;
 use guild_core::backend::{Attachment, BResult, BackendError, LinkPreview};
 use guild_core::ids::{Aci, GroupId};
 use guild_core::stories::{Audience, Background, OutgoingBody, OutgoingStory, TextStory, MY_STORY};
@@ -160,6 +161,7 @@ pub(crate) fn delete_transcript(me: Uuid, sent_at: u64, to: &[Uuid]) -> SyncMess
 
 /// A reply or reaction to a story (Signal's `StoryContext`, and no quote);
 /// a reaction is Signal's reaction naming the story, with no text.
+// Not translated: ours, or Signal's, and nothing a person can mend.
 pub(crate) fn reply_context(dm: &mut DataMessage, to: &guild_core::backend::StoryReplyTo) -> BResult<()> {
     let author = mapping::uuid_of(&to.author).ok_or_else(|| other("bad story author"))?;
     dm.story_context = Some(data_message::StoryContext {
@@ -203,6 +205,7 @@ pub(crate) fn bundles(b: AccountPreKeyBundles) -> BResult<Vec<PreKeyBundle>> {
     devices.into_iter().map(|(id, d)| bundle(id, d, identity)).collect()
 }
 
+// Not translated: ours, or Signal's, and nothing a person can mend.
 fn bundle(device: u32, b: DevicePreKeyBundle, identity: IdentityKey) -> BResult<PreKeyBundle> {
     let bad = || other("a prekey bundle we can't read");
     let EcSignedPreKey { key_id, public_key, signature } = b.ec_signed_pre_key.ok_or_else(bad)?;
@@ -285,6 +288,7 @@ const DEVICE_1: u8 = 1;
 impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone> Sender<S> {
     /// Story copies for each of a person's devices we know of, making a
     /// session first where we have none.
+    // Not translated: for the log: one person not reached.
     async fn bundle(&mut self, to: &ServiceId, content: &[u8], ts: u64) -> BResult<IndividualRecipientMessageBundle> {
         let mut devices: BTreeSet<DeviceId> = self.store.get_usable_sub_devices(to).await.map_err(other)?.into_iter().collect();
         devices.insert(DeviceId::new(DEVICE_1).map_err(other)?);
@@ -305,6 +309,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone> Sender<S> {
 
     /// Fetch a person's prekeys (all devices for device 1, as
     /// libsignal-service-rs asks) and start sessions with them.
+    // Not translated: for the log: one person not reached.
     async fn new_session(&mut self, to: &ServiceId, device: DeviceId) -> BResult<()> {
         let device_id = (u8::from(device) != DEVICE_1).then(|| u32::from(u8::from(device)));
         let resp = KeysClient::new(self.grpc.authenticated().map_err(other)?)
@@ -332,9 +337,11 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone> Sender<S> {
         let _turn = crate::session_lock::hold().await;
         tokio::time::timeout(crate::session_lock::SEND_LIMIT, self.send_locked(to, body, ts, urgent))
             .await
+            // Not translated: for the log: one person not reached.
             .map_err(|_| other("the story send took too long"))?
     }
 
+    // Not translated: for the log: one person not reached.
     async fn send_locked(&mut self, to: Uuid, body: &ContentBody, ts: u64, urgent: bool) -> BResult<()> {
         use send_message_response::Response;
         let dest = ServiceId::Aci(to.into());
@@ -373,6 +380,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone> Sender<S> {
 
 /// Our sender certificate (presage keeps one; fetched if it has none or
 /// it's nearly out of date), without our number in it.
+// Not translated: ours, or Signal's, and nothing a person can mend.
 pub(crate) async fn certificate(m: &Mgr) -> BResult<SenderCertificate> {
     let fresh = |c: &SenderCertificate| c.expiration().is_ok_and(|e| e.epoch_millis() > guild_core::ids::now_ms() + 10 * 60_000);
     if let Ok(Some(c)) = m.store().sender_certificate().await {
@@ -397,6 +405,7 @@ pub(crate) async fn certificate(m: &Mgr) -> BResult<SenderCertificate> {
     Ok(c)
 }
 
+// Not translated: ours, or Signal's, and nothing a person can mend.
 async fn sender(m: &Mgr) -> BResult<Sender<<presage_store_sqlite::SqliteStore as Store>::AciStore>> {
     let reg = m.registration_data();
     let cfg = reg.signal_servers.into();
@@ -455,7 +464,7 @@ async fn post(mut m: Mgr, st: &State, story: OutgoingStory) -> BResult<Option<At
     }
     tracing::info!(to = to.len(), reached = sent.len(), ms = started.elapsed().as_millis() as u64, list = list == Some(MY_STORY), "story posted");
     if sent.is_empty() && !to.is_empty() {
-        return Err(other("the story reached no one"));
+        return Err(other(tr!("the story reached no one")));
     }
     let sync = transcript(me, story.sent_at, msg, list, &sent, story.allows_replies);
     let sync = SyncMessage { padding: SyncMessage::with_padding(&mut rand::rng()).padding, ..sync };

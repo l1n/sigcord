@@ -20,7 +20,8 @@
 
 use crate::ids::*;
 use crate::manifest::{Channel, Manifest, Permissions};
-use crate::{tr, tr_n};
+use crate::lang::Word;
+use crate::{lang, tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 
 /// The most GUIDs one report names: Signal's server takes three (Signal
@@ -76,13 +77,13 @@ impl Reason {
 
     pub fn label(self) -> &'static str {
         match self {
-            Reason::Spam => "Spam or scam",
-            Reason::Harassment => "Harassment or bullying",
-            Reason::Hate => "Hate speech",
-            Reason::MinorSafety => "Sexual content involving a minor",
-            Reason::SelfHarm => "Self-harm or suicide",
-            Reason::Violence => "Violence or threats",
-            Reason::Other => "Something else",
+            Reason::Spam => tr!("Spam or scam", in "a reason to report something to a server's moderators"),
+            Reason::Harassment => tr!("Harassment or bullying", in "a reason to report something to a server's moderators"),
+            Reason::Hate => tr!("Hate speech", in "a reason to report something to a server's moderators"),
+            Reason::MinorSafety => tr!("Sexual content involving a minor", in "a reason to report something to a server's moderators"),
+            Reason::SelfHarm => tr!("Self-harm or suicide", in "a reason to report something to a server's moderators"),
+            Reason::Violence => tr!("Violence or threats", in "a reason to report something to a server's moderators"),
+            Reason::Other => tr!("Something else", in "a reason to report something to a server's moderators"),
         }
     }
 
@@ -94,15 +95,19 @@ impl Reason {
 /// Shown with "Sexual content involving a minor", to the reporter and to
 /// the moderators: a server's moderators can remove it, but only the
 /// authorities can help a child. Links are text, to copy.
-pub const MINOR_SAFETY: &str = "If a child is in danger right now, call your local emergency number. \
+// For translators: NCMEC's CyberTipline, report.cybertip.org, the number and
+// inhope.org stay as they are. "Report spam" is a button in Signal's own app.
+pub const MINOR_SAFETY: Word = word!("If a child is in danger right now, call your local emergency number. \
 Report child sexual abuse material to NCMEC's CyberTipline (report.cybertip.org, or 1-800-843-5678 in the US) \
 or, outside the US, to a hotline listed at inhope.org. \
 Don't save, screenshot or forward the content. \
-You can also report the account to Signal: Report spam in your 1:1 chat with them, or support.signal.org.";
+You can also report the account to Signal: Report spam in your 1:1 chat with them, or support.signal.org.");
 
 /// Self-harm reports point the reporter to help too.
-pub const SELF_HARM: &str = "If someone may be about to hurt themselves, call your local emergency number. \
-In the US you can call or text 988; elsewhere, findahelpline.com lists free, confidential lines.";
+// For translators: if your country has such a line, findahelpline.com has it:
+// 988 is the one in the US.
+pub const SELF_HARM: Word = word!("If someone may be about to hurt themselves, call your local emergency number. \
+In the US you can call or text 988; elsewhere, findahelpline.com lists free, confidential lines.");
 
 /// What a message report is about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,22 +177,35 @@ impl Action {
     /// The button.
     pub fn verb(self) -> &'static str {
         match self {
-            Action::Dismissed => "Dismiss",
-            Action::Deleted => "Delete message",
-            Action::TimedOut => "Time out",
-            Action::Kicked => "Kick",
-            Action::Banned => "Ban",
+            Action::Dismissed => tr!("Dismiss", in "a button: nothing is done about a report"),
+            Action::Deleted => tr!("Delete message", in "a button in a report: deletes the message it's about"),
+            Action::TimedOut => tr!("Time out", in "a button in a report: they can't write for an hour"),
+            Action::Kicked => tr!("Kick", in "a button: takes somebody out of a server; they can come back"),
+            Action::Banned => tr!("Ban", in "a button: takes somebody out of a server; they can't come back"),
         }
     }
 
-    /// What happened, for "… by Ada".
-    pub fn done(self) -> &'static str {
+    /// What happened, and who did it.
+    pub fn done_by(self, name: &str) -> String {
         match self {
-            Action::Dismissed => "Dismissed",
-            Action::Deleted => "Message deleted",
-            Action::TimedOut => "Timed out",
-            Action::Kicked => "Kicked",
-            Action::Banned => "Banned",
+            Action::Dismissed => tr!("Dismissed by {name}", in "a report"),
+            Action::Deleted => tr!("Message deleted by {name}", in "what was done about a report"),
+            Action::TimedOut => tr!("Timed out by {name}", in "what was done about somebody who was reported"),
+            Action::Kicked => tr!("Kicked by {name}", in "what was done about somebody who was reported"),
+            Action::Banned => tr!("Banned by {name}", in "what was done about somebody who was reported"),
+        }
+    }
+
+    /// The button in a report that does it, as a screen reader says it: with
+    /// whom it's about, as there's one in each report. The time out is the
+    /// button's, an hour.
+    pub fn spoken(self, name: &str) -> String {
+        match self {
+            Action::Dismissed => tr!("Dismiss, {name}", in "a button in a report about somebody, as a screen reader says it"),
+            Action::Deleted => tr!("Delete message, {name}", in "a button in a report about somebody, as a screen reader says it"),
+            Action::TimedOut => tr!("Time out 1 hour, {name}", in "a button in a report about somebody, as a screen reader says it: they can't write for an hour"),
+            Action::Kicked => tr!("Kick, {name}", in "a button in a report about somebody, as a screen reader says it"),
+            Action::Banned => tr!("Ban, {name}", in "a button in a report about somebody, as a screen reader says it"),
         }
     }
 }
@@ -287,7 +305,7 @@ pub fn audience_text(names: &[String], server: &str, official: usize, about_mess
             says.push(tr!("Its moderators use Signal's own app, which can't receive reports.").into());
         }
         says.push(tr!("You can still block them, or leave the server.").into());
-        return says.join(" ");
+        return crate::lang::sentences(says);
     }
     let names = crate::lang::list(names);
     says.push(if s { tr!("Goes to {server}' moderators: {names}.") } else { tr!("Goes to {server}'s moderators: {names}.") });
@@ -303,7 +321,7 @@ pub fn audience_text(names: &[String], server: &str, official: usize, about_mess
     if official > 0 {
         says.push(tr_n!(official, "({official} other moderator uses only Signal's app and won't get it.)", "({official} other moderators use only Signal's app and won't get it.)"));
     }
-    says.join(" ")
+    crate::lang::sentences(says)
 }
 
 /// Cut text to `max` characters.
@@ -526,6 +544,9 @@ pub struct ReportAction {
     /// An [`Action`]'s id, for `act_on_report`.
     pub id: String,
     pub label: String,
+    /// How a screen reader says the button: "Kick, Linus".
+    #[serde(default)]
+    pub spoken: String,
     /// Asked first; None does it at once (Dismiss). Kick's and Ban's are
     /// the member menu's, and with Time Out's they carry the Reason field
     /// the change takes to the audit log (`ManifestDelta::reason`).
@@ -556,13 +577,17 @@ pub struct SpamReported {
 }
 
 pub fn spam_text(name: &str, messages: usize, group: bool) -> String {
-    let who = if group { format!("{name}, who added you to this group,") } else { name.to_string() };
-    let what = match messages {
-        0 => "their account (this device kept no message IDs to name)".to_string(),
-        1 => "their account and the ID Signal gave their last message".to_string(),
-        n => format!("their account and the IDs Signal gave their last {n} messages"),
+    let who = if group {
+        tr!("Signal will be told that {name}, who added you to this group, may be sending spam.")
+    } else {
+        tr!("Signal will be told that {name} may be sending spam.")
     };
-    format!("Signal will be told that {who} may be sending spam. Signal gets {what}, never what was said: Signal can't read your chats.")
+    let what = match messages {
+        0 => tr!("Signal gets their account (this device kept no message IDs to name), never what was said: Signal can't read your chats.").into(),
+        1 => tr!("Signal gets their account and the ID Signal gave their last message, never what was said: Signal can't read your chats.").into(),
+        n => tr_n!(n, "Signal gets their account and the IDs Signal gave their last {n} messages, never what was said: Signal can't read your chats."),
+    };
+    lang::sentences([who, what])
 }
 
 #[cfg(test)]
@@ -704,6 +729,6 @@ mod tests {
         assert!(spam_text("Bo", 3, false).contains("last 3 messages"));
         assert!(spam_text("Bo", 1, true).contains("who added you to this group"));
         assert_eq!(Reason::parse("minor_safety"), Some(Reason::MinorSafety));
-        assert!(MINOR_SAFETY.contains("report.cybertip.org") && MINOR_SAFETY.contains("inhope.org"));
+        assert!(MINOR_SAFETY.text().contains("report.cybertip.org") && MINOR_SAFETY.text().contains("inhope.org"));
     }
 }

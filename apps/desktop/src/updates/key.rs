@@ -9,6 +9,8 @@
 //! private key's seed). Blank lines and lines starting with `#` are
 //! comments, so an empty or comment-only `update-key.pub` means no key:
 //! Mac updates are off.
+//!
+//! Not translated: for the log, and for whoever publishes.
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;

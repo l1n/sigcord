@@ -45,6 +45,12 @@
 //! stops signal-cli and exits, whether or not stdin is still open. Use an
 //! account of the bridge's own, never a person's.
 //!
+//! `--upload-check [FILE]` (with `--account` and `--config`) tries on the real
+//! account what the bridge does with copied messages' files: it uploads FILE
+//! (or a picture it makes up) to Signal's servers, downloads it through its
+//! pointer as an app does, and says "same" and how long it took. Nobody gets
+//! it. It reads only the account's login, so the bridge can be running.
+//!
 //! `--devbot` (with `--data DIR`) also lets `./dev bot` on the developer's
 //! Mac use this account, which it shares: a control socket in DIR for its
 //! few actions (`guild-admind ctl --data DIR REQUEST` asks it), and the
@@ -61,9 +67,11 @@ mod bridge;
 mod devbot;
 mod http;
 mod iossync;
+mod upload_check;
 
 use guild_core::client::{Client, ClientOptions};
 use guild_core::{Backend, Change, ServerId};
+use guild_signalcli::uploads::{Pace, Servers, Uploader};
 use guild_signalcli::{SignalCliBackend, SignalCliOptions};
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,6 +79,9 @@ use std::time::Duration;
 /// How long, once stopped, the runtime waits for blocking work still going
 /// (a write to a stdout pipe nobody reads, say) before we exit anyway.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// How long, once stopped, the bridge has to finish what Fletcher asked for.
+const FINISH: Duration = Duration::from_secs(10);
 
 fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new()?;
@@ -100,9 +111,17 @@ async fn run() -> anyhow::Result<()> {
     opts.account = get("--account");
     opts.config_dir = get("--config").map(Into::into);
     anyhow::ensure!(!bridging || get("--data").is_some(), "--bridge needs --data DIR: what it bridged where has to outlive it");
+    // The codes that let a guild into a server come 1:1 (bridge/attach.rs).
+    opts.direct = bridging;
     let devbot = args.iter().any(|a| a == "--devbot");
     anyhow::ensure!(!devbot || get("--data").is_some(), "--devbot needs --data DIR: its socket and the debug logs live there");
     let data: std::path::PathBuf = get("--data").map(Into::into).unwrap_or_else(|| std::env::temp_dir().join("guild-admind"));
+    if let Some(i) = args.iter().position(|a| a == "--upload-check") {
+        let file = args.get(i + 1).filter(|a| !a.starts_with("--")).map(std::path::PathBuf::from);
+        let took = upload_check::check(Servers::signal(), opts.config_dir, opts.account.as_deref(), file.as_deref()).await;
+        println!("same, in {:.1} s", took.map_err(|e| anyhow::anyhow!(e))?.as_secs_f64());
+        return Ok(());
+    }
     let interval = Duration::from_secs(get("--interval").and_then(|s| s.parse().ok()).unwrap_or(300));
     let webhooks = match (get("--webhooks"), get("--public-url")) {
         (Some(addr), Some(url)) => Some((addr, url)),
@@ -136,6 +155,7 @@ async fn run() -> anyhow::Result<()> {
         None
     };
 
+    let config = opts.config_dir.clone();
     let backend = Arc::new(SignalCliBackend::start(opts).await?);
     tracing::info!("running as {} ({})", backend.number(), backend.me());
     // Up once signal-cli is: a socket that answers means we hold the account.
@@ -147,6 +167,7 @@ async fn run() -> anyhow::Result<()> {
     } else {
         None
     };
+    let room = backend.room();
     let (tap_tx, tap_rx) = tokio::sync::mpsc::unbounded_channel();
     let backend: Arc<dyn Backend> = if bridging { Arc::new(bridge::tap::Tap::new(backend, tap_tx)) } else { backend };
     let client = Client::start(
@@ -165,11 +186,15 @@ async fn run() -> anyhow::Result<()> {
     let stop = stop_signal()?;
     tokio::pin!(stop);
 
+    let mut bridge_up = None;
     let mut bridging_done = match store {
         Some(store) => {
             let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
-            let b = Arc::new(bridge::Bridge::new(client.clone(), store, out_tx, data.join("outbox")).map_err(|e| anyhow::anyhow!(e))?);
+            let uploads = Uploader::new(Servers::signal(), config, client.me(), Pace::default());
+            let uploads = uploads.map_err(|e| tracing::warn!("copied messages' files go as links: {e}")).ok().map(|u| u.beside(room.clone()));
+            let b = Arc::new(bridge::Bridge::new(client.clone(), store, out_tx, data.join("outbox"), uploads).map_err(|e| anyhow::anyhow!(e))?);
             let _ = own.set(b.clone());
+            bridge_up = Some(b.clone());
             Some(tokio::spawn(bridge::run(b, out_rx, tap_rx)))
         }
         None => None,
@@ -242,6 +267,11 @@ async fn run() -> anyhow::Result<()> {
                 break;
             }
         }
+    }
+    // What waits for Signal to have room goes without its files, or not.
+    room.close();
+    if let Some(b) = bridge_up {
+        b.finish(FINISH).await;
     }
     client.shutdown();
     tracing::info!("saved; exiting");

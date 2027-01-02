@@ -1,0 +1,16 @@
+{
+ "about": "What a button or a screen reader's action does to one thing, whose name the app has: an emoji, a site, a person, a tag.",
+ "core": "guild_core::spoken::does",
+ "pure": "spoken_does",
+ "dart": null,
+ "cases": [
+  {"in": {"what": "react_with", "to": "👍"}, "out": "React with 👍"},
+  {"in": {"what": "react_with", "to": "party parrot emoji"}, "out": "React with party parrot emoji"},
+  {"in": {"what": "take_back", "to": "🔥"}, "out": "Take back 🔥"},
+  {"in": {"what": "open_link", "to": "example.com"}, "out": "Open the link to example.com"},
+  {"in": {"what": "profile_of", "to": "Ada"}, "out": "Profile of Ada"},
+  {"in": {"what": "about_emoji", "to": "party_parrot"}, "out": "About the party parrot emoji"},
+  {"in": {"what": "remove", "to": "owls"}, "out": "Remove owls"},
+  {"in": {"what": "background", "to": "2"}, "out": "Background 2"}
+ ]
+}

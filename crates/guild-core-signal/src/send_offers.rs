@@ -3,6 +3,7 @@
 //! reader's actions or the keyboard (docs/design/screen-readers.md). The
 //! phone reads them from the view's JSON (`offers`).
 
+use crate::tr;
 use crate::outbox::SendingView;
 use serde::Serialize;
 
@@ -29,10 +30,10 @@ pub struct Offer {
 /// still stops it.
 pub fn offers(s: &SendingView) -> Vec<Offer> {
     let all = [
-        (s.failed() && s.verify, SendAct::Verify, "Verify"),
-        (s.failed() && !s.file_gone, SendAct::Retry, "Retry"),
-        (s.failed(), SendAct::Delete, "Delete"),
-        (!s.failed() && s.can_cancel, SendAct::Cancel, "Cancel upload"),
+        (s.failed() && s.verify, SendAct::Verify, tr!("Verify", in "a button on a message of yours that Signal held up: shows that you're a person")),
+        (s.failed() && !s.file_gone, SendAct::Retry, tr!("Retry", in "a button on a message of yours that couldn't be sent")),
+        (s.failed(), SendAct::Delete, tr!("Delete", in "a button on a message of yours that couldn't be sent")),
+        (!s.failed() && s.can_cancel, SendAct::Cancel, tr!("Cancel upload")),
     ];
     all.into_iter().filter(|(can, ..)| *can).map(|(_, does, label)| Offer { does, label }).collect()
 }

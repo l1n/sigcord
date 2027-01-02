@@ -45,7 +45,7 @@ impl Client {
         let mut pictures = vec![];
         if let Some(who) = draft.photo() {
             // Said, not dropped: they ticked it.
-            let p = self.contact_photo(&who).await.ok_or_else(|| ClientError::Invalid("Their photo couldn't be read. Try again, or send the contact without it.".into()))?;
+            let p = self.contact_photo(&who).await.ok_or_else(|| ClientError::Invalid(word!("Their photo couldn't be read. Try again, or send the contact without it.").into()))?;
             card.avatar = Some(Attachment { id: p.id.clone(), content_type: p.content_type.clone(), size: p.bytes.len() as u64, width: p.width, height: p.height, ..Default::default() });
             pictures.push(p);
         }

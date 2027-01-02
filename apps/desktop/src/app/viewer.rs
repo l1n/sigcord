@@ -232,21 +232,6 @@ pub(super) fn zoom_label(z: f32) -> String {
     }
 }
 
-/// "1280×720 · 1.2 MB · 2 of 5".
-pub(super) fn details(dims: Option<(u32, u32)>, size: u64, index: usize, n: usize) -> String {
-    let mut parts = vec![];
-    if let Some((w, h)) = dims {
-        parts.push(format!("{w}×{h}"));
-    }
-    if size > 0 {
-        parts.push(guild_core::fmt::size_text(size));
-    }
-    if n > 1 {
-        parts.push(format!("{} of {n}", index + 1));
-    }
-    parts.join(" · ")
-}
-
 impl GuildApp {
     // ------------------------------------------------------------ opening
 
@@ -630,10 +615,10 @@ impl GuildApp {
         let mac = cfg!(target_os = "macos");
         let mut actions = div().flex().items_center().gap_1();
         if let Some(r) = item.at.clone() {
-            actions = actions.child(btn("viewer-goto", "message-square-text", guild_core::chat_media::GO_TO).on_click(cx.listener(move |this, _, w, cx| this.viewer_goto(r.clone(), w, cx))));
+            actions = actions.child(btn("viewer-goto", "message-square-text", guild_core::chat_media::GO_TO.text()).on_click(cx.listener(move |this, _, w, cx| this.viewer_goto(r.clone(), w, cx))));
         }
         if let Some(r) = item.forward.clone() {
-            actions = actions.child(btn("viewer-forward", "forward", guild_core::forward::WORDS.action).debug_selector(|| "viewer-forward".into()).on_click(cx.listener(move |this, _, w, cx| {
+            actions = actions.child(btn("viewer-forward", "forward", guild_core::forward::WORDS.action.text()).debug_selector(|| "viewer-forward".into()).on_click(cx.listener(move |this, _, w, cx| {
                 this.close_viewer(cx);
                 this.open_forward(r.clone(), w, cx);
             })));
@@ -679,7 +664,7 @@ impl GuildApp {
         }
         if unsent {
             actions = actions.child(
-                btn("viewer-remove", "trash", guild_core::chat_words::REMOVE_ATTACHMENT)
+                btn("viewer-remove", "trash", guild_core::chat_words::REMOVE_ATTACHMENT.text())
                     .debug_selector(|| "viewer-remove".into())
                     .on_click(cx.listener(|this, _, _, cx| this.viewer_remove(cx))),
             );
@@ -704,7 +689,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xffffff)).words(item.name.clone()))
-                    .child(div().text_xs().text_color(rgba(0xffffffaa)).words(details(dims, item.size, index, n))),
+                    .child(div().text_xs().text_color(rgba(0xffffffaa)).words(guild_core::chat_media::picture_line(dims, item.size, index, n))),
             )
             .child(actions);
         let arrow = |id: &'static str, icon: &'static str, left: bool, by: isize| {
@@ -733,7 +718,7 @@ impl GuildApp {
             .id("viewer")
             .track_focus(&focus)
             .over()
-            .aria_label(guild_core::spoken::words().picture)
+            .aria_label(guild_core::spoken::words().picture.text())
             .absolute()
             .top_0()
             .left_0()
@@ -941,9 +926,7 @@ mod tests {
     }
 
     #[test]
-    fn details_line() {
-        assert_eq!(details(Some((1280, 720)), 1_258_291, 1, 5), "1280×720 · 1.3 MB · 2 of 5");
-        assert_eq!(details(None, 0, 0, 1), "");
+    fn zooms_label() {
         assert_eq!(zoom_label(1.), "Fit");
         assert_eq!(zoom_label(2.5), "2.5×");
         assert_eq!(zoom_label(2.), "2×");

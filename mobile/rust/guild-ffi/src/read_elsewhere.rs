@@ -18,6 +18,7 @@
 //! ```
 
 use crate::Session;
+use crate::refusal::{bad_request, err_json};
 use guild_core::backend::{Backend, OutgoingMessage};
 use guild_core::client::group_id;
 use guild_core::ids::dm_group;
@@ -41,10 +42,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !matches!(head.get("method")?.as_str()?, "notes_at_start" | "demo_read_elsewhere" | "demo_post" | "demo_writes") {
         return None;
     }
-    let out = serde_json::from_value::<ReadReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
+    let out = serde_json::from_value::<ReadReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 
@@ -54,6 +55,7 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
     }
     let (you, linus, ada, grace, server, net) = {
         let d = s.demo.lock().unwrap();
+        // Not translated: the demo.
         let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has others to act"))?;
         (d.you.clone(), d.vanilla.clone(), d.bots[0].clone(), d.bots[1].clone(), d.server.clone(), d.network.clone())
     };
@@ -68,6 +70,7 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
         ReadReq::DemoPost { text, thread: Some(id), .. } => json!(s.rt.block_on(grace.send_in_thread(&server, &id, &text, None))?),
         ReadReq::DemoPost { group, text, .. } => json!(s.rt.block_on(linus.send(&group_id(&group)?, OutgoingMessage { body: text, ..Default::default() }))?),
         ReadReq::DemoWrites { who, text } => {
+            // Not translated: the demo.
             let us = dm_group(&you.me()).ok_or_else(|| anyhow::anyhow!("bad account id"))?;
             let m = OutgoingMessage { body: text.clone(), ..Default::default() };
             json!(match who.as_str() {
@@ -106,7 +109,8 @@ mod tests {
     }
 
     /// Whoever writes to us is on Home's button: the newest first, and
-    /// someone new without their photo.
+    /// someone whose message request waits without their photo. Linus
+    /// waits from the start too, with his: for what he wrote in a group.
     #[test]
     fn who_writes_is_on_homes_button() {
         let h = start_session(r#"{"mode":"demo","live":false}"#).unwrap();
@@ -114,7 +118,7 @@ mod tests {
             let home = ok(h, json!({"method": "servers"}))[0].clone();
             home["waiting"]["faces"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap().into(), f["photo"].as_bool().unwrap())).collect()
         };
-        for (who, photo) in [("Linus", true), ("Ada", true), ("Rin", false)] {
+        for (who, photo) in [("Linus", false), ("Ada", true), ("Rin", false)] {
             ok(h, json!({"method": "demo_writes", "who": who, "text": "are you there?"}));
             let start = Instant::now();
             while faces().first() != Some(&(who.to_string(), photo)) {

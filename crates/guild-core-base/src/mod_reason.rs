@@ -5,6 +5,7 @@
 //! in, and words it; the apps only draw the field and the line (see
 //! docs/design/control-group-protocol.md, A moderator's reason).
 
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 /// The most characters a reason keeps (Discord's limit).
@@ -38,16 +39,6 @@ pub fn clean(raw: &str) -> Option<String> {
         gap = false;
     }
     (!out.is_empty()).then_some(out)
-}
-
-/// How an audit log line ends for a reason: "Ada banned Linus" + ": spamming".
-/// Nothing without one.
-pub fn audit_words(reason: &str) -> String {
-    if reason.is_empty() {
-        String::new()
-    } else {
-        format!(": {reason}")
-    }
 }
 
 /// Why the change that made a snapshot was made, if its author said. It
@@ -84,9 +75,9 @@ pub struct ReasonField {
 /// still in the control group when it's sent).
 pub fn field() -> ReasonField {
     ReasonField {
-        label: "Reason".into(),
-        placeholder: "Optional: shown in the audit log".into(),
-        hint: "Everyone's sigcord app in the server gets it, theirs too.".into(),
+        label: tr!("Reason", in "a box: why you kick, ban or time out a member").into(),
+        placeholder: tr!("Optional: shown in the audit log", in "what the box for the reason says while it's empty").into(),
+        hint: tr!("Everyone's sigcord app in the server gets it, theirs too.", in "under the reason you kick, ban or time out a member").into(),
         max: MAX_CHARS as u32,
     }
 }
@@ -124,12 +115,6 @@ mod tests {
         // A huge one costs no more than reading 512 characters' worth.
         let huge = "y".repeat(8 * 1024 * 1024);
         assert_eq!(clean(&huge).unwrap().len(), MAX_CHARS);
-    }
-
-    #[test]
-    fn the_audit_line_ends_with_it() {
-        assert_eq!(audit_words("spamming"), ": spamming");
-        assert_eq!(audit_words(""), "");
     }
 
     #[test]

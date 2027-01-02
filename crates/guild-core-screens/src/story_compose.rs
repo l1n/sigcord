@@ -7,7 +7,9 @@
 //! never on the phone). Signal's composer: its clock for the length, and
 //! the count as the text nears its end.
 
+use crate::inbox_words::{PHOTO, VIDEO};
 use crate::stories::{TextBg, TextStyle, MAX_VIDEO_MS};
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 /// Signal's styles, in its composers' order.
@@ -25,11 +27,11 @@ const COUNT_FROM: usize = MAX_TEXT - 100;
 /// A style's name on its button.
 pub fn style_label(s: TextStyle) -> &'static str {
     match s {
-        TextStyle::Default | TextStyle::Regular => "Regular",
-        TextStyle::Bold => "Bold",
-        TextStyle::Serif => "Serif",
-        TextStyle::Script => "Script",
-        TextStyle::Condensed => "Condensed",
+        TextStyle::Default | TextStyle::Regular => tr!("Regular", in "a style of letters for a story"),
+        TextStyle::Bold => tr!("Bold", in "a style of letters for a story"),
+        TextStyle::Serif => tr!("Serif", in "a style of letters for a story"),
+        TextStyle::Script => tr!("Script", in "a style of letters for a story: as if written by hand"),
+        TextStyle::Condensed => tr!("Condensed", in "a style of letters for a story: narrow ones"),
     }
 }
 
@@ -80,10 +82,10 @@ pub fn words() -> ComposeWords {
         colors: COLORS.to_vec(),
         text_bgs: bgs.iter().map(|&b| TextBgChoice { mode: b, label: b.label().into() }).collect(),
         max_text: MAX_TEXT,
-        text_hint: "Add text".into(),
-        caption_hint: "Add a caption".into(),
-        too_long: "Videos on stories can be 30 seconds at most.".into(),
-        video_note: "Videos are shared without a caption, as in Signal.".into(),
+        text_hint: tr!("Add text", in "in the empty box of a story that's only text").into(),
+        caption_hint: crate::chat_words::ADD_CAPTION.text().into(),
+        too_long: tr!("Videos on stories can be 30 seconds at most.").into(),
+        video_note: tr!("Videos are shared without a caption, as in Signal.").into(),
     }
 }
 
@@ -101,9 +103,9 @@ pub fn video_length(length_ms: u64) -> String {
 /// computer showed the real one.
 pub fn file_label(video: bool, length_ms: Option<u64>) -> String {
     match (video, length_ms) {
-        (false, _) => "Photo".into(),
-        (true, None) => "Video".into(),
-        (true, Some(ms)) => format!("Video · {}", video_length(ms)),
+        (false, _) => PHOTO.text().into(),
+        (true, None) => VIDEO.text().into(),
+        (true, Some(ms)) => crate::lang::facts([VIDEO.text(), &video_length(ms)]),
     }
 }
 

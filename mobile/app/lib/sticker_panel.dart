@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'emoji.dart' show EmojiText;
 import 'messages.dart' show PackImage;
+import 'panel_dock.dart' show StickersOpen;
 import 'pure.dart';
 import 'sticker_maker.dart' show showStickerMaker;
 import 'sticker_pack.dart' show showStickerPack;
@@ -26,8 +27,9 @@ Json _seg(Json pack, int id, String? emoji) =>
 /// From `recent_stickers` / `search_stickers` / a message's `sticker`.
 Json stickerSeg(Json s) => _seg(s['pack'] as Json, s['sticker_id'] as int, s['emoji'] as String?);
 
-/// A sticker in the chat: no bubble, [chatStickerSize], playing; a tap
-/// opens its pack with it marked (sticker_pack.dart), as Signal's does. A
+/// A sticker in the chat: no bubble, [chatStickerSize], playing (but while
+/// the panel under the chat shows stickers, so what moves is what's being
+/// chosen from); a tap opens its pack with it marked (sticker_pack.dart), as Signal's does. A
 /// long press is the message's menu, as on any message.
 class ChatSticker extends StatelessWidget {
   const ChatSticker({super.key, required this.store, required this.sticker});
@@ -45,13 +47,16 @@ class ChatSticker extends StatelessWidget {
       child: Semantics(
         image: true,
         label: 'Sticker ${sticker['emoji'] ?? ''}',
-        child: PackImage(
-          store: store,
-          packId: pack['pack_id'] as String,
-          packKey: pack['pack_key'] as String,
-          stickerId: sticker['sticker_id'] as int,
-          size: chatStickerSize,
-          fallback: sticker['emoji'] as String?,
+        child: TickerMode(
+          enabled: !StickersOpen.of(context),
+          child: PackImage(
+            store: store,
+            packId: pack['pack_id'] as String,
+            packKey: pack['pack_key'] as String,
+            stickerId: sticker['sticker_id'] as int,
+            size: chatStickerSize,
+            fallback: sticker['emoji'] as String?,
+          ),
         ),
       ),
     ));

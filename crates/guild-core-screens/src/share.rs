@@ -10,6 +10,7 @@ use crate::views::{ChannelTree, ServerView};
 use crate::HOME;
 
 /// What Signal's own chats are listed under.
+// Not translated: a name.
 pub const SIGNAL: &str = "Signal";
 
 /// Kinds whose chat is a plain list of messages to post in (not a call, a

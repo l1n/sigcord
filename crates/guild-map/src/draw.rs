@@ -95,6 +95,7 @@ impl DrawList {
         out
     }
 
+    // Not translated: for the log.
     pub fn decode(b: &[u8]) -> Result<DrawList, String> {
         let mut r = Reader { b, i: 0 };
         if r.take(4)? != MAGIC {

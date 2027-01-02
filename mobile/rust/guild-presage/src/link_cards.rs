@@ -84,8 +84,10 @@ async fn make<F: Future<Output = Option<AttachmentPointer>>>(
             (page.image, page.image_content_type) = (Some(bytes), Some(kind));
         }
         let Some((spec, bytes)) = previews::build_preview_image(&page) else { return Ok(None) };
+        // Not translated: for the log.
         upload(spec, bytes).await.map(Some).ok_or_else(|| "its upload failed".to_string())
     };
+    // Not translated: for the log.
     let got = tokio::time::timeout_at(by, picture).await.unwrap_or_else(|_| Err("it took too long".into()));
     let image = match got {
         Ok(image) => image,
@@ -117,6 +119,7 @@ fn kept(p: &LinkPreview) -> Preview {
 }
 
 /// An error for the log. In our words: reqwest's quote the link.
+// Not translated: for the log.
 fn why(e: &Error) -> String {
     match e {
         Error::ReqwestError(e) => match e.status() {

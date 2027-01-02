@@ -8,22 +8,24 @@
 //! rules" on the other, and only the computer said it was empty, or that
 //! we'd agreed. The computer's words, Discord's casing.
 
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::Serialize;
 
 /// The bar's button, and the thread composer's (`thread_words::gate`).
-pub const READ_RULES: &str = "Read Rules";
+pub const READ_RULES: Word = word!("Read Rules", in "a button: a server's rules");
 
 /// The bar's heading.
-pub const BAR_TITLE: &str = "Read and agree to the rules";
+pub const BAR_TITLE: Word = word!("Read and agree to the rules");
 
 /// The bar's line, for the server named `server`.
 pub fn bar_text(server: &str) -> String {
-    format!("{server} asks members to agree to its rules before they post.")
+    tr!("{server} asks members to agree to its rules before they post.")
 }
 
 /// The sheet's title.
 pub fn sheet_title(server: &str) -> String {
-    format!("{server} Rules")
+    tr!("{server} Rules", in "a heading: a server's rules")
 }
 
 /// The words around the rules, for the phone (`sg_pure`'s `rules_words`).
@@ -44,14 +46,14 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        read_rules: READ_RULES,
-        bar_title: BAR_TITLE,
-        must: "Read these before you post. Agreeing is shared with the server's admins.",
-        agreed: "You've agreed to these.",
-        empty: "This server has no rules.",
-        agree: "I've Read and Agree",
-        not_now: "Not Now",
-        close: "Close",
+        read_rules: READ_RULES.text(),
+        bar_title: BAR_TITLE.text(),
+        must: tr!("Read these before you post. Agreeing is shared with the server's admins.", in "over a server's rules"),
+        agreed: tr!("You've agreed to these.", in "over a server's rules"),
+        empty: tr!("This server has no rules."),
+        agree: tr!("I've Read and Agree", in "a button: to a server's rules"),
+        not_now: tr!("Not Now", in "a button: leaves a server's rules for later"),
+        close: tr!("Close", in "a button: a server's rules"),
     }
 }
 

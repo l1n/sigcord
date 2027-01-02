@@ -16,6 +16,8 @@
 //! (Signal-Android's). `probe` reads its length from the index alone;
 //! `decode` gives its samples where the player reads no AAC (Linux's
 //! `pw-play`, `paplay` and `aplay`, and Windows').
+//!
+//! Not translated: its errors are the log's, but for one.
 
 use crate::voice_note as vn;
 use std::path::Path;
@@ -105,7 +107,7 @@ impl Encoder {
     /// (milliseconds).
     pub fn finish(mut self, path: &Path) -> Result<u64, String> {
         if self.given == 0 {
-            return Err("nothing was recorded".into());
+            return Err(crate::tr!("nothing was recorded", in "why a voice message couldn't be recorded").into());
         }
         if let Some(r) = &mut self.resample {
             r.finish(&mut self.pending);

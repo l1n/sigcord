@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::direct::{DirectCall, DIRECT_RING_FOR_MS};
 use super::{CallEvent, CallPerson, GroupCallPhase, MuteState, RingUpdate};
 use crate::ids::{Aci, GroupId};
+use crate::lang::Word;
+use crate::word;
 
 /// How long a group call's ring shows before it's let go.
 pub const RING_FOR_MS: u64 = 60_000;
@@ -34,16 +36,16 @@ pub const JOIN_WAIT_MAX_MS: u64 = 120_000;
 pub const REFUSAL_FORGET_MS: u64 = 600_000;
 
 /// What a stage listener hears on pressing Mute.
-pub const LISTENER_TALK: &str = "Only speakers can talk on a stage. Raise your hand to ask.";
+pub const LISTENER_TALK: Word = word!("Only speakers can talk on a stage. Raise your hand to ask.");
 /// And on pressing Camera, or Share Screen.
-pub const LISTENER_CAMERA: &str = "Only speakers share video on a stage.";
-pub const LISTENER_SCREEN: &str = "Only speakers share their screen on a stage.";
+pub const LISTENER_CAMERA: Word = word!("Only speakers share video on a stage.");
+pub const LISTENER_SCREEN: Word = word!("Only speakers share their screen on a stage.");
 /// Joining a group's call while a 1:1 call holds the microphone.
-pub const HANG_UP_FIRST: &str = "You're in a call. Hang up first.";
+pub const HANG_UP_FIRST: Word = word!("You're in a call. Hang up first.");
 
 /// Joining a call link from a group call (it doesn't switch: a link opens
 /// its own screen first).
-pub const LEAVE_FIRST: &str = "Leave the call you're in first.";
+pub const LEAVE_FIRST: Word = word!("Leave the call you're in first.");
 
 /// A stage, as the call's group's channel has it now.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,7 +464,7 @@ impl GroupCallState {
     /// What a listener hears on pressing Camera (or Share Screen), if
     /// they may not.
     pub fn video_refusal(&self, screen: bool) -> Option<&'static str> {
-        (!self.can_send_video()).then_some(if screen { LISTENER_SCREEN } else { LISTENER_CAMERA })
+        (!self.can_send_video()).then(|| if screen { LISTENER_SCREEN } else { LISTENER_CAMERA }.text())
     }
 
     /// Whether we may put `who` out of the call: it's on our link, and
@@ -506,9 +508,9 @@ impl GroupCallState {
             CallInput::Join { group, stage, ring } => self.join(group, stage, ring, around, now, &mut out),
             CallInput::JoinLink => {
                 if around.direct || self.direct.holds_mic() {
-                    out.push(CallAction::Note { text: HANG_UP_FIRST.into() });
+                    out.push(CallAction::Note { text: HANG_UP_FIRST.text().into() });
                 } else if self.live.is_some() || self.switch_to.is_some() {
-                    out.push(CallAction::Note { text: LEAVE_FIRST.into() });
+                    out.push(CallAction::Note { text: LEAVE_FIRST.text().into() });
                 } else {
                     self.decline_direct(now, &mut out);
                 }
@@ -572,7 +574,7 @@ impl GroupCallState {
             CallInput::ToggleMute => {
                 let Some(l) = &self.live else { return out };
                 if self.listener() && l.mute.mic_off() {
-                    out.push(CallAction::Note { text: LISTENER_TALK.into() });
+                    out.push(CallAction::Note { text: LISTENER_TALK.text().into() });
                 } else {
                     self.change_mute(MuteState::toggle_mute, &mut out);
                 }
@@ -787,7 +789,7 @@ impl GroupCallState {
 
     fn join(&mut self, group: GroupId, stage: Option<Stage>, ring: bool, around: &Around, now: u64, out: &mut Vec<CallAction>) {
         if around.direct || self.direct.holds_mic() {
-            out.push(CallAction::Note { text: HANG_UP_FIRST.into() });
+            out.push(CallAction::Note { text: HANG_UP_FIRST.text().into() });
             return;
         }
         // The call server just turned this join down: say why and wait,
@@ -981,10 +983,10 @@ mod tests {
         let out = s.on_input(CallInput::Join { group: g(1), stage: stage(&["ada"], false), ring: false }, &none(), 0);
         assert_eq!(out, vec![CallAction::Join { group: g(1), muted: true }], "the microphone is never on, not for a moment");
         assert!(s.listener() && !s.can_send_video());
-        assert_eq!(s.video_refusal(false), Some(LISTENER_CAMERA));
-        assert_eq!(s.video_refusal(true), Some(LISTENER_SCREEN));
+        assert_eq!(s.video_refusal(false), Some(LISTENER_CAMERA.text()));
+        assert_eq!(s.video_refusal(true), Some(LISTENER_SCREEN.text()));
         assert!(s.on_event(&CallEvent::Group { group: g(1), phase: GroupCallPhase::Joined }, &none(), 0).is_empty());
-        assert_eq!(s.on_input(CallInput::ToggleMute, &none(), 0), vec![CallAction::Note { text: LISTENER_TALK.into() }]);
+        assert_eq!(s.on_input(CallInput::ToggleMute, &none(), 0), vec![CallAction::Note { text: LISTENER_TALK.text().into() }]);
         assert!(s.live.as_ref().unwrap().mute.mic_off());
         // Deafening and back leaves the microphone off.
         s.on_input(CallInput::ToggleDeafen, &none(), 0);
@@ -1109,7 +1111,7 @@ mod tests {
         let mut s = GroupCallState::new(aci("me"));
         let busy = Around { direct: true, ..Default::default() };
         let out = s.on_input(CallInput::Join { group: g(1), stage: None, ring: false }, &busy, 0);
-        assert_eq!(out, vec![CallAction::Note { text: HANG_UP_FIRST.into() }]);
+        assert_eq!(out, vec![CallAction::Note { text: HANG_UP_FIRST.text().into() }]);
         assert!(!s.in_call());
     }
 

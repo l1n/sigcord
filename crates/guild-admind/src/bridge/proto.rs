@@ -173,13 +173,47 @@ pub struct FileIn {
     pub path: String,
 }
 
-/// A file of a copied message: linked, since history can't carry files.
+/// A file that isn't sent: a line that links to it on Discord.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct LinkIn {
     pub filename: String,
     #[serde(default)]
     pub size: u64,
     pub url: String,
+}
+
+/// One of a copied message's files: its Discord id, and the link that stands
+/// for it if it wasn't uploaded.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct FileRef {
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    #[serde(flatten)]
+    pub link: LinkIn,
+}
+
+/// `file`: one of a copied message's files, to upload before the message is
+/// copied. Fletcher wrote it at `path`, and removes it after.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct UploadIn {
+    /// The attachment's Discord id, and its message's.
+    #[serde(deserialize_with = "snowflake")]
+    pub id: u64,
+    #[serde(deserialize_with = "snowflake")]
+    pub message: u64,
+    pub path: String,
+    /// What it's called on Discord.
+    #[serde(default)]
+    pub filename: String,
+    /// A voice message.
+    #[serde(default)]
+    pub voice: bool,
+}
+
+/// `files`: messages about to be copied.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct FilesOf {
+    pub messages: Vec<Snowflake>,
 }
 
 /// `post`: a new Discord message, as its author.
@@ -213,6 +247,10 @@ pub struct Edit {
     pub content: String,
     #[serde(default)]
     pub links: Vec<LinkIn>,
+    /// All of its files, for a copied message: those it hasn't got keep
+    /// their links.
+    #[serde(default)]
+    pub files: Vec<FileRef>,
 }
 
 /// `delete`, and `react`.
@@ -250,6 +288,10 @@ pub struct HistoryItem {
     /// When it was posted (ms); its id's time if missing.
     #[serde(default)]
     pub at: Option<u64>,
+    /// Its files, given with `file` before this (those that could be).
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+    /// Files as links, from a Fletcher that doesn't give them.
     #[serde(default)]
     pub links: Vec<LinkIn>,
     #[serde(default, deserialize_with = "opt_snowflake")]

@@ -3,7 +3,8 @@
 //! after the app is gone, so the copy carries the words for every age.
 
 use super::{geo, words, Aci, FriendMap, FriendView, MapView};
-use crate::tr;
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::Serialize;
 
 /// Friends in the copy.
@@ -45,44 +46,47 @@ pub struct Widget {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub one: &'static str,
-    pub one_about: &'static str,
-    pub several: &'static str,
-    pub several_about: &'static str,
-    pub buzz: &'static str,
-    pub buzzing: &'static str,
+    pub one: Word,
+    pub one_about: Word,
+    pub several: Word,
+    pub several_about: Word,
+    pub buzz: Word,
+    pub buzzing: Word,
     /// The friend a widget was for has gone from the map.
-    pub gone: &'static str,
+    pub gone: Word,
     /// On a locked screen, unless chosen.
-    pub locked: &'static str,
-    pub choose: &'static str,
+    pub locked: Word,
+    pub choose: Word,
     /// Under a map (their licence asks).
     pub credit: &'static str,
-    pub settings: &'static str,
-    pub intro: &'static str,
-    pub add: &'static str,
-    pub add_ios: &'static str,
-    pub on_locked: &'static str,
-    pub on_locked_about: &'static str,
+    pub settings: Word,
+    pub intro: Word,
+    pub add: Word,
+    pub add_ios: Word,
+    pub on_locked: Word,
+    pub on_locked_about: Word,
 }
 
 pub const WORDS: Words = Words {
-    one: "Friend",
-    one_about: "One friend: where they are and what they're up to",
-    several: "Friends",
-    several_about: "Your friends on the map, closest first",
-    buzz: "Buzz",
-    buzzing: "Buzzing…",
-    gone: "Not on your map now",
-    locked: "Unlock to see your friends",
-    choose: "Whose widget is it?",
+    one: word!("Friend", in "the name of a home screen widget, which shows one"),
+    one_about: word!("One friend: where they are and what they're up to", in "what a home screen widget shows"),
+    several: word!("Friends", in "the name of a home screen widget, which shows several"),
+    several_about: word!("Your friends on the map, closest first", in "what a home screen widget shows"),
+    buzz: crate::app_words::BUZZ,
+    buzzing: word!("Buzzing…", in "a friend, just now, on a widget"),
+    gone: word!("Not on your map now", in "a friend, on a widget"),
+    locked: word!("Unlock to see your friends", in "on a widget, while the phone is locked"),
+    choose: word!("Whose widget is it?", in "asked when a widget for one friend is put on the home screen"),
+    // Not translated: a name, as their licence has it.
     credit: "© OpenStreetMap",
-    settings: "Home screen widgets",
-    intro: "Your friends on the home screen. A widget shows what this phone last heard and says how old that is; it never wakes your phone, or theirs, to look.",
-    add: "Add to home screen",
-    add_ios: "Hold down on your home screen, tap Edit, then Add Widget, and look for sigcord.",
-    on_locked: "Show on the locked screen",
-    on_locked_about: "Off, a widget where the phone is locked shows no names or places.",
+    settings: word!("Home screen widgets"),
+    intro: word!("Your friends on the home screen. A widget shows what this phone last heard and says how old that is; it never wakes your phone, or theirs, to look."),
+    add: word!("Add to home screen", in "a button: a widget"),
+    // For translators: Edit and Add Widget as iOS calls them in your
+    // language.
+    add_ios: word!("Hold down on your home screen, tap Edit, then Add Widget, and look for sigcord."),
+    on_locked: word!("Show on the locked screen", in "a switch: where friends are, on a widget"),
+    on_locked_about: word!("Off, a widget where the phone is locked shows no names or places."),
 };
 
 /// The words for each age, once, so no app counts its own minutes.
@@ -91,7 +95,7 @@ fn ages() -> Vec<(u64, String)> {
     let marks = [0, words::JUST_NOW_MS].into_iter().chain((2..60).map(|m| m * MIN - MIN / 2)).chain((1..24).map(|h| h * 60 * MIN)).chain((1..8).map(|d| d * 24 * 60 * MIN));
     let mut out: Vec<(u64, String)> = vec![];
     for ms in marks {
-        let said = if ms < words::JUST_NOW_MS { tr!("just now").into() } else { tr!("as of {ago}", ago = words::ago(0, ms)) };
+        let said = if ms < words::JUST_NOW_MS { tr!("just now", in "when something was, on the friend map").into() } else { tr!("as of {ago}", ago = words::ago(0, ms)) };
         if out.last().is_none_or(|(_, w)| *w != said) {
             out.push((ms, said));
         }
@@ -116,18 +120,18 @@ fn line(f: &FriendView) -> String {
         return said.unwrap_or(&s.line).clone();
     }
     if let Some(tr) = &f.trip {
-        return if tr.you { "On the way to you".into() } else { format!("On the way to {}", tr.n) };
+        return if tr.you { tr!("On the way to you").into() } else { tr!("On the way to {name}", in "a person or a place", name = super::places::said(&tr.n)) };
     }
     if f.together {
-        return "With you".into();
+        return tr!("With you", in "a friend on the map").into();
     }
-    f.place.as_ref().map(|p| format!("At {p}")).unwrap_or_else(|| match f.mode.as_str() {
-        "ghost" => "Location hidden".into(),
-        "frozen" => "Frozen in place".into(),
-        "approximate" => "Somewhere around here".into(),
-        _ if f.speed.is_some_and(|s| s > 0.5) => "On the move".into(),
-        _ => "On the map".into(),
-    })
+    f.place.as_ref().map(|p| tr!("At {place}", in "where a friend is: At the lake", place = super::places::said(p))).unwrap_or_else(|| match f.mode.as_str() {
+        "ghost" => tr!("Location hidden", in "a friend on the map"),
+        "frozen" => tr!("Frozen in place", in "a friend on the map"),
+        "approximate" => tr!("Somewhere around here", in "a friend on the map: only roughly there"),
+        _ if f.speed.is_some_and(|s| s > 0.5) => tr!("On the move", in "a friend on the map"),
+        _ => tr!("On the map", in "a friend, when that's all we know"),
+    }.into())
 }
 
 impl FriendMap {
@@ -143,7 +147,7 @@ impl FriendMap {
                 line: line(f),
                 short: f.status.as_ref().filter(|s| s.icon != "offline").and_then(|s| s.short.clone()).unwrap_or_else(|| line(f)),
                 aside: f.facts.iter().find(|x| x.icon == "listening").map(|x| x.text.clone()),
-                distance: f.distance_m.map(|d| format!("{} away", words::distance(d))),
+                distance: f.distance_m.map(|d| tr!("{distance} away", in "how far off a friend is: 300 m away", distance = words::distance(d))),
                 at: f.at.min(now),
                 can_buzz: self.can_buzz(&f.aci, now),
                 // As exact as the picture needs, and no more.
@@ -153,9 +157,9 @@ impl FriendMap {
             })
             .collect();
         let (state, title, body) = if !view.enabled {
-            ("off", "The friend map is off", "Tap to turn it on")
+            ("off", tr!("The friend map is off", in "on a widget"), tr!("Tap to turn it on", in "the friend map, from a widget"))
         } else if friends.is_empty() {
-            ("empty", "Nobody on your map yet", "Tap to share with a friend")
+            ("empty", tr!("Nobody on your map yet", in "on a widget"), tr!("Tap to share with a friend", in "where you are, from a widget"))
         } else {
             ("friends", "", "")
         };

@@ -13,6 +13,8 @@
 //!    checked out; an `X.sealing` is only ever deleted.
 //! 3. `X` gets a second name in `before-encryption/`.
 //! 4. `X.checked` is renamed over `X`.
+//!
+//! Not translated: its errors are the log's; what people read is at_rest/words.rs's.
 
 use super::{key_name, kind, pages, random, sealed, Key, KeyId, KeyStore, Kind, Trouble, Vault, ENCRYPT_STORES};
 use serde::{Deserialize, Serialize};
@@ -405,6 +407,25 @@ pub fn lock(p: &Place) -> io::Result<Option<Lock>> {
     }
 }
 
+/// Room for a file as big as the smallest a database makes beside itself to
+/// be opened at all. Tried, not reckoned: a Mac makes room as it's asked for.
+pub(super) fn room(dir: &Path) -> io::Result<()> {
+    let f = dir.join(".sigcord-room");
+    let tried = a_file(&f);
+    let _ = std::fs::remove_file(&f);
+    match tried {
+        Err(e) if matches!(Trouble::from(io::Error::from(e.kind())), Trouble::Full) => Err(e),
+        // Whatever else is wrong there, opening the files says.
+        _ => Ok(()),
+    }
+}
+
+fn a_file(f: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    super::tests::room_left()?;
+    std::fs::write(f, [1; 32 << 10])
+}
+
 /// Before anything of an account's is opened: how its files are kept, and
 /// what to open them with. Moves a plain account over when it may, which
 /// can take minutes (`said`: bytes done, of how many), so never on a UI
@@ -437,6 +458,8 @@ pub fn open_as(on: bool, s: &Start, run: &str, said: &dyn Fn(u64, u64)) -> Resul
         return plain(State::Off);
     }
     let Some(_one) = lock(p).map_err(io_stop)? else { return Err(stop(Trouble::Busy)) };
+    // Or SQLite, which writes to read, would only say "disk I/O error".
+    room(root(p)).map_err(|e| Stopped { fresh: !p.db.exists() && !stores(p).iter().any(|s| s.exists()), ..io_stop(e) })?;
     settle(p).map_err(io_stop)?;
     let mut j = Journal::read(p);
     let may = |j: &Journal| match &s.back {

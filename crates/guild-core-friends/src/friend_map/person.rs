@@ -7,6 +7,8 @@
 //! turning-on step comes first.
 
 use super::*;
+use crate::lang::Word;
+use crate::{tr, word};
 
 pub use crate::app_words::BUZZ;
 
@@ -38,21 +40,21 @@ pub struct Pick {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PickWords {
     /// The row that opens it, and its title.
-    pub open: &'static str,
+    pub open: Word,
     /// Over whom we share with already, and what's there when it's no one.
-    pub section: &'static str,
-    pub nobody: &'static str,
-    pub search: &'static str,
+    pub section: Word,
+    pub nobody: Word,
+    pub search: Word,
     /// A search that finds no one.
-    pub empty: &'static str,
+    pub empty: Word,
 }
 
 pub const PICK_WORDS: PickWords = PickWords {
-    open: "Share with someone…",
-    section: "You share with",
-    nobody: "No one yet.",
-    search: "Search people",
-    empty: "No one by that name among your chats and Signal contacts.",
+    open: word!("Share with someone…", in "your location"),
+    section: word!("You share with", in "a heading over who sees your location"),
+    nobody: word!("No one yet.", in "under: You share with"),
+    search: word!("Search people", in "in an empty search field"),
+    empty: word!("No one by that name among your chats and Signal contacts."),
 };
 
 impl FriendMap {
@@ -65,14 +67,14 @@ impl FriendMap {
     /// Share Location's words for `who`, whichever of our devices sends it.
     pub fn share_row(&self, who: &Aci, now: u64) -> String {
         match self.chosen_mode(who, now) {
-            Some(m) => format!("Sharing Location: {}…", words::mode_name(m.as_str())),
-            None => "Share Location…".into(),
+            Some(m) => tr!("Sharing Location: {how}…", in "in a friend's menu: Sharing Location: Precise…", how = words::mode_name(m.as_str())),
+            None => tr!("Share Location…", in "in somebody's menu").into(),
         }
     }
 
     /// What `who` gets from us now, for a list of people; None for nothing.
     pub fn share_line(&self, who: &Aci, now: u64) -> Option<String> {
-        self.chosen_mode(who, now).map(|m| format!("Sharing: {}", words::mode_name(m.as_str())))
+        self.chosen_mode(who, now).map(|m| tr!("Sharing: {how}", in "what somebody gets of where you are: Sharing: Precise", how = words::mode_name(m.as_str())))
     }
 }
 

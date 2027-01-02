@@ -46,7 +46,7 @@ impl GuildApp {
     pub(super) fn view_reactions_row(&mut self, r: &MessageRef, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.messages.iter().find(|m| m.sent_at == r.sent_at && m.author == r.author.0).filter(|m| !m.reactions.is_empty())?.clone();
         Some(
-            moderation::menu_item("message-view-reactions", guild_core::chat_words::VIEW_REACTIONS, false)
+            moderation::menu_item("message-view-reactions", guild_core::chat_words::VIEW_REACTIONS.text(), false)
                 .debug_selector(|| "message-view-reactions".into())
                 .on_click(cx.listener(move |this, _, w, cx| this.open_people(m.clone(), What::Reactions, None, w, cx)))
                 .into_any_element(),
@@ -107,8 +107,8 @@ impl PeopleDialog {
                         .text_color(t::muted())
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
-                        .child(guild_core::chat_words::REMOVE_REACTION)
-                        .says(guild_core::chat_words::REMOVE_REACTION)
+                        .child(guild_core::chat_words::REMOVE_REACTION.text())
+                        .says(guild_core::chat_words::REMOVE_REACTION.text())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let (emoji, target) = (emoji.clone(), target.clone());

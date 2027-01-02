@@ -26,6 +26,7 @@ const DART_LOGIC: &[(&str, &str)] = &[
     ("admin.dart _search", "draws: asks core (invite_candidates)"),
     ("admin.dart _sheetTitle", "draws: a sheet's title"),
     ("admin.dart roleLabel", "draws: a role's chip"),
+    ("app_lock.dart _shutWords", "draws: core's words (Pure.start), and the same in English for a lock screen core can't be reached for"),
     ("attachments.dart isImage", "phone-only: a picked file's thumbnail before it's sent; a message's files draw by core's kind"),
     ("attachments.dart isImageType", "draws: which bytes Flutter decodes as they are (picked files, the viewer's saves); a message's files draw by core's kind"),
     ("attachments.dart isSendingFile", "draws: reads core's sending: id prefix"),
@@ -71,7 +72,6 @@ const DART_LOGIC: &[(&str, &str)] = &[
     ("map_stickers.dart showPutSticker", "draws: opens the sheet; core has the shelf, the words and the rules"),
     ("messages.dart _onText", "draws: redraws as the composer or its lists change"),
     ("move_in.dart notTakenWords", "phone-only: Android's move from the old package, whose words are all in Dart (lib/move*.dart); core has no part in it"),
-    ("move_restore.dart wantWords", "phone-only: the same move's, why the old app won't bring anything over (Move.kt says which)"),
     ("notify.dart _onLock", "draws: asks core again (its fold hushes what's up, Pure.notifyFold) and takes down what the phone put up itself"),
     ("onboarding.dart _valid", "draws: the form's Save button; core checks the questions"),
     ("player.dart timeLine", "draws: a position and a length, each in core's clock (Pure.clock)"),
@@ -234,7 +234,7 @@ struct Scan {
 }
 
 fn scan() -> Scan {
-    let lib = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/lib"));
+    let lib = PathBuf::from(format!("{}/../../app/lib", std::env::var("CARGO_MANIFEST_DIR").unwrap()));
     let mut files = vec![];
     dart_files(&lib, &mut files);
     files.sort();
@@ -361,7 +361,7 @@ fn dart_logic_is_reviewed() {
 #[test]
 fn vectored_copies_exist() {
     let s = scan();
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../crates/guild-core/tests/vectors");
+    let dir = format!("{}/../../../crates/guild-core/tests/vectors", std::env::var("CARGO_MANIFEST_DIR").unwrap());
     for f in std::fs::read_dir(dir).unwrap() {
         let p = f.unwrap().path();
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();

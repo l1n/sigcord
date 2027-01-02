@@ -8,7 +8,10 @@ use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::WindowExt as _;
+use guild_core::lang::capitals;
 use guild_core::presence::{MyPresenceView, PresenceState};
+use guild_core::profile_words::WORDS as W;
+use guild_core::tr;
 use std::collections::VecDeque;
 
 /// A photo is fetched again after this long (core caches it as long).
@@ -79,16 +82,18 @@ impl Default for Faces {
 /// sharing nothing, else our custom status or state, or that it's a demo.
 pub(super) fn self_line(view: &MyPresenceView) -> AnyElement {
     let line = div().debug_selector(|| "self-line".into()).flex().items_center().gap_1().min_w(px(0.)).text_xs();
+    // Cut where the row ends, before the notification profile's sign.
+    let whole = || div().min_w(px(0.)).truncate().child(view.line.clone());
     match view.line_kind.as_str() {
-        "disconnected" => line.text_color(t::danger()).child(view.line.clone()).into_any_element(),
-        "connected" => line.text_color(t::green()).child(view.line.clone()).into_any_element(),
+        "disconnected" => line.text_color(t::danger()).child(whole()).into_any_element(),
+        "connected" => line.text_color(t::green()).child(whole()).into_any_element(),
         // The status emoji drawn as one, then its words.
         "status" => line
             .text_color(t::muted())
             .children(view.emoji.as_deref().map(|e| tw::emoji(e, px(12.))))
             .children(view.text.as_deref().map(|s| div().min_w(px(0.)).words_line(s, px(12.))))
             .into_any_element(),
-        _ => line.text_color(t::muted()).child(view.line.clone()).into_any_element(),
+        _ => line.text_color(t::muted()).child(whole()).into_any_element(),
     }
 }
 
@@ -371,10 +376,12 @@ impl GuildApp {
                         .id("clear-status")
                         .cursor_pointer()
                         .child(tw::icon("circle-x", px(16.)).text_color(t::muted()))
-                        .says_tip("Clear Status")
+                        .says_tip(W.clear_status.text())
                         .on_click(cx.listener(|this, _, _, cx| this.set_custom_status(None, None, None, cx))),
                 )
         });
+        let custom = if text.is_some() || emoji.is_some() { tr!("Edit Custom Status", in "a button: the words beside your name") } else { W.set_status.text() };
+        let edit = tr!("Edit Profile", in "a button: yours");
         let menu = status_menu_frame(cx)
             .child(
                 div()
@@ -389,10 +396,10 @@ impl GuildApp {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words("Share my status"))
-                            .child(div().text_xs().text_color(t::muted()).words("Tells your servers when you're online. Signal itself never shows this.")),
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(W.share.text()))
+                            .child(div().text_xs().text_color(t::muted()).words(W.about_sharing.text())),
                     )
-                    .child(Switch::new("share-status").accessibility_label("Share my status").flex_none().checked(share).on_click(cx.listener(|this, on: &bool, _, cx| this.share_presence(*on, cx)))),
+                    .child(Switch::new("share-status").accessibility_label(W.share.text()).flex_none().checked(share).on_click(cx.listener(|this, on: &bool, _, cx| this.share_presence(*on, cx)))),
             )
             .child(div().mx_2().h(px(1.)).bg(t::border()))
             .child(items)
@@ -412,8 +419,8 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("face-slightly-smiling-plus", px(14.)).text_color(t::muted()))
-                    .child(div().text_sm().text_color(t::text_strong()).child(if text.is_some() || emoji.is_some() { "Edit Custom Status" } else { "Set Custom Status" }))
-                    .says(if text.is_some() || emoji.is_some() { "Edit Custom Status" } else { "Set Custom Status" })
+                    .child(div().text_sm().text_color(t::text_strong()).child(custom))
+                    .says(custom)
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.faces.menu = false;
                         this.open_custom_status(w, cx);
@@ -432,8 +439,8 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("pencil", px(14.)).text_color(t::muted()))
-                    .child(div().text_sm().text_color(t::text_strong()).child("Edit Profile"))
-                    .says("Edit Profile")
+                    .child(div().text_sm().text_color(t::text_strong()).child(edit))
+                    .says(edit)
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.faces.menu = false;
                         super::safety::open_user_settings(cx.entity(), w, cx);
@@ -459,14 +466,14 @@ impl GuildApp {
             })
         };
         let emoji_in = mk("🙂", emoji, window, cx);
-        let text_in = mk("What's happening?", text, window, cx);
+        let text_in = mk(W.happening.text(), text, window, cx);
         let form = cx.new(|_| StatusForm { emoji: emoji_in, text: text_in, clear: 0, choices: view.clear_after });
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2) = (form.clone(), app.clone());
-            d.title("Set a Custom Status").w(px(440.)).child(form.clone()).footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("status-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(
-                    Button::new("status-save").primary().label("Save").on_click(move |_, w, cx| {
+            d.title(W.status_title.text()).w(px(440.)).child(form.clone()).footer(
+                div().flex().justify_end().gap_2().pt_3().child(Button::new("status-cancel").ghost().label(guild_core::button_words::CANCEL.text()).on_click(|_, w, cx| w.close_dialog(cx))).child(
+                    Button::new("status-save").primary().label(guild_core::button_words::SAVE.text()).on_click(move |_, w, cx| {
                         let f = form2.read(cx);
                         let val = |e: &Entity<InputState>, cx: &App| Some(e.read(cx).value().trim().to_string()).filter(|s| !s.is_empty());
                         let (text, emoji) = (val(&f.text, cx), val(&f.emoji, cx));
@@ -505,9 +512,9 @@ impl GuildApp {
         let face = self.face(&aci, &name, 80., cx);
         // A click on the photo: full size in the viewer, as Signal's (viewer.rs).
         let (face_aci, face_name) = (aci.clone(), name.clone());
-        let face = div().id("user-card-photo").rounded_full().cursor_pointer().child(face).says(guild_core::spoken::words().show_picture).on_click(cx.listener(move |this, _, window, cx| this.view_face(face_aci.clone(), face_name.clone(), window, cx)));
+        let face = div().id("user-card-photo").rounded_full().cursor_pointer().child(face).says(guild_core::spoken::words().show_picture.text()).on_click(cx.listener(move |this, _, window, cx| this.view_face(face_aci.clone(), face_name.clone(), window, cx)));
         let photo = div().mt(px(-44.)).relative().size(px(88.)).p(px(4.)).rounded_full().bg(ring).child(face).children(status_dot(&presence, ring, 16.).map(|d| d.bottom(px(2.)).right(px(2.))));
-        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
+        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(capitals(s));
         let mut body = div().px_4().pb_4().flex().flex_col().gap_1().child(photo).child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&name, px(20.)));
         if let Some(p) = profile.as_ref().filter(|p| !p.profile_name.is_empty()) {
             body = body.child(div().text_sm().text_color(t::muted()).words(format!("@{}", p.profile_name)));
@@ -527,7 +534,7 @@ impl GuildApp {
         }
         body = body.child(div().mt_2().h(px(1.)).bg(t::border()));
         if let Some(p) = profile.as_ref().filter(|p| !p.about.is_empty() || !p.about_emoji.is_empty()) {
-            body = body.child(small("ABOUT ME")).child(
+            body = body.child(small(W.about_me.text())).child(
                 div()
                     .flex()
                     .items_start()
@@ -557,7 +564,7 @@ impl GuildApp {
                         .words(r.clone()),
                 );
             }
-            body = body.child(small("ROLES")).child(chips);
+            body = body.child(small(tr!("Roles", in "over those somebody has in a server, on their card"))).child(chips);
         }
         // Discord's Mutual Servers, Signal's groups in common (in_common.rs).
         body = body.children(self.render_in_common(&aci, cx));
@@ -565,19 +572,19 @@ impl GuildApp {
         // Which app they use is core's line (menu_words::client_line), as
         // the phone's member sheet says it.
         let how: SharedString = if is_me {
-            "You".into()
+            guild_core::notice_words::WORDS.you.text().into()
         } else if blocked {
-            "Blocked".into()
+            tr!("Blocked", in "on somebody's card: you don't see their messages").into()
         } else if let Some(m) = &member {
             m.client_line.clone().into()
         } else {
-            "On Signal".into()
+            tr!("On Signal", in "on somebody's card: all we know of them").into()
         };
         body = body.child(div().pt_2().text_xs().text_color(if blocked { t::danger() } else { t::faint() }).child(how));
         let who2 = who.clone();
         let block = (!is_me).then(|| {
             let who = who.clone();
-            Self::icon_btn("user-card-block", if blocked { "user-check" } else { "ban" }, if blocked { format!("Unblock {name}") } else { format!("Block {name}") }, false)
+            Self::icon_btn("user-card-block", if blocked { "user-check" } else { "ban" }, super::safety::block_tip(&name, blocked), false)
                 .size(px(36.))
                 .bg(t::hover_strong())
                 .on_click(cx.listener(move |this, _, w, cx| {
@@ -588,15 +595,16 @@ impl GuildApp {
         // The rest of what a right-click on them offers.
         let more = (!is_me).then(|| {
             let aci = aci.clone();
-            Self::icon_btn("user-card-more", "ellipsis", "More", false)
+            Self::icon_btn("user-card-more", "ellipsis", tr!("More", in "a button on somebody's card: what else you can do"), false)
                 .size(px(36.))
                 .bg(t::hover_strong())
                 .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_member_menu(aci.clone(), false, ev.position(), cx)))
         });
+        let message = if is_me { guild_core::new_message::NOTE_TO_SELF } else { W.message }.text();
         let report = self.report_member_button(&who, cx);
         let manage = in_server.then(|| {
             let aci = aci.clone();
-            Self::icon_btn("user-card-manage", "user-cog", "Member Settings", false).size(px(36.)).bg(t::hover_strong()).on_click(cx.listener(move |this, _, _, cx| {
+            Self::icon_btn("user-card-manage", "user-cog", tr!("Member Settings", in "a button on somebody's card: their roles and more in this server"), false).size(px(36.)).bg(t::hover_strong()).on_click(cx.listener(move |this, _, _, cx| {
                 this.user_card = None;
                 this.selected_member = Some(aci.clone());
                 cx.notify();
@@ -606,6 +614,8 @@ impl GuildApp {
             div()
                 .mt_1()
                 .flex()
+                // The others go under Message where its word is long.
+                .flex_wrap()
                 .gap_2()
                 .child(
                     div()
@@ -623,8 +633,8 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
                         .child(tw::icon("message-circle", px(16.)).text_color(t::text_strong()))
-                        .child(if is_me { "Note to Self" } else { "Message" })
-                        .says(if is_me { "Note to Self" } else { "Message" })
+                        .child(div().whitespace_nowrap().child(message))
+                        .says(message)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.user_card = None;
                             this.open_dm(who.clone(), cx);
@@ -648,8 +658,8 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .child(tw::icon("shield-check", px(12.)).text_color(t::link()))
-                    .child(guild_core::dm_words::VIEW_SAFETY_NUMBER)
-                    .says(guild_core::dm_words::VIEW_SAFETY_NUMBER)
+                    .child(guild_core::dm_words::VIEW_SAFETY_NUMBER.text())
+                    .says(guild_core::dm_words::VIEW_SAFETY_NUMBER.text())
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.user_card = None;
                         this.open_safety_number(who2.clone(), w, cx);
@@ -674,13 +684,16 @@ impl GuildApp {
                 this.user_card = None;
                 cx.notify();
             }))
-            .aria_label(guild_core::spoken::words().profile_of.replace("{}", &name))
+            .aria_label(guild_core::spoken::does(guild_core::spoken::Does::ProfileOf, &name))
             .child(div().h(px(64.)).bg(avatar_color(&aci)).opacity(0.85))
             .child(body);
         let card = narrow::within(card, px(self.window_height()));
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())
     }
 }
+
+/// On our face, at the bottom: opens the menu above.
+pub(super) const SET_STATUS: guild_core::lang::Word = guild_core::word!("Set Status", in "what a click on your own name does: whether you're online, and a few words");
 
 pub(super) struct StatusForm {
     emoji: Entity<InputState>,
@@ -693,7 +706,7 @@ pub(super) struct StatusForm {
 
 impl Render for StatusForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
+        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(capitals(s));
         let mut chips = div().flex().flex_wrap().gap_1();
         for (i, c) in self.choices.clone().into_iter().enumerate() {
             let on = self.clear == i;
@@ -720,10 +733,10 @@ impl Render for StatusForm {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).words("Shown next to your name in your servers' member lists and on your profile card. It's sent to your servers even if you don't share whether you're online."))
-            .child(label("WHAT'S HAPPENING"))
-            .child(div().flex().gap_2().child(div().w(px(64.)).child(Input::new(&self.emoji).aria_label("Emoji"))).child(div().flex_1().child(Input::new(&self.text).aria_label("What's happening"))))
-            .child(label("CLEAR AFTER"))
+            .child(div().text_sm().text_color(t::muted()).words(tr!("Shown next to your name in your servers' member lists and on your profile card. It's sent to your servers even if you don't share whether you're online.", in "your custom status")))
+            .child(label(W.happening.text()))
+            .child(div().flex().gap_2().child(div().w(px(64.)).child(Input::new(&self.emoji).aria_label(W.emoji.text()))).child(div().flex_1().child(Input::new(&self.text).aria_label(W.happening.text()))))
+            .child(label(W.clear_after.text()))
             .child(chips)
     }
 }

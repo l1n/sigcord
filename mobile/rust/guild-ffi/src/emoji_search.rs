@@ -8,7 +8,9 @@
 //!   then standard emoji; limit 400)
 //! ```
 
+use crate::refusal::no;
 use super::Req;
+use guild_core::word;
 use guild_core::emoji::{cached_catalog, search, SEARCH_LIMIT};
 use guild_core::{Client, HOME};
 use serde_json::{to_value, Value};
@@ -16,7 +18,7 @@ use serde_json::{to_value, Value};
 pub(crate) fn handle(c: &Client, req: Req) -> anyhow::Result<Value> {
     Ok(match req {
         Req::EmojiSearch { query, server, limit } => {
-            anyhow::ensure!(query.len() <= 200, "the search is too long: make it shorter");
+            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
             let custom = match server.filter(|s| !s.is_empty() && s != HOME) {
                 Some(s) => c.emoji(&s),
                 None => vec![],

@@ -23,6 +23,7 @@
 //!
 //! `{"type":"stories"}` comes with the changes when any of it changes.
 
+use crate::refusal::{bad_request, err_json};
 use super::{parse_aci, Session};
 use guild_core::client::group_id;
 use guild_core::stories::{Draft, StoryRef};
@@ -52,10 +53,10 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     if !(m == "stories" || m.starts_with("story_") || m.starts_with("stories_")) {
         return None;
     }
-    let out = serde_json::from_value::<StoryReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| s.client().and_then(|c| handle(s, &c, r)));
+    let out = serde_json::from_value::<StoryReq>(head).map_err(bad_request).and_then(|r| s.client().and_then(|c| handle(s, &c, r)));
     Some(match out {
         Ok(v) => json!({"ok": v}).to_string(),
-        Err(e) => json!({"err": e.to_string()}).to_string(),
+        Err(e) => err_json(&e),
     })
 }
 

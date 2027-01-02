@@ -79,6 +79,8 @@ Json dee({String? from = 'Discord'}) => {
       'webhook': 'Dee',
       'webhook_avatar': pic('dee'),
       if (from != null) 'bridged_from': from,
+      // Core's (guild_core::name_tag).
+      'tag': from == null ? {'mark': 'app', 'said': 'app'} : {'mark': 'discord', 'said': 'from $from', 'tip': 'From $from', 'ink': 0x5865F2},
     };
 
 void main() {
@@ -132,7 +134,7 @@ void main() {
     expect(webhookOrigin(dee(from: null)), "Posted through a webhook that Ada's app hosts.");
   });
 
-  testWidgets("a webhook author's card: picture, name, APP, where it came from, and the host a tap away", (tester) async {
+  testWidgets("a webhook author's card: picture, name, mark, where it came from, and the host a tap away", (tester) async {
     final store = _Store({'dee': png});
     final viewed = <String>[];
     await tester.pumpWidget(app(Builder(
@@ -143,7 +145,7 @@ void main() {
     expect(find.byKey(const ValueKey('webhook-card')), findsOneWidget);
     expect(find.byKey(const ValueKey('webhook-picture')), findsOneWidget);
     expect(find.text('Dee'), findsOneWidget);
-    expect(find.text('APP'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mark-discord')), findsOneWidget);
     expect(find.text("From Discord, bridged by Ada's account."), findsOneWidget);
     expect(find.text('View Ada'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('webhook-card-host')));
@@ -176,7 +178,7 @@ void main() {
     await tester.pumpWidget(app(SearchHitRow(store: store, hit: {'message': dee(), 'title': '#general · Night Owls', 'server': 's1'})));
     await tester.pump();
     expect(find.text('Dee'), findsOneWidget);
-    expect(find.text('APP'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mark-discord')), findsOneWidget);
     expect(find.text('Ada'), findsNothing, reason: 'not the host');
     expect(find.byKey(const ValueKey('webhook-picture')), findsOneWidget);
 
@@ -194,7 +196,7 @@ void main() {
     await tester.pumpWidget(app(InboxRow(item: item, onJump: () {}, store: store)));
     await tester.pump();
     expect(find.text('Dee'), findsOneWidget);
-    expect(find.text('APP'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mark-discord')), findsOneWidget);
     expect(find.text('Ada'), findsNothing);
     expect(find.byKey(const ValueKey('webhook-picture')), findsOneWidget);
     // Without a store (as the inbox's own tests run): the initial.
@@ -202,6 +204,6 @@ void main() {
     await tester.pump();
     expect(find.text('Dee'), findsOneWidget);
     expect(find.text('D'), findsOneWidget);
-    expect(find.text('APP'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mark-discord')), findsOneWidget);
   });
 }

@@ -66,6 +66,7 @@ import 'move.dart' show openMoveOf;
 import 'move_in.dart';
 import 'move_offer.dart' show MoveTile;
 import 'my_profile.dart';
+import 'name_tag.dart' show afterName;
 import 'new_group.dart';
 import 'notice_lift.dart';
 import 'notify_away_demo.dart';
@@ -203,6 +204,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // Not translated: the demo's own chats, people and messages.
   Future<void> _openForScreenshot(String open) async {
     // Screenshot runs make no sound (an incoming call would ring).
     NativeCalls.quiet = true;
@@ -1206,6 +1208,9 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) {
           showDialog<void>(context: context, builder: (_) => RecoveryKeyDialog(recoveryKey: key, path: path, store: store));
         }
+      case 'chat':
+        // As it opens: only without the question about notifications.
+        break;
       case 'restore':
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => RestoreScreen(guild: store.guild, preview: true)));
       case 'view-once' || 'view-once-sent':
@@ -1298,6 +1303,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// A #help forum with tags and two posts, opened.
+  // Not translated: the demo's posts.
   Future<void> _seedForum() async {
     var help = store.allChannels.where((c) => c['name'] == 'help').firstOrNull;
     if (help == null) {
@@ -1325,6 +1331,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// A #gallery media channel with three pictures, opened.
+  // Not translated: the demo's posts.
   Future<void> _seedMedia() async {
     var gallery = store.allChannels.where((c) => c['name'] == 'gallery').firstOrNull;
     if (gallery == null) {
@@ -1357,6 +1364,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// Post a picture in the open #gallery, its upload set to stop halfway.
+  // Not translated: the demo's post.
   Future<void> _failingMediaPost() async {
     final gallery = store.channel;
     if (gallery == null) return;
@@ -1480,21 +1488,22 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // Discord's panels: swipe the chat aside for the channels or members.
+  // Notices keep above Jump to present, and go over whatever shows
+  // (notice_lift.dart).
   @override
-  Widget build(BuildContext context) => Trays(
-        key: scaffold,
-        resetKey: store.group,
-        left: ServerAndChannels(store: store, onPicked: () => scaffold.currentState?.closeDrawer()),
-        leftFoot: const ServerAndChannelsFoot(),
-        right: store.members == null
-            ? null
-            : Builder(builder: (context) => NestFrame(color: Palette.on(context).sidebar, child: MemberPanel(store: store))),
-        // iOS's edge swipe, as Android's back in _chat.
-        canEdgeBack: () => store.backTo != null,
-        onEdgeBack: store.jumpBack,
-        // Its notices keep above Jump to present (notice_lift.dart).
-        // Its wallpaper is behind all of it (chat_style.dart).
-        child: NoticeLift(
+  Widget build(BuildContext context) => NoticeLift.over(
+        child: Trays(
+          key: scaffold,
+          resetKey: store.group,
+          left: ServerAndChannels(store: store, onPicked: () => scaffold.currentState?.closeDrawer()),
+          leftFoot: const ServerAndChannelsFoot(),
+          right: store.members == null
+              ? null
+              : Builder(builder: (context) => NestFrame(color: Palette.on(context).sidebar, child: MemberPanel(store: store))),
+          // iOS's edge swipe, as Android's back in _chat.
+          canEdgeBack: () => store.backTo != null,
+          onEdgeBack: store.jumpBack,
+          // Its wallpaper is behind all of it (chat_style.dart).
           child: ChatWallpaper(store: store, shows: _shows(store.channel), child: Builder(builder: _chat)),
         ),
       );
@@ -1552,6 +1561,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           overflow: TextOverflow.ellipsis,
                           style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
                     ),
+                    ...afterName(ch?['bridged'], quiet: true, spoken: true),
                     if (ch?['age_restricted'] == true) const Padding(padding: EdgeInsets.only(left: 6), child: AgeBadge()),
                   ]),
                   if (ch?['disappearing'] != null || (ch?['slowmode'] as int? ?? 0) > 0)
@@ -1586,7 +1596,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   onPressed: () => confirmUnfollow(context, store, ch),
-                  child: const Text('Unfollow'),
+                  child: Text(Pure.serverWords('channel')['unfollow'] as String),
                 ),
               ),
             if (ch != null && ch['kind'] == 'announcement' && store.followTargets.isNotEmpty)
@@ -1601,7 +1611,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   onPressed: () => showFollowPicker(context, store),
                   icon: const Icon(Icons.campaign_outlined, size: 18),
-                  label: const Text('Follow'),
+                  label: Text(Pure.serverWords('follows')['follow'] as String),
                 ),
               ),
             // The chat's can_call: not Note to Self, someone blocked, or a
@@ -1644,7 +1654,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             if (store.members != null)
               IconButton(
-                tooltip: 'Members',
+                tooltip: Pure.serverWords('people')['members'] as String,
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.people_alt_rounded),
                 onPressed: () => scaffold.currentState?.openEndDrawer(),
@@ -1755,7 +1765,7 @@ class ServerAndChannels extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Center(
                   child: Tooltip(
-                    message: 'Discover servers',
+                    message: Pure.serverWords('discovery')['title'] as String,
                     child: Semantics(button: true, child: InkWell(
                       customBorder: const CircleBorder(),
                       onTap: () => showDiscover(context, store),
@@ -2348,14 +2358,19 @@ class _ChannelRow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  EmojiText(ch['name'] as String,
-                      store: store,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 15.5,
-                          color: joined ? color : Palette.muted.withValues(alpha: 0.5),
-                          fontWeight: bright ? FontWeight.w600 : FontWeight.w500)),
+                  Row(children: [
+                    Flexible(
+                      child: EmojiText(ch['name'] as String,
+                          store: store,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15.5,
+                              color: joined ? color : Palette.muted.withValues(alpha: 0.5),
+                              fontWeight: bright ? FontWeight.w600 : FontWeight.w500)),
+                    ),
+                    ...afterName(ch['bridged'], quiet: true),
+                  ]),
                   if (ch['request'] == true || ch['blocked'] == true)
                     Text(ch['blocked'] == true ? 'Blocked' : 'Message request',
                         style:
@@ -2404,7 +2419,7 @@ class _ChannelRow extends StatelessWidget {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                     ),
                     onPressed: () => store.follow(ch, true),
-                    child: const Text('Follow', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    child: Text(Pure.serverWords('channel')['follow'] as String, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                   ),
                 ),
             ]),
@@ -2437,7 +2452,7 @@ class _SelfBar extends StatelessWidget {
             child: Row(children: [
               PersonAvatar(
                 store: store,
-                name: store.myName.isEmpty ? 'You' : store.myName,
+                name: store.myName.isEmpty ? Pure.notice('you') : store.myName,
                 seed: store.me,
                 radius: 16,
                 // Our presence when shared (core's MyPresenceView.dot).
@@ -2447,7 +2462,7 @@ class _SelfBar extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(store.myName.isEmpty ? 'You' : store.myName,
+                  Text(store.myName.isEmpty ? Pure.notice('you') : store.myName,
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: Palette.header)),
                   // Core's line: not connected, our status, our state, or connected.
                   EmojiText(store.myPresence['line'] as String? ?? '',
@@ -2613,29 +2628,27 @@ class _SelfBar extends StatelessWidget {
   }
 }
 
-/// The rail's "+": make a server (with an admin-capable backend) or join one
-/// by its invite link.
+/// The rail's "+": make a server or join one by its invite link.
 Future<void> _addServer(BuildContext context, GuildStore store) async {
-  final canCreate = store.caps['group_admin'] == true;
+  // Core's words, the computer's too.
+  final w = Pure.serverWords('overview');
   final pick = await showRows<String>(context, (ctx) => [
     ListTile(
-      enabled: canCreate,
       leading: const Icon(Icons.add_circle_outline_rounded),
-      title: const Text('Create a server'),
-      subtitle: Text(canCreate ? 'Makes the Signal groups for it' : 'Needs a backend that can create Signal groups'),
+      title: Text(w['create_title'] as String),
+      subtitle: Text(w['create_line'] as String),
       onTap: () => Navigator.pop(ctx, 'create'),
     ),
     ListTile(
-      enabled: canCreate,
       leading: const Icon(Icons.dashboard_customize_outlined),
-      title: const Text('From a template'),
-      subtitle: const Text('Paste a template someone shared'),
+      title: Text(Pure.serverWords('template')['create_title'] as String),
+      subtitle: Text(w['template_line'] as String),
       onTap: () => Navigator.pop(ctx, 'template'),
     ),
     ListTile(
       leading: const Icon(Icons.link_rounded),
-      title: const Text('Join a server'),
-      subtitle: const Text('With an invite link'),
+      title: Text(Pure.serverWords('invites')['join_title'] as String),
+      subtitle: Text(w['join_line'] as String),
       onTap: () => Navigator.pop(ctx, 'join'),
     ),
   ]);

@@ -24,13 +24,19 @@ source stops without telling friends (the new one carries on) and hands
 over its shares and any On My Way trip (`Handoff`); whoever was chosen on
 the new one since (`MapState::chosen`) stays as chosen, as an old source
 that was asleep answers late. A claim counts on a device whose map is off,
-so turning it on doesn't take the location back. These go to
+so turning it on doesn't take the location back. A claim or a handoff that
+didn't get out is said again, as a "Stop" is (below), after a restart too, while
+it's still so (`own_devices.rs`): a lost claim left two devices sending. And the
+source tells the others whom our location goes to, whenever that changes
+(`Sharing`; one that doesn't know asks, `Whom`, once a run): to them, someone who
+doesn't share back was a stranger to the map, and their buzz was heard on the
+phone alone. These go to
 ourselves, which a NullMessage can't (libsignal-service turns what we
 send ourselves into sync messages), so presage sends them in the padding
 of a sync message with nothing else in it; Signal's apps have nothing in
 it to act on. Only a sync message from our own account with nothing but
-padding is read, and only claims and handoffs are taken from it, never a
-location. A handoff can be large (one share per friend), so own-device
+padding is read, and only claims, handoffs and the like are taken from it, never
+a location. A handoff can be large (one share per friend), so own-device
 payloads pad up to 4, 16 or 60 KB. The mock delivers to our other
 devices. Backends hand back only bytes with one of our magics
 (`is_app_payload`); anything else is Signal's own padding. presage
@@ -420,11 +426,15 @@ two that are asked for, a story and "How Ada sees you". A field marked `?`
 may be null.
 
 * **Status**: `friends[].status?` and `me.status?`: `{icon, line, short?,
-  since?, lasting?, aside?}`. Draw `line`, then `lasting` beside it, and
-  `aside` smaller, if there's room; `short` instead of `line` where
-  there's little (under a face, the strip), when it's given. Icons: `home work place friend_home spot walking
+  full, since?, aside?}`. Draw `full`, spans of `{text, bold}`: `line` is
+  the bold one, and how long goes where a language has it; `aside` smaller,
+  if there's room; `short`, or else `line`, where there's little (under a
+  face, the strip). Icons: `home work place friend_home spot walking
   cycling driving train plane with on_my_way arriving offline approximate
   frozen ghost`.
+* **Places**: `places: [{id, name, said, kind, lat, lon, radius_m}]`. Draw
+  `said`; a trip there sends `name`, which is English where it's ours
+  (languages-lists.md).
 * **Who's looking**: `looking?` for the map ("Ada and Bea are looking"),
   `friends[].looking?` for a card. `intro: [{icon, title, text}]` is the
   introduction, with `pick looking story stop` as icons.
@@ -595,7 +605,10 @@ date with its latest planet, so they don't).
 Tiles are fetched only once the map is on, through `Client::map_tile_get`,
 which refuses any host but `tiles.openfreemap.org`. On presage that's the
 same plain, credential-free `http_get` as GIPHY's, with a generic
-User-Agent. It follows a redirect only over https to GIPHY's or
+User-Agent. Its requests share one client (guild-presage `web.rs`), so a
+screenful of tiles comes over the connections of the first, not one of its
+own each; a request that fails drops it, and the next starts afresh, as on
+another network. It follows a redirect only over https to GIPHY's or
 OpenFreeMap's own hosts (`*.giphy.com`, `*.openfreemap.org`), at most five. OpenFreeMap sees the IP address and the area looked at, as
 with any web map; the onboarding screen says so. Every request asks for
 gzip, which halves a tile (a city's is half a megabyte plain); reqwest's own

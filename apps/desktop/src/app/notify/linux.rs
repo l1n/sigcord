@@ -86,7 +86,7 @@ fn args(note: &Note, caps: &Caps) -> Args {
     // The title is plain text by the spec, whatever the body is.
     let (mut summary, mut body) = (fit(&note.title, TITLE_MAX), fit(&note.body, BODY_MAX));
     if !caps.body {
-        summary = format!("{summary}: {}", std::mem::take(&mut body));
+        summary = guild_core::tr!("{title}: {body}", in "a notification on a computer that gives it one line", title = summary, body = std::mem::take(&mut body));
     } else if caps.markup {
         body = escape(&body);
     }
@@ -208,6 +208,7 @@ impl Server {
         }
         let a = args(note, &caps);
         let replaces = self.ids.get(&note.tag).copied().unwrap_or(0);
+        // Not translated: the call's name.
         let id: u32 = answer(self.proxy.call("Notify", &(APP_NAME, replaces, "", a.summary, a.body, a.actions, a.hints, a.expire))).await?;
         self.ids.insert(note.tag.clone(), id);
         Ok(())
@@ -260,6 +261,7 @@ impl Server {
     }
 }
 
+// Not translated: for the log.
 async fn answer<T>(call: impl std::future::Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
     match tokio::time::timeout(ANSWER, call).await {
         Ok(r) => r,

@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 fn dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors")
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("tests/vectors")
 }
 
 /// A paste case's chat and composer: the chat's, or the thread's when the
@@ -189,6 +189,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "midnight_probes" => json!(when::midnight_probes(at("now"))),
         "composer_placeholder" => json!(guild_core::app_words::placeholder(s("kind"), s("name"), b("note_to_self"))),
         "app_words" => json!(guild_core::app_words::words()),
+        "button_words" => json!(guild_core::button_words::WORDS),
         "settings_words" => json!(guild_core::settings_words::words()),
         "theme_line" => json!(guild_core::settings_words::theme_line(s("theme"))),
         "notify_channels" => json!(guild_core::notify_buttons::channels()),
@@ -200,8 +201,17 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "spoken_unread" => json!(guild_core::spoken::unread(s("name"), u("n") as u32)),
         "spoken_color" => json!(guild_core::spoken::color(u("rgb") as u32)),
         "spoken_in_call" => json!(guild_core::spoken::in_call(&serde_json::from_value(i["person"].clone()).unwrap())),
+        "spoken_does" => json!(guild_core::spoken::does(serde_json::from_value(i["what"].clone()).unwrap(), s("to"))),
         "spoken_words" => json!(guild_core::spoken::words()),
         "spoken_news" => json!(guild_core::spoken::news(s("was"), &serde_json::from_value::<Vec<_>>(i["now"].clone()).unwrap())),
+        "in_a_row" => json!(guild_core::lang::in_a_row(serde_json::from_value(i["way"].clone()).unwrap(), serde_json::from_value(i["parts"].clone()).unwrap())),
+        "headed" => json!(guild_core::lang::headed(s("heading"), u("n") as usize)),
+        "map_spot" => {
+            let (names, friends): (Vec<&str>, Vec<(&str, &str)>) = (serde::Deserialize::deserialize(&i["names"]).unwrap(), serde::Deserialize::deserialize(&i["friends"]).unwrap());
+            json!(guild_core::map_stage::look::spot(&names, &friends))
+        }
+        "picture_line" => json!(guild_core::chat_media::picture_line(serde_json::from_value(i["size"].clone()).unwrap(), u("bytes"), u("at") as usize, u("of") as usize)),
+        "invite_line" => json!(admin_view::invite_line(s("line"), serde_json::from_value(i["expires"].clone()).unwrap(), at("now"), b("clock24"))),
         "chat_media_line" => json!(guild_core::chat_media::line(i["size"].as_u64(), s("author"), at("at"), at("now"), b("clock24"))),
         "chat_media_words" => json!(guild_core::chat_media::words()),
         "chat_words" => json!(guild_core::chat_words::words()),
@@ -211,6 +221,11 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "share_contact_picked" => json!(guild_core::share_contact::Draft::of_picked(&serde_json::from_value(i["card"].clone()).unwrap())),
         "chat_style_words" => json!(guild_core::chat_style::page::words()),
         "color_editor" => json!(guild_core::chat_style::custom::editor(&serde_json::from_value(i["draft"].clone()).unwrap())),
+        "mark_ink" => {
+            use guild_core::chat_style::ink::{mark_ink, plain_ground};
+            let ground = i.get("theme").map_or_else(|| serde_json::from_value(i["ground"].clone()).unwrap(), |t| plain_ground(&serde_json::from_value(t.clone()).unwrap()));
+            json!(mark_ink(u("ink") as u32, ground))
+        }
         "readable_ink" => json!(guild_core::chat_style::ink::readable(u("ink") as u32, serde_json::from_value(i["ground"].clone()).unwrap())),
         "download_label" => json!(guild_core::auto_download::download_label(u("size"))),
         "quality_choice" => json!(guild_core::data_settings::quality_choice(&serde_json::from_value::<Vec<guild_core::staging::File>>(i["files"].clone()).unwrap(), serde_json::from_value(i["picked"].clone()).unwrap())),
@@ -229,10 +244,13 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "gif_save_label" => json!(guild_core::gif_words::save_label(u("n") as usize, u("of") as usize)),
         "gifs_none_yet_note" => json!(guild_core::gif_words::none_yet_note(b("touch"))),
         "menu_words" => json!(guild_core::menu_words::words()),
+        "audit_until" => json!(admin_view::audit_until(at("until"), at("now"), b("clock24"))),
         "timed_out_line" => json!(guild_core::menu_words::timed_out_line(at("until"), at("now"), b("clock24"))),
         "member_apps" => json!(guild_core::menu_words::apps_shown(b("in_server"), b("can_send"))),
         "report_words" => json!(guild_core::report_words::words()),
         "server_pages" => json!(guild_core::server_pages::pages()),
+        "server_words" => json!(guild_core::server_words::page(s("page"))),
+        "server_line" => serde_json::from_value::<guild_core::server_words::Line>(i.clone()).expect("a line").said(),
         "audit_log_words" => json!(guild_core::server_pages::audit_words()),
         "find_links" => {
             let t = i["text"].as_str().unwrap();
@@ -327,7 +345,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "media_post_ext" => json!(guild_core::file_types::media_post_ext(s("path"), s("mime"))),
         "view_once_failed" => json!(guild_core::engine::view_once::open_failed(i["code"].as_str(), s("why"))),
         "rings_members" => json!(guild_core::calls::rings_members(u("members") as usize)),
-        "verify_words" => json!({"text": guild_core::challenge::VERIFY_TEXT, "not_asking": guild_core::challenge::NOT_ASKING}),
+        "verify_words" => json!(guild_core::challenge::WORDS),
         "verify_answered" => json!(guild_core::challenge::answered(u("sent") as usize)),
         "verify_failed" => json!(guild_core::challenge::not_verified(s("why"))),
         "reply_failed" => json!(guild_core::notify_fold::reply_failed(s("group"), i["server"].as_str().map(String::from), s("why").to_string())),
@@ -464,6 +482,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
 
 /// A refusal as user_text.json writes it: its code and fields.
 fn refusal(e: &Value) -> ClientError {
+    use guild_core::manifest::Rejection;
     match e["code"].as_str().unwrap() {
         "timed_out" => ClientError::TimedOut { until: e["until"].as_u64().unwrap() },
         "slowmode" => ClientError::Slowmode { wait: e["wait"].as_u64().unwrap() as u32 },
@@ -477,6 +496,14 @@ fn refusal(e: &Value) -> ClientError {
         "thread_archived" => ClientError::ThreadArchived,
         "posts_only" => ClientError::PostsOnly { files: e["files"].as_bool().unwrap() },
         "no_react" => ClientError::NoReact,
+        // A change to a server that isn't made.
+        "rejected" => ClientError::Rejected(match e["why"].as_str().unwrap() {
+            "missing_permission" => Rejection::MissingPermission(Box::leak(e["permission"].as_str().unwrap().to_string().into_boxed_str())),
+            "not_member" => Rejection::NotMember,
+            "owner_only" => Rejection::OwnerOnly,
+            "hierarchy" => Rejection::Hierarchy,
+            other => panic!("user_text.json: no such rejection {other}"),
+        }),
         "send_refused" => {
             use guild_core::client::Attempt;
             // What was refused: a message unless the case names another.

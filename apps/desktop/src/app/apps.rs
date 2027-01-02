@@ -131,15 +131,16 @@ impl GuildApp {
             .text_xs()
             .text_color(t::muted())
             .child(tw::icon("eye", px(14.)).text_color(t::muted()))
-            .words("Only you can see this ·")
+            .words(guild_core::server_words::people::WORDS.only_you.text())
+            .child("·")
             .child(
                 div()
                     .id(("dismiss-ephemeral", ix))
                     .text_color(t::link())
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .child("Dismiss message")
-                    .says("Dismiss message")
+                    .child(guild_core::server_words::people::WORDS.dismiss_message.text())
+                    .says(guild_core::server_words::people::WORDS.dismiss_message.text())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Ok(g) = group_id(&group) {
                             this.client.dismiss_ephemeral(&g, &bot, sent_at);
@@ -263,8 +264,8 @@ impl GuildApp {
                     .rounded(px(4.))
                     .bg(t::accent())
                     .text_color(gpui::white())
-                    .child("Send")
-                    .says("Send")
+                    .child(guild_core::server_words::people::WORDS.send_picks.text())
+                    .says(guild_core::server_words::people::WORDS.send_picks.text())
                     .when(!ok, |d| d.opacity(0.5).cursor_not_allowed())
                     .when(ok, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.send_pick(&s2, s2.picked.clone(), cx)))),
             ));

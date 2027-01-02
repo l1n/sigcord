@@ -63,7 +63,7 @@ GB = 1e9
 EXPECT = {
     "test-all": 12, "test-changed": 6, "apk": 6, "aab": 6, "listing": 4, "ios-sim": 6, "ios-adhoc": 6, "ios-store": 6, "mac-store": 4,
     "itest": 6, "release": 12, "mobile-run": 4, "signal": 5, "install": 5, "mac-build": 5,
-    "fuzz": 2, "load": 2, "test": 3, "quick": 3, "ui": 3, "shots": 3, "check": 4,
+    "fuzz": 2, "load": 2, "test": 3, "quick": 3, "ui": 3, "shot": 3, "shots": 3, "check": 4,
 }
 # Outside the checkout: Gradle's caches, the emulator's disk, pub's cache.
 OUTSIDE = {"apk": 1, "aab": 1, "listing": 1, "itest": 1, "release": 2, "mobile-run": 1}

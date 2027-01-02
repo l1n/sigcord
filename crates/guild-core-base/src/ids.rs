@@ -4,6 +4,8 @@
 //! derived from the group's master key, and individual messages by
 //! (author, sent timestamp). Everything Discord-shaped that we add on top
 //! (servers, channels, roles) gets its own random id.
+//!
+//! Not translated: ids, and what's wrong with one is for us.
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -230,7 +232,22 @@ mod dm_tests {
     }
 }
 
+/// The wall clock's time when a test asked for a steady one, and since when.
+static STEADY: std::sync::OnceLock<(u64, std::time::Instant)> = std::sync::OnceLock::new();
+
+/// For a test: from here on [`now_ms`] only counts what this process sees go
+/// by. A Mac that sleeps in the middle of it, or has its clock set, would
+/// make everything in it a quarter of an hour old at once.
+#[doc(hidden)]
+pub fn steady_clock() {
+    let now = now_ms();
+    STEADY.get_or_init(|| (now, std::time::Instant::now()));
+}
+
 pub fn now_ms() -> u64 {
+    if let Some((at, since)) = STEADY.get() {
+        return at + since.elapsed().as_millis() as u64;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

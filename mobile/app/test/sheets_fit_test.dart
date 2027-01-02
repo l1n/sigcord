@@ -12,6 +12,7 @@ import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/admin.dart';
@@ -21,6 +22,7 @@ import 'package:signal_guilds/background.dart' show NativeBackground, showBackgr
 import 'package:signal_guilds/call_ui.dart' show StartCallSheet;
 import 'package:signal_guilds/chat_media.dart' show ChatMediaScreen;
 import 'package:signal_guilds/copy_ids.dart' show showCopySheet;
+import 'package:signal_guilds/discover.dart' show DiscoverScreen;
 import 'package:signal_guilds/dms.dart' show showChatMenu;
 import 'package:signal_guilds/emoji_info.dart' show showEmojiInfo;
 import 'package:signal_guilds/events.dart' show EventsScreen;
@@ -42,6 +44,11 @@ Json _ask(String title) => {'title': title, 'body': _long, 'action': title, 'dan
 
 /// Core, as far as the sheets ask it, with Developer Mode on.
 class _Guild extends Fake implements Guild {
+  static var _made = 0;
+
+  /// Its listings' own links: Discover keeps a link's preview.
+  final nth = _made++;
+
   @override
   Stream<Map<String, dynamic>> get changes => const Stream.empty();
 
@@ -98,6 +105,23 @@ class _Guild extends Fake implements Guild {
             'unviewed': 0,
           },
         'threads' || 'thread_messages' => <Json>[],
+        'invite_candidates' => [
+            for (var i = 0; i < 12; i++) {'aci': 'friend$i', 'name': 'Friend $i', 'label': 'Friend $i', 'number': '+1 555 010 00$i'}
+          ],
+        'server_settings' => {'vanity': null},
+        'role_editor' => {
+            'permissions': [
+              for (final l in ['Send Messages', 'Mention @everyone, @here and All Roles', 'Administrator']) {'key': l, 'label': l, 'on': l.startsWith('Mention'), 'can_change': true}
+            ],
+            'start': {'color': 0x5865F2, 'hoist': true},
+            'colors': [0x5865F2],
+          },
+        'discover' => [
+            for (final n in ['Night Owls', 'Bookworms of the Long Winter Evenings'])
+              {'url': 'https://signal.group/#$n$nth', 'name': n, 'description': _long, 'tags': ['sky', 'books'], 'directory': 'Town Square', 'channel': 'server-directory', 'vanity': null}
+          ],
+        // One that's asked already, one to ask.
+        'preview_invite' => {'title': 'x', 'member_count': 12, 'server': true, 'approval': true, 'joined': false, 'requested': '${params['url']}'.contains('Bookworms')},
         _ => null,
       };
 
@@ -144,10 +168,15 @@ class _Store extends GuildStore {
     channel = {'group': 'g', 'id': 'c1', 'name': 'announcements', 'kind': 'announcement', 'can_send': true};
     tree = {
       'name': 'Night Owls',
-      'can': {'manage_channels': true, 'manage_roles': true, 'manage_events': true, 'create_invite': true},
-      'caps': {'settings': true, 'group_admin': true},
+      'can': {'manage_channels': true, 'manage_roles': true, 'manage_events': true, 'create_invite': true, 'invite': true, 'manage_server': true},
+      'caps': {'settings': true, 'overview': true, 'group_admin': true, 'invites': true, 'join_requests': true},
       'can_mark_read': true,
       'invite_link': 'https://example.org/i',
+      'invites': 'approval',
+      'join_requests': 2,
+      'invite_codes': [
+        {'code': 'owlnight', 'by_name': 'Ada', 'live': true, 'mine': true, 'url': 'https://example.org/i#owlnight', 'status': null}
+      ],
       'can_leave': true,
       'categories': [
         {
@@ -356,6 +385,84 @@ void main() {
       expect(last.hitTestable(), findsOneWidget);
     });
   });
+
+  // The link, its limits and the codes, and under them the people, whose
+  // rows are made as they're scrolled to.
+  each({'inviting people': _by((ctx, s) => showInvite(ctx, s))}, (t, _) async {
+    for (final at in [find.text('Join Requests'), find.textContaining('owlnight'), find.text('Friend 11')]) {
+      await t.scrollUntilVisible(at, 150, scrollable: find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first);
+      await t.pumpAndSettle();
+      expect(at.hitTestable(), findsOneWidget);
+    }
+  });
+
+  testWidgets('typing in the invite sheet: the vanity name’s box stays, and a name’s puts the link away', (t) async {
+    t.view.devicePixelRatio = 2;
+    t.view.physicalSize = const Size(390, 844) * 2;
+    addTearDown(t.view.reset);
+    await _by((ctx, s) => showInvite(ctx, s))(t, _Store());
+    await t.pumpAndSettle();
+    final sheet = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable)).first;
+    final boxes = find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField));
+    for (final (box, link) in [(boxes.first, findsOneWidget), (boxes.last, findsNothing)]) {
+      await t.scrollUntilVisible(box, 150, scrollable: sheet);
+      await t.pumpAndSettle();
+      await t.tap(box);
+      t.view.viewInsets = FakeViewPadding(bottom: 300 * 2);
+      await t.pumpAndSettle();
+      expect(find.text('Join Requests'), link);
+      await t.enterText(box, 'x');
+      await t.pumpAndSettle();
+      expect(find.text('x'), findsOneWidget);
+    }
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle(const Duration(seconds: 5));
+  });
+
+  // Its button ("Ask to Join"), or that we've asked, beside a server's name
+  // where there's room for both, and under it where there isn't.
+  for (final (width, scale, beside) in const [(390.0, 1.0, true), (320.0, 2.0, false)]) {
+    testWidgets('a listing’s button, ${width.round()} wide, text at $scale', (t) async {
+      t.view.devicePixelRatio = 2;
+      t.view.physicalSize = Size(width, 1600) * 2;
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      await t.pumpWidget(_app(DiscoverScreen(store: _Store())));
+      await t.pumpAndSettle();
+      final name = t.getRect(find.text('Night Owls'));
+      final ask = t.getRect(find.widgetWithText(FilledButton, 'Ask to Join'));
+      expect(find.text('Asked'), findsOneWidget, reason: 'the other one waits for its admins');
+      expect(ask.top < name.bottom, beside, reason: '$ask beside $name');
+      expect(name.width, greaterThan(60 * scale), reason: 'the name keeps its room');
+    });
+  }
+
+  // What shows whole, where it used to fade, be clipped or end in "…".
+  for (final (what, width, scale, open, words, lines) in <(String, double, double, _Open, String, int)>[
+    ('the longest permission in the role editor', 320, 1.5, _by((ctx, s) => showRoleEditor(ctx, s)), 'Mention @everyone, @here and All Roles', 4),
+    ('the invite link’s limit', 320, 2.0, _by((ctx, s) => showInvite(ctx, s)), 'No limit', 1),
+    ('what the server’s icon is', 390, 1.0, _by(showServerSettings), "One emoji. Leave it empty to show the server's initials.", 2),
+  ]) {
+    testWidgets('$what shows whole, ${width.round()} wide, text at $scale', (t) async {
+      t.view.devicePixelRatio = 2;
+      t.view.physicalSize = Size(width, 1600) * 2;
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      await open(t, _Store());
+      await t.pumpAndSettle();
+      final label = find.text(words, skipOffstage: false).first;
+      final text = t.renderObject<RenderParagraph>(find.descendant(of: label, matching: find.byType(RichText, skipOffstage: false), skipOffstage: false));
+      final line = text.getFullHeightForCaret(const TextPosition(offset: 0));
+      final needs = text.getMaxIntrinsicHeight(text.constraints.maxWidth);
+      expect(text.didExceedMaxLines, isFalse);
+      expect((needs / line).round(), lines, reason: '${text.size}, a line $line high');
+      expect(text.size.height, greaterThanOrEqualTo(needs - 0.5), reason: 'room for all of it');
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle(const Duration(seconds: 5));
+    });
+  }
 
   test('no sheet or dialog in lib holds a Column that nothing scrolls', () {
     final bad = <String>[];

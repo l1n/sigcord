@@ -23,6 +23,9 @@
 //! drop it as a duplicate. What went to our other devices goes again as a
 //! sync, and a story (or a story's delete) only by the story endpoint, as
 //! Signal Desktop's `onRetryRequest` sends it.
+//!
+//! Not translated: for the log: a retry goes on behind what people see,
+//! and the friend map has words of its own for what didn't go.
 
 use crate::session_lock;
 use crate::stories;

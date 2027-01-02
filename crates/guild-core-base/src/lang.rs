@@ -20,14 +20,21 @@ use std::sync::Mutex;
 
 #[path = "../../guild-tr/src/text.rs"]
 pub mod text;
+mod line;
+mod lists;
 pub mod pack;
 pub mod plural;
+mod why;
 #[cfg(any(test, made_up))]
 mod made_up;
 #[cfg(test)]
 #[path = "../../guild-tr/src/po.rs"]
 #[allow(dead_code)]
 mod po;
+
+pub use line::{bold, Line, Span};
+pub use why::{Reason, Why};
+pub use lists::{and_more, and_others, because, commas, facts, headed, in_a_row, list, list_some, said, sentences, Row};
 
 include!(concat!(env!("OUT_DIR"), "/languages.rs"));
 
@@ -152,6 +159,7 @@ pub struct Choice {
 
 /// All there are, English first.
 pub fn choices() -> Vec<Choice> {
+    // Not translated: each language's name is its own.
     let mut out = vec![Choice { code: "en", name: "English" }];
     out.extend(PACKED.iter().map(|p| Choice { code: p.0, name: p.1 }));
     #[cfg(any(test, made_up))]
@@ -405,15 +413,22 @@ pub fn capitals(words: &str) -> Cow<'_, str> {
     }
 }
 
-/// "#a, #b and #c": names, one after the other.
-pub fn list(names: &[impl AsRef<str>]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.as_ref().into(),
-        [first, middle @ .., last] => {
-            let before = middle.iter().fold(first.as_ref().to_string(), |list, next| tr!("{list}, {next}", in "a list of names, and one more: a, b", next = next.as_ref()));
-            tr!("{list} and {last}", in "a list of names, and its last: a, b and c", list = before, last = last.as_ref())
+/// "5,000": a count whose thousands are told apart, for `tr_n!`.
+#[derive(Clone, Copy, Debug)]
+pub struct Grouped(pub u64);
+
+impl Display for Grouped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.0 / 1000, self.0 % 1000) {
+            (0, n) => write!(f, "{n}"),
+            (thousands, rest) => f.write_str(&crate::tr!("{thousands},{rest}", in "a number with its thousands told apart: 5,000", thousands = Grouped(thousands), rest = format!("{rest:03}"))),
         }
+    }
+}
+
+impl Count for Grouped {
+    fn count(&self) -> u64 {
+        self.0
     }
 }
 

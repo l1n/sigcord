@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::friend_map::shape::{Answer, Answered, AskKind, Burst, BurstArt, SeenAs, Shaken, StoryView};
+use crate::word;
 
 impl Client {
     /// Add `taps` to our burst for a friend, starting one if there's none
@@ -19,7 +20,7 @@ impl Client {
             }
             _ => BTreeSet::new(),
         };
-        let (burst, outs) = self.inner.map.map.lock().unwrap().burst(friend, art, taps, &packs, now_ms()).map_err(ClientError::Invalid)?;
+        let (burst, outs) = self.inner.map.map.lock().unwrap().burst(friend, art, taps, &packs, now_ms()).map_err(|e| ClientError::Invalid(e.into()))?;
         self.map_run_behind(outs);
         Ok(burst)
     }
@@ -69,15 +70,15 @@ impl Client {
     pub async fn map_ask(&self, friend: &Aci, kind: AskKind) -> CResult<String> {
         let blocked = self.inner.engine.lock().unwrap().is_blocked(friend);
         if blocked || (kind == AskKind::Location && !self.map_talks_to(friend)) {
-            return Err(ClientError::Invalid("only someone you have a chat with can be asked".into()));
+            return Err(ClientError::Invalid(word!("only someone you have a chat with can be asked").into()));
         }
         let (name, at) = (self.display_name(friend), now_ms());
-        let outs = self.inner.map.map.lock().unwrap().ask(friend, kind, at).map_err(ClientError::Invalid)?;
+        let outs = self.inner.map.map.lock().unwrap().ask(friend, kind, at).map_err(|e| ClientError::Invalid(e.into()))?;
         let sent = self.map_send_all(outs).await;
         self.map_save_soon();
         if let Err(e) = sent {
             self.inner.map.map.lock().unwrap().ask_failed(friend, kind, at);
-            return Err(ClientError::Invalid(fm::words::not_sent(&format!("ask {name}"), &e)));
+            return Err(ClientError::said(|| fm::words::not_sent(crate::tr!("Couldn't ask {name}"), &e)));
         }
         Ok(fm::ask::asked(kind, &name))
     }
@@ -85,12 +86,12 @@ impl Client {
     /// Answer a friend's ask.
     pub async fn map_answer(&self, friend: &Aci, kind: AskKind, answer: Answer) -> CResult<Answered> {
         let name = self.display_name(friend);
-        let (done, outs) = self.inner.map.map.lock().unwrap().answer(friend, kind, answer, &name, now_ms()).map_err(ClientError::Invalid)?;
+        let (done, outs) = self.inner.map.map.lock().unwrap().answer(friend, kind, answer, &name, now_ms()).map_err(|e| ClientError::Invalid(e.into()))?;
         let sent = self.map_send_all(outs).await;
         self.map_save_soon();
         if let Err(e) = sent {
             self.inner.map.map.lock().unwrap().answer_failed(friend, kind);
-            return Err(ClientError::Invalid(fm::words::not_sent(&format!("answer {name}"), &e)));
+            return Err(ClientError::said(|| fm::words::not_sent(crate::tr!("Couldn't answer {name}"), &e)));
         }
         Ok(done)
     }
@@ -145,7 +146,7 @@ impl Client {
             let e = self.inner.engine.lock().unwrap();
             self.inner.map.map.lock().unwrap().shake(now_ms(), &|a| e.display_name(a, None))
         };
-        let (shaken, outs) = shaken.map_err(ClientError::Invalid)?;
+        let (shaken, outs) = shaken.map_err(|e| ClientError::Invalid(e.into()))?;
         self.map_run(outs).await;
         self.map_save_soon();
         Ok(shaken)
@@ -163,7 +164,7 @@ impl Client {
     /// stickers of packs installed in our Signal. None: back to ours.
     pub async fn map_burst_quick(&self, art: Vec<fm::stickers::Art>) -> CResult<()> {
         let packs = self.installed_sticker_packs().await.into_iter().map(|p| p.pack).collect();
-        let outs = self.inner.map.map.lock().unwrap().set_burst_quick(art, packs).map_err(ClientError::Invalid)?;
+        let outs = self.inner.map.map.lock().unwrap().set_burst_quick(art, packs).map_err(|e| ClientError::Invalid(e.into()))?;
         self.map_events_only(outs);
         self.map_save_soon();
         Ok(())

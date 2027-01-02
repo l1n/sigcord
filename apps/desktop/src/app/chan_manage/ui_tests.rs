@@ -124,12 +124,12 @@ fn edit_permissions_and_delete_open_their_forms(cx: &mut TestAppContext) {
     let app = w.app.clone();
     assert!(cx.update(|_, cx| app.read(cx).chan_menu.is_none()), "the click closes the menu");
     assert!(dialog(cx), "#memes' settings");
-    assert!(bounds(cx, "channel-page-open-Overview").is_some(), "on its overview");
+    assert!(bounds(cx, "channel-page-open-overview").is_some(), "on its overview");
     close_dialogs(cx);
 
     right_click(&w, cx, "memes");
     click(cx, "Permissions");
-    assert!(dialog(cx) && bounds(cx, "channel-page-open-Permissions").is_some(), "the same settings, on Permissions");
+    assert!(dialog(cx) && bounds(cx, "channel-page-open-permissions").is_some(), "the same settings, on Permissions");
     close_dialogs(cx);
 
     right_click(&w, cx, "memes");

@@ -15,6 +15,13 @@ use tokio::task::JoinHandle;
 #[path = "../../../guild-core/tests/support/mod.rs"]
 mod support;
 use support::until;
+#[allow(dead_code)]
+#[path = "../../../guild-signalcli/tests/support/signal_files.rs"]
+pub(crate) mod signal_files;
+mod files;
+mod member;
+mod quiet;
+mod refused;
 
 fn opts() -> ClientOptions {
     ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(50), ..Default::default() }
@@ -36,14 +43,25 @@ struct Side {
 }
 
 async fn start(backend: MockBackend, dir: &std::path::Path) -> Side {
+    start_on(Arc::new(backend), dir).await
+}
+
+async fn start_on(backend: Arc<dyn Backend>, dir: &std::path::Path) -> Side {
+    start_with(backend, dir, None, |_, _| None).await
+}
+
+/// `uploads`: to Signal's stand-in. `fetch` answers what the bridge asks
+/// Fletcher to fetch again, given the outbox: the path of the file.
+async fn start_with(backend: Arc<dyn Backend>, dir: &std::path::Path, uploads: Option<Uploader>, fetch: fn(&std::path::Path, &Value) -> Option<PathBuf>) -> Side {
     let (tap_tx, tap_rx) = mpsc::unbounded_channel();
     let o = ClientOptions { data_dir: Some(dir.to_path_buf()), save_interval: Duration::from_millis(50), ..opts() };
-    let client = Client::start(Arc::new(tap::Tap::new(Arc::new(backend), tap_tx)), o).await;
+    let client = Client::start(Arc::new(tap::Tap::new(backend, tap_tx)), o).await;
     let store = Store::open(&dir.join("bridge.redb")).unwrap();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel();
-    let bridge = Arc::new(Bridge::new(client, store, out_tx, dir.join("outbox")).unwrap());
+    let bridge = Arc::new(Bridge::new(client, store, out_tx, dir.join("outbox"), uploads).unwrap());
     let lines: Lines = Default::default();
     let (l, weak): (Lines, Weak<Bridge>) = (lines.clone(), Arc::downgrade(&bridge));
+    let outbox = dir.join("outbox");
     let fletcher = tokio::spawn(async move {
         let mut next = 9000;
         while let Some(line) = out_rx.recv().await {
@@ -51,6 +69,9 @@ async fn start(backend: MockBackend, dir: &std::path::Path) -> Side {
             if let (Some(id), "message", Some(b)) = (id, op.as_str(), weak.upgrade()) {
                 next += 1;
                 b.answered(id, Ok(json!({"id": next.to_string()})));
+            }
+            if let (Some(id), "fetch", Some(b)) = (id, op.as_str(), weak.upgrade()) {
+                b.answered(id, fetch(&outbox, &data).map(|p| json!({"path": p})).ok_or_else(|| "it's gone".into()));
             }
             l.lock().unwrap().push((op, data));
         }
@@ -536,6 +557,58 @@ async fn emoji_follow_discord_in_few_uploads() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The codes, on signal-cli's own JSON rather than the mock network, which
+/// hands over 1:1 messages whatever a backend would do with them.
+#[tokio::test]
+async fn takes_a_code_that_signal_cli_brings() {
+    use guild_core::ids::dm_group;
+    use guild_core::manifest::Permissions;
+    use guild_signalcli::{SignalCliBackend, SignalCliOptions};
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap();
+    let sent = dir.join("sent.jsonl");
+    let fake = format!("{}/../guild-signalcli/tests/fake_signal_cli.py", env!("CARGO_MANIFEST_DIR"));
+    let o = SignalCliOptions {
+        binary: "env".into(),
+        prefix_args: vec![format!("FAKE_SIGNAL_SENT={}", sent.display()), "python3".into(), "-I".into(), fake],
+        timeout: support::WAIT,
+        direct: true,
+        ..Default::default()
+    };
+    let cli = Arc::new(SignalCliBackend::start(o).await.unwrap());
+    let s = start_on(cli.clone(), &dir).await;
+    let (bob, carol) = (Aci("00000000-0000-4000-8000-00000000000b".into()), Aci("00000000-0000-4000-8000-00000000000c".into()));
+    let hall = s.bridge.client.create_server("Lantern Hall", None).await.unwrap();
+    for who in [&bob, &carol] {
+        s.bridge.client.invite(&hall, who, true).await.unwrap();
+    }
+    let role = s.bridge.client.create_role(&hall, "Keeper", 0, Permissions::MANAGE_SERVER, false).await.unwrap();
+    s.bridge.client.set_role(&hall, &bob, &role, true).await.unwrap();
+
+    let p = s.call("mirror", json!({"guild": {"id": 1, "name": "Guild"}, "channels": [{"id": 20, "name": "general"}], "attach": "Lantern Hall"})).await;
+    let code = p["pending"]["code"].as_str().unwrap().to_string();
+    let say = |who: &Aci, at: u64, text: String| {
+        let env = json!({"sourceUuid": who.0, "sourceDevice": 1, "timestamp": at, "dataMessage": {"timestamp": at, "message": text, "expiresInSeconds": 0, "viewOnce": false}});
+        cli.call("fakeReceive", json!({"envelopes": [env]}), support::WAIT)
+    };
+    let told = |who: &Aci, what: &str| {
+        let all = std::fs::read_to_string(&sent).unwrap_or_default();
+        all.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).any(|m| m["to"] == who.0.as_str() && m["message"].as_str().is_some_and(|t| t.contains(what)))
+    };
+    say(&carol, 5, "hello there".into()).await.unwrap();
+    say(&carol, 6, code.clone()).await.unwrap();
+    until("Carol, who doesn't manage it, is told so", || told(&carol, "Only someone who can manage Lantern Hall")).await;
+    assert!(s.bridge.attach_ok.lock().unwrap().is_empty());
+    say(&bob, 7, code.to_lowercase()).await.unwrap();
+    until("Bob's agreement is taken", || told(&bob, "may bridge into Lantern Hall now")).await;
+    assert_eq!(s.bridge.attach_ok.lock().unwrap().get(&1), Some(&hall));
+    for who in [&bob, &carol] {
+        assert!(s.bridge.client.messages(&dm_group(who).unwrap(), 20, None).iter().all(|m| m.is_me), "what people write to the bridge isn't kept");
+    }
+    s.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A guild bridged into a server that was there already (Lantern Hall,
 /// Owen's), once Owen has let the bridge's account in with the rights it
 /// needs and agreed by sending it a code: Discord's channels go to Lantern's
@@ -852,6 +925,75 @@ async fn deletes_a_server_it_made_under_its_pni() {
     let left = s.bridge.own_servers().await.unwrap();
     assert_eq!(left["servers"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Guild"]);
     assert!(refused(s.bridge.delete_own_server(&spire.0, false).await).contains("deleted already"));
+    s.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bridge says which channels it carries (`channels.rs`), so our apps
+/// can mark them: when a guild is mirrored, attached or unbridged, and at
+/// the start for one bridged before it said. One edit when that changes,
+/// none when it doesn't.
+#[tokio::test]
+async fn says_which_channels_are_bridged() {
+    let dir = tmp();
+    let net = MockNetwork::new();
+    let s = start(net.account("Bridge"), &dir).await;
+    let me = s.bridge.client.me();
+    let guild = json!({"guild": {"id": 1, "name": "Guild"}, "channels": [{"id": 20, "name": "general"}, {"id": 21, "name": "ideas", "kind": "forum"}, {"id": 22, "name": "Lounge", "kind": "voice"}]});
+    let r = s.call("mirror", guild.clone()).await;
+    let sid = ServerId(r["server"].as_str().unwrap().into());
+    let said = |c: &Client, sid: &ServerId| {
+        let m = c.manifest(sid).unwrap();
+        let list = m.bridges.iter().find(|b| b.host == me)?.channels.clone()?;
+        let mut names: Vec<String> = list.iter().map(|c| m.channel(c).unwrap().name.clone()).collect();
+        names.sort();
+        Some(names)
+    };
+    let version = || s.bridge.client.manifest(&sid).unwrap().version;
+    let all = Some(vec!["general".to_string(), "ideas".into()]);
+    assert_eq!(said(&s.bridge.client, &sid), all);
+
+    let v = version();
+    s.bridge.say_all_channels().await;
+    assert_eq!(version(), v, "nothing to say at a start when it's said");
+    s.call("unmirror", json!({"guild": 1, "channels": [20]})).await;
+    assert_eq!((said(&s.bridge.client, &sid), version()), (Some(vec!["ideas".into()]), v + 1));
+    s.call("unmirror", json!({"guild": 1, "channels": [20]})).await;
+    assert_eq!(version(), v + 1);
+    s.call("unmirror", json!({"guild": 1})).await;
+    assert_eq!(said(&s.bridge.client, &sid), Some(vec![]), "nothing bridged, and it says that");
+    s.call("mirror", guild).await;
+    assert_eq!(said(&s.bridge.client, &sid), all);
+
+    // As a bridge from before this left it.
+    s.bridge.client.edit(&sid, |m| {
+        m.bridges[0].channels = None;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let v = version();
+    s.bridge.say_all_channels().await;
+    assert_eq!((said(&s.bridge.client, &sid), version()), (all, v + 1), "said at the start, in one edit");
+
+    // In a server of someone else's: what's bridged there, and not what it
+    // has besides. Detached, nothing.
+    let owen = Client::start(Arc::new(net.account("Owen")), opts()).await;
+    let hall = owen.create_server("Lantern Hall", None).await.unwrap();
+    owen.create_channel(&hall, "lounge", None, ChannelKind::Text, guild_core::manifest::Visibility::Everyone).await.unwrap();
+    owen.invite(&hall, &me, true).await.unwrap();
+    let role = owen.create_role(&hall, "Bridge", 0, Permissions(Permissions::MANAGE_WEBHOOKS.0 | Permissions::MANAGE_CHANNELS.0), false).await.unwrap();
+    owen.set_role(&hall, &me, &role, true).await.unwrap();
+    let general = owen.manifest(&hall).unwrap().channels.iter().find(|c| c.name == "general").unwrap().group.id;
+    until("the bridge may bridge there", || {
+        s.bridge.client.manifest(&hall).is_some_and(|m| m.permissions_of(&me).contains(Permissions::MANAGE_CHANNELS)) && net.group(&general).is_some_and(|g| g.admins.contains(&me))
+    })
+    .await;
+    s.bridge.attach_ok.lock().unwrap().insert(2, hall.clone());
+    s.call("mirror", json!({"guild": {"id": 2, "name": "Another"}, "attach": "Lantern Hall", "channels": [{"id": 30, "name": "general"}, {"id": 31, "name": "news"}]})).await;
+    until("Owen's app knows", || said(&owen, &hall) == Some(vec!["general".into(), "news".into()])).await;
+    s.call("unmirror", json!({"guild": 2})).await;
+    until("and that it's over", || said(&owen, &hall) == Some(vec![])).await;
     s.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }

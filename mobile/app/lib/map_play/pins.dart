@@ -42,15 +42,24 @@ Color get keyColor => Palette.header.withAlpha(0x14);
 
 IconData kindIcon(Object? kind) => kindIcons[kind] ?? Icons.circle_outlined;
 
-/// Core's status: what they're doing, then for how long.
+/// A space between two words, not one at an end; and one after a number.
+final _inside = RegExp(r'(?<=\S) (?=\S)'), _counting = RegExp(r'(?<=\d) (?=\S)');
+
+/// How long, whole on the next line rather than broken across the two. One
+/// longer than our own ("· about 12 h 45 min to go") may not fit a line and
+/// would break inside a word: there only a number keeps what it counts.
+String _together(String said) => said.replaceAll(said.length > 26 ? _counting : _inside, '\u00a0');
+
+/// Core's status: what they're doing, and for how long.
 class StatusLine extends StatelessWidget {
-  const StatusLine(this.status, {super.key, this.size = 13, this.aside = false, this.lasting = true, this.color, this.lines = 1});
+  const StatusLine(this.status, {super.key, this.size = 13, this.aside = false, this.doing, this.color, this.lines = 1});
 
   /// How many it may take: a friend's card has room to say it all.
   final int lines;
 
-  /// How long, too.
-  final bool lasting;
+  /// What to say where it isn't the status's `full` (map_stage::look's
+  /// `doing`): a card whose next line says "just now" too.
+  final List<Json>? doing;
   final Json? status;
   final double size;
 
@@ -62,8 +71,7 @@ class StatusLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = status;
     if (s == null) return const SizedBox.shrink();
-    // Whole on the next line rather than broken across the two.
-    final lasting = this.lasting ? (s['lasting'] as String?)?.replaceAll(' ', '\u00a0') : null, more = s['aside'] as String?;
+    final more = s['aside'] as String?;
     final scaled = MediaQuery.textScalerOf(context).scale(size);
     return MergeSemantics(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -73,8 +81,11 @@ class StatusLine extends StatelessWidget {
           Flexible(
             child: Text.rich(
               TextSpan(children: [
-                TextSpan(text: s['line'] as String? ?? '', style: TextStyle(color: color ?? Palette.text, fontWeight: FontWeight.w600)),
-                if (lasting != null) TextSpan(text: ' $lasting', style: TextStyle(color: color ?? Palette.muted)),
+                for (final part in doing ?? rowsOf(s['full']))
+                  if (part['bold'] == true)
+                    TextSpan(text: part['text'] as String, style: TextStyle(color: color ?? Palette.text, fontWeight: FontWeight.w600))
+                  else
+                    TextSpan(text: _together(part['text'] as String), style: TextStyle(color: color ?? Palette.muted)),
               ]),
               style: TextStyle(fontSize: size),
               maxLines: lines,
@@ -94,9 +105,10 @@ class StatusLine extends StatelessWidget {
 
 /// The status on a pin: a small pill with only what they're doing.
 class StatusPill extends StatelessWidget {
-  const StatusPill(this.status, {super.key, this.width = 132});
+  const StatusPill(this.status, {super.key, this.width = 132, this.lines = 1});
   final Json? status;
   final double width;
+  final int lines;
 
   @override
   Widget build(BuildContext context) {
@@ -116,7 +128,7 @@ class StatusPill extends StatelessWidget {
         const SizedBox(width: 3),
         Flexible(
           child: Text(s['line'] as String? ?? '',
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Palette.header, fontWeight: FontWeight.w600)),
+              maxLines: lines, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Palette.header, fontWeight: FontWeight.w600)),
         ),
       ]),
     );

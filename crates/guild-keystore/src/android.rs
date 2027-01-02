@@ -1,6 +1,8 @@
 //! Android: a key in Android Keystore, which never leaves the phone's
 //! secure hardware, wraps ours (Keys.kt); the wrapped key is a file. What
 //! Signal-Android's KeyStoreHelper does.
+//!
+//! Not translated: for the log: people get guild-core-files' at_rest/words.rs.
 
 use crate::{failed, Files};
 use guild_core::at_rest::{KeyStore, Trouble};

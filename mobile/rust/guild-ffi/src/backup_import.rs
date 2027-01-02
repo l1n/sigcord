@@ -36,6 +36,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
         return None;
     }
     // Not serde's own words: they could quote the request, key and all.
+    // Not translated: the app's own mistake.
     let req = serde_json::from_str(request).map_err(|_| anyhow::anyhow!("not a request about backups"));
     Some(match req.and_then(|r| handle(s, r)) {
         Ok(v) => json!({"ok": v}).to_string(),
@@ -71,6 +72,7 @@ fn folder_at(at: String) -> Arc<dyn Folder> {
 /// Android gives a folder as a document tree, not a path. BackupFolder.kt
 /// lists it and opens its files; it decides nothing.
 #[cfg(target_os = "android")]
+// Not translated: for the log; people get backup_import's own refusals.
 mod android {
     use guild_core::backup_import::{Entry, Folder};
     use jni::objects::{JClass, JObject, JString, JValue};

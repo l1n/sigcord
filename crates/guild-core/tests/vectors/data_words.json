@@ -12,6 +12,7 @@
      "title": "Manage storage",
      "kinds": "Storage usage",
      "chats": "Chats",
+     "open": "Open",
      "nothing": "Nothing here takes any space yet",
      "no_files": "No files here",
      "loading": "Calculating…",
